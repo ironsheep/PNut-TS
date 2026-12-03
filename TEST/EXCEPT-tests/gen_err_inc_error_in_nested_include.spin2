@@ -1,0 +1,5 @@
+{Spin2_v55}
+'' gen_err_inc_error_in_nested_include: generated from scripts/fixtures/fixtures.json row "err_inc_error_in_nested_include"; edit the row, not this file. Covers: src/classes/spinElementizer.ts / spinDocument.ts sourceLineAt (A19): a compile error in an include nested two deep names the innermost file at its own line
+PUB main()
+  return
+#include "gen_err_inc_error_in_nested_include__mid.spin2"

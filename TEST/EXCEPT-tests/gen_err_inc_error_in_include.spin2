@@ -1,0 +1,5 @@
+{Spin2_v55}
+'' gen_err_inc_error_in_include: generated from scripts/fixtures/fixtures.json row "err_inc_error_in_include"; edit the row, not this file. Covers: src/classes/spinElementizer.ts / spinDocument.ts sourceLineAt (A19): a compile error on a line of an #included file names that file and that line, not the includer at the #include line number
+PUB main()
+  return
+#include "gen_err_inc_error_in_include__inc.spin2"

@@ -11,6 +11,11 @@
  */
 export class TextLine {
   /**
+   * The id of the file the line was read from.
+   */
+  private readonly _fileId: number;
+
+  /**
    * The raw line index [0 - length-1].
    */
   private readonly _rawLineIndex: number;
@@ -22,13 +27,23 @@ export class TextLine {
 
   /**
    * Constructs a new TextLine instance.
-   * @param {number} _fileID - The ID of the source file the line came from (not kept).
+   * @param {number} fileID - The ID of the source file the line came from. A line inserted by #include
+   *   keeps the id of the included document, so its line number is read against that file.
    * @param {string} line - The raw text of the line.
    * @param {number} lineIndex - The raw line number, zero relative [0 to lineCount - 1].
    */
-  constructor(_fileID: number, line: string, lineIndex: number) {
+  constructor(fileID: number, line: string, lineIndex: number) {
+    this._fileId = fileID;
     this._rawText = line;
     this._rawLineIndex = lineIndex;
+  }
+
+  /**
+   * Gets the ID of the source file this line was read from.
+   * @returns {number} The file id.
+   */
+  get fileId(): number {
+    return this._fileId;
   }
 
   /**

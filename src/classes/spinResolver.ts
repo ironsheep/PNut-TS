@@ -6921,7 +6921,7 @@ export class SpinResolver {
 
   private debugVerboseString(startOffset: number, endOffset: number) {
     // PNut debug_verbose_string:
-    let currSrcLine = this.srcFile?.sourceLineAt(this.currElement.sourceLineIndex).text;
+    let currSrcLine = this.srcFile?.sourceLineAt(this.currElement.fileId, this.currElement.sourceLineIndex).text;
     if (currSrcLine) {
       //if (currSrcLine && endOffset > startOffset) {
       const selectedString: string = currSrcLine.substring(startOffset, endOffset + 1);
@@ -7099,7 +7099,8 @@ export class SpinResolver {
     if (this.isLogging) this.logMessage(` -- debugTickString(${this.currElement.toString()})`);
     let foundEndWithTickStatus: boolean = false;
     const srcFile = this.srcFile;
-    const currSrcLine = srcFile?.sourceLineAt(this.currElement.sourceLineIndex).text;
+    const stringFileId: number = this.currElement.fileId;
+    const currSrcLine = srcFile?.sourceLineAt(stringFileId, this.currElement.sourceLineIndex).text;
     let stringText: string = '';
     if (srcFile !== undefined && currSrcLine) {
       const charOffset = this.currElement.sourceCharacterOffset; // the backtick
@@ -7112,8 +7113,10 @@ export class SpinResolver {
       } else {
         // the string runs on past this line, carrying each line ending as PNut's source holds it (CR)
         stringText = currSrcLine.substring(charOffset);
-        for (let lineIndex = endLineIndex + 1; lineIndex < srcFile.lastLineNumber && stringEndIndex < 0; lineIndex++) {
-          const lineText: string = srcFile.sourceLineAt(lineIndex).text;
+        // runs through this file's lines (an included file ends where its lines do)
+        const lastLineIndex: number = srcFile.lastSourceLineIndex(stringFileId);
+        for (let lineIndex = endLineIndex + 1; lineIndex <= lastLineIndex && stringEndIndex < 0; lineIndex++) {
+          const lineText: string = srcFile.sourceLineAt(stringFileId, lineIndex).text;
           stringEndIndex = this.tickStringEnd(lineText, 0);
           if (stringEndIndex >= 0) {
             stringText += `\r${lineText.substring(0, stringEndIndex)}`;

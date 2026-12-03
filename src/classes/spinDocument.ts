@@ -659,25 +659,49 @@ export class SpinDocument {
     return desiredLine;
   }
 
+  // (fileId, source line index) -> the preprocessed line, built on first use
+  private sourceLineMap: Map<number, TextLine> | undefined = undefined;
+  private sourceLineMapSize: number = -1;
+  private lastIndexByFile: Map<number, number> = new Map<number, number>();
+
   /**
-   * Returns a TextLine object representing the line at the given index.
-   * @param {number} lineIndex - The index of the line to return.
-   * @returns {TextLine} A TextLine object representing the line at the given index. If the index is out of range,
-   * returns a TextLine object representing an empty line with a line number of -1.
+   * The highest line index held for the file having id fileId (this document or one #included
+   * into it), or -1 when none of its lines are here. Lines the preprocessor dropped leave gaps below it.
    */
-  public sourceLineAt(lineIndex: number): TextLine {
-    // NOTE: fileID cannot be less than zero nor can the line number be > last line number
-    //  this just represents a line that doesn't exist
-    let desiredLine: TextLine = new TextLine(-1, '', -1);
-    if (lineIndex >= 0 && lineIndex < this.lastLineNumber) {
-      const desiredLines: TextLine[] = this.preprocessedLines.filter((textLine) => textLine.sourceLineNumber === lineIndex + 1);
-      if (desiredLines.length > 0) {
-        desiredLine = desiredLines[desiredLines.length - 1];
+  public lastSourceLineIndex(fileId: number): number {
+    this.sourceLineAt(fileId, 0); // builds the map when it is not current
+    return this.lastIndexByFile.get(fileId) ?? -1;
+  }
+
+  private static sourceLineKey(fileId: number, lineIndex: number): number {
+    return fileId * 0x1000000 + lineIndex;
+  }
+
+  /**
+   * Returns the preprocessed line that was read from line lineIndex of the file having id fileId.
+   * The file is this document or a document #included into it (textually, so its lines are in this
+   * document's preprocessed lines and carry its id).
+   * @param {number} fileId - The id of the file the line was read from.
+   * @param {number} lineIndex - The zero-relative line index within that file.
+   * @returns {TextLine} The line. If there is none (and none can be found), an empty line with a line number of -1.
+   * When the preprocessor put more than one line at the same index, the last one wins.
+   */
+  public sourceLineAt(fileId: number, lineIndex: number): TextLine {
+    if (this.sourceLineMap === undefined || this.sourceLineMapSize !== this.preprocessedLines.length) {
+      const lineMap: Map<number, TextLine> = new Map<number, TextLine>();
+      const lastIndexes: Map<number, number> = new Map<number, number>();
+      for (const textLine of this.preprocessedLines) {
+        lineMap.set(SpinDocument.sourceLineKey(textLine.fileId, textLine.sourceLineIndex), textLine);
+        lastIndexes.set(textLine.fileId, Math.max(lastIndexes.get(textLine.fileId) ?? -1, textLine.sourceLineIndex));
       }
-      //this.logMessage(`DOC: sourceLineAt(${lineIndex}) finds desiredString=[${desiredLine.text}](${desiredLine.text.length})`);
+      this.sourceLineMap = lineMap;
+      this.lastIndexByFile = lastIndexes;
+      this.sourceLineMapSize = this.preprocessedLines.length;
     }
-    // return the with additional details about the line
-    return desiredLine;
+    // NOTE: a line that doesn't exist is represented by an empty line with line number -1
+    return lineIndex >= 0
+      ? (this.sourceLineMap.get(SpinDocument.sourceLineKey(fileId, lineIndex)) ?? new TextLine(-1, '', -1))
+      : new TextLine(-1, '', -1);
   }
 
   private preProcess(): void {

@@ -4177,6 +4177,25 @@
       "note": "error_es, asm v52 p2com.asm 8667-8669, 8751-8752. Confirmed by GOLD.",
       "covers": "src/classes/spinElementizer.ts packedAsciiConversion m022: \"Empty string\"",
       "source": ["{Spin2_v55}", "CON", "  x = %\"\""]
+    },
+    {
+      "id": "err_inc_error_in_include",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut-ts", "expectLine": 4,
+      "note": "A19. #include is textual, so PNut reports a compile error in the included file against that file at its own line. expectLine is the #include line of this file, the place the included text sits; the error itself is on line 4 of the included file.",
+      "covers": "src/classes/spinElementizer.ts / spinDocument.ts sourceLineAt (A19): a compile error on a line of an #included file names that file and that line, not the includer at the #include line number",
+      "source": ["{Spin2_v55}", "PUB main()", "  return", "#include \"gen_err_inc_error_in_include__inc.spin2\""],
+      "aux": [{ "name": "inc.spin2", "sibling": true, "source": ["PUB helper()", "", "", "  junk junk"] }]
+    },
+    {
+      "id": "err_inc_error_in_nested_include",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut-ts", "expectLine": 4,
+      "note": "A19. The error is on line 5 of the grandchild include, and the middle include has its own line 5, so the file and the line must both come from the grandchild. expectLine is the #include line of this file.",
+      "covers": "src/classes/spinElementizer.ts / spinDocument.ts sourceLineAt (A19): a compile error in an include nested two deep names the innermost file at its own line",
+      "source": ["{Spin2_v55}", "PUB main()", "  return", "#include \"gen_err_inc_error_in_nested_include__mid.spin2\""],
+      "aux": [
+        { "name": "mid.spin2", "sibling": true, "source": ["PUB middle()", "  return", "#include \"gen_err_inc_error_in_nested_include__leaf.spin2\"", "PUB middle2()", "  return"] },
+        { "name": "leaf.spin2", "sibling": true, "source": ["PUB leaf()", "", "", "", "  junk junk"] }
+      ]
     }
   ]
 }

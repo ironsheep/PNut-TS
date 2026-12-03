@@ -59,8 +59,8 @@ export class Spin2Parser {
   }
 
   get failingFileID(): number {
-    // used during exception reporting
-    return this.spinResolver.failingFileID;
+    // used during exception reporting; follows the same branch as sourceLineNumber
+    return this.elementizer.isCurrentlyElementizing ? this.elementizer.failingFileID : this.spinResolver.failingFileID;
   }
 
   public setSourceFile(spinCode: SpinDocument) {

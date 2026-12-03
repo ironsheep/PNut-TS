@@ -71,6 +71,7 @@ export class SpinElementizer {
   private currLineIndex: number = -1;
   private currCharacterIndex: number = 0;
   private symbolLineNumber: number = 0;
+  private symbolFileId: number = -1; // file of the line the symbol started on (the next line may be loaded by the time it is built)
   private symbolCharacterOffset: number = 0;
   private currentTextLine: TextLine;
   private unprocessedLine: string = '';
@@ -102,6 +103,7 @@ export class SpinElementizer {
     this.currLineIndex = -1;
     this.currCharacterIndex = 0;
     this.symbolLineNumber = 0;
+    this.symbolFileId = this.srcFile.fileId;
     this.symbolCharacterOffset = 0;
     this.at_eol = false;
     this.at_eof = false;
@@ -133,6 +135,11 @@ export class SpinElementizer {
     //  ultimately this will be line with error on it
     //if (this.isLogging) this.logMessage(`* sourceLineNumber() currentTextLine=[${this.currentTextLine.text}]`);
     return this.currentTextLine !== undefined ? this.currentTextLine.sourceLineNumber : -1;
+  }
+
+  get failingFileID(): number {
+    // the file of the line being elementized, which an #included file's lines carry as their own
+    return this.currentTextLine !== undefined && this.currentTextLine.fileId >= 0 ? this.currentTextLine.fileId : this.srcFile.fileId;
   }
 
   get isCurrentlyElementizing(): boolean {
@@ -459,7 +466,7 @@ export class SpinElementizer {
       const lineNbrString: string = this.lineNumberString(this.symbolLineNumber, this.symbolCharacterOffset);
       if (this.isLogging) this.logMessage(`- get_element_entries() Ln#${lineNbrString} - type=(${elemTypeStr}), value=(${valueToDisplay})`);
       if (this.isLogging) this.logMessage(''); // blank line
-      const singleElement = new SpinElement(this.srcFile.fileId, typeFound, valueFound, this.symbolLineNumber - 1, this.symbolCharacterOffset);
+      const singleElement = new SpinElement(this.symbolFileId, typeFound, valueFound, this.symbolLineNumber - 1, this.symbolCharacterOffset);
       let symbolColumn: number = this.lastSymboblEndOffset + 1;
       if (typeFound != eElementType.type_end) {
         symbolColumn = this.calculateColumnToOffset(this.symbolCharacterOffset, this.currentTextLine.text);
@@ -647,7 +654,7 @@ export class SpinElementizer {
   }
 
   private buildElement(type: eElementType, value: bigint | string, charOffset: number, alternateCharOffset?: number): SpinElement {
-    const newElement: SpinElement = new SpinElement(this.srcFile.fileId, type, value, this.currentTextLine.sourceLineNumber - 1, charOffset);
+    const newElement: SpinElement = new SpinElement(this.failingFileID, type, value, this.currentTextLine.sourceLineNumber - 1, charOffset);
     const symbolColumn: number = this.calculateColumnToOffset(charOffset, this.currentTextLine.text);
     newElement.setSourceColumnOffset(symbolColumn);
     if (alternateCharOffset) {
@@ -902,6 +909,7 @@ export class SpinElementizer {
 
   private recordSymbolLocation(): void {
     this.symbolLineNumber = this.sourceLineNumber;
+    this.symbolFileId = this.failingFileID;
     this.symbolCharacterOffset = this.currCharacterIndex;
   }
 
