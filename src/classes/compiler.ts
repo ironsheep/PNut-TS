@@ -10,7 +10,7 @@ import { RegressionReporter } from './regression';
 import { DatFile, ObjFile, SpinFiles } from './spinFiles';
 import { SymbolTable } from './symbolTable';
 import { ChildObjectsImage } from './childObjectsImage';
-import { loadFileAsUint8Array, loadUint8ArrayFailed } from '../utils/files';
+import { loadFileAsUint8Array } from '../utils/files';
 import { ObjectImage } from './objectImage';
 import path from 'path';
 import { OBJ_LIMIT } from './spinResolver';
@@ -636,22 +636,24 @@ export class Compiler {
             if (this.isLoggingOutline) this.logMessageOutline(`++ DAT FILE Compiler have (${dataFiles}) data files listLen=(${datFileList.length})`);
             for (let datFileIdx = 0; datFileIdx < datFileList.length; datFileIdx++) {
               const datFile: DatFile = datFileList[datFileIdx];
-              const datImage: Uint8Array = loadFileAsUint8Array(datFile.fileSpec, this.context);
+              const datImage: Uint8Array | undefined = loadFileAsUint8Array(datFile.fileSpec, this.context);
               const filename: string = path.basename(datFile.fileSpec);
-              const failedToLoad: boolean = loadUint8ArrayFailed(datImage) ? true : false;
-              if (failedToLoad == false) {
-                if (this.isLoggingOutline)
-                  this.logMessageOutline(
-                    `++ DAT FILE Compiler [dfd=${this.datFileData.id}]  [${filename}], idx=(${datFileIdx}) len=(${datImage.length})`
-                  );
-                // ensure fits
-                this.datFileData.ensureFits(fileDataOffset, datImage.length);
-                // place file content into image
-                this.datFileData.rawUint8Array.set(datImage, fileDataOffset);
-                // record new arrival
-                this.datFileData.recordLengthOffsetForFilename(filename, fileDataOffset, datImage.length);
-                fileDataOffset += datImage.length;
+              if (datImage === undefined) {
+                // defensive: a missing or unreadable file is reported earlier, when the
+                // FILE directive is resolved (externalFiles.ts)
+                throw new Error(`Unable to read DAT file [${filename}]`);
               }
+              if (this.isLoggingOutline)
+                this.logMessageOutline(
+                  `++ DAT FILE Compiler [dfd=${this.datFileData.id}]  [${filename}], idx=(${datFileIdx}) len=(${datImage.length})`
+                );
+              // ensure fits
+              this.datFileData.ensureFits(fileDataOffset, datImage.length);
+              // place file content into image
+              this.datFileData.rawUint8Array.set(datImage, fileDataOffset);
+              // record new arrival
+              this.datFileData.recordLengthOffsetForFilename(filename, fileDataOffset, datImage.length);
+              fileDataOffset += datImage.length;
             }
           }
           //

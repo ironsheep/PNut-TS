@@ -4,7 +4,7 @@
 
 import path from 'path';
 import { Context } from '../utils/context';
-import { fileExists, loadFileAsUint8Array, loadUint8ArrayFailed } from '../utils/files';
+import { fileExists, loadFileAsUint8Array } from '../utils/files';
 
 // src/classes/externalFiles.ts
 
@@ -110,10 +110,7 @@ export class ExternalFiles {
   private loadImage(fileSpec: string): Uint8Array | undefined {
     let desiredImage: Uint8Array | undefined = undefined;
     if (fileExists(fileSpec)) {
-      const tmpImage = loadFileAsUint8Array(fileSpec, this.context);
-      if (loadUint8ArrayFailed(tmpImage) == false) {
-        desiredImage = tmpImage;
-      }
+      desiredImage = loadFileAsUint8Array(fileSpec, this.context);
     }
     return desiredImage;
   }

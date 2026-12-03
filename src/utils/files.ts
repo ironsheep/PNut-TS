@@ -251,9 +251,13 @@ export function loadFileAsString(fspec: string): string {
   return fileContent;
 }
 
-const EMPTY_CONTENT_MARKER: string = 'XY$$ZZY';
-
-export function loadFileAsUint8Array(fspec: string, ctx: Context | undefined = undefined): Uint8Array {
+/**
+ * Read a file's bytes.
+ *
+ * @returns the bytes, or undefined when the file is missing or cannot be read. Every
+ *  byte sequence, the empty one included, is real file content.
+ */
+export function loadFileAsUint8Array(fspec: string, ctx: Context | undefined = undefined): Uint8Array | undefined {
   let fileContent: Uint8Array | undefined = undefined;
   if (fs.existsSync(fspec)) {
     try {
@@ -267,10 +271,7 @@ export function loadFileAsUint8Array(fspec: string, ctx: Context | undefined = u
     if (ctx) ctx.logger.logMessage(`TRC: loadFileAsUint8Array() fspec=[${fspec}] NOT FOUND!`);
   }
 
-  if (fileContent === undefined) {
-    const encoder = new TextEncoder();
-    fileContent = new Uint8Array(encoder.encode(EMPTY_CONTENT_MARKER));
-  } else {
+  if (fileContent !== undefined) {
     const fileSizeInBytes = fileSize(fspec);
     if (fileSizeInBytes != fileContent.length) {
       if (ctx)
@@ -278,14 +279,4 @@ export function loadFileAsUint8Array(fspec: string, ctx: Context | undefined = u
     }
   }
   return fileContent;
-}
-
-export function loadUint8ArrayFailed(content: Uint8Array): boolean {
-  // Convert Uint8Array back to string
-  const decoder = new TextDecoder();
-  const checkContent = content.length > 7 ? content.slice(0, 7) : content;
-  const decodedString = decoder.decode(checkContent);
-  // Test if decoded string is 'XY$$ZZY'
-  const emptyStatus = decodedString === EMPTY_CONTENT_MARKER;
-  return emptyStatus;
 }
