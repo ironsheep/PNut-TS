@@ -1,50 +1,71 @@
-# PLOT Display Window - Theory of Operations
+# PNut-TS - PLOT Display Window Theory of Operations
+A joint project between Chip Gracey and Stephen M Moraco.
 
-**Current as of**: PNut v55 for Propeller 2
-**Directive coverage verified**: 2026-06-01 against `DebugDisplayUnit.pas` (v55)
-**Companion**: [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) — cross-window config/display/keyboard/mouse reference
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how the DEBUG **PLOT** window draws: the coordinate system, the drawing primitives, text, layers and sprites, and the update model. Every claim cites the line in `REF-V52A/DebugDisplayUnit.pas` (v55) it comes from.
+
+**Current as of**: PNut v55 for Propeller 2<br>
+**Directive coverage verified**: 2026-06-01 against `DebugDisplayUnit.pas` (v55); line citations and worked numbers re-checked 2026-12-03
 
 ## Table of Contents
 
-1. [Introduction](#1-introduction)
-2. [Architecture Overview](#2-architecture-overview)
-3. [Display Type and Constants](#3-display-type-and-constants)
-4. [Data Structures](#4-data-structures)
-5. [Configuration and Initialization](#5-configuration-and-initialization)
-6. [Coordinate System](#6-coordinate-system)
-7. [Drawing Primitives](#7-drawing-primitives)
-8. [Text Rendering System](#8-text-rendering-system)
-9. [Layer System](#9-layer-system)
-10. [Sprite Rendering](#10-sprite-rendering)
-11. [Update Processing](#11-update-processing)
-12. [Rendering Pipeline](#12-rendering-pipeline)
-13. [User Input Feedback](#13-user-input-feedback)
-14. [Performance Characteristics](#14-performance-characteristics)
-15. [Comparison with Other Display Types](#15-comparison-with-other-display-types)
-16. [Usage Examples](#16-usage-examples)
-17. [Implementation Details](#17-implementation-details)
-18. [Element Array Protocol Specification](#18-element-array-protocol-specification)
-19. [Buffer Management and Timing](#19-buffer-management-and-timing)
-20. [Bitmap System and Double-Buffering](#20-bitmap-system-and-double-buffering)
-21. [Shared Infrastructure](#21-shared-infrastructure)
-22. [Initialization Lifecycle](#22-initialization-lifecycle)
-23. [Summary](#23-summary)
+On this Page:
+
+- [Introduction](#1-introduction) - what PLOT draws, and the key routines
+- [Architecture Overview](#2-architecture-overview) - the data path from the P2 to the canvas
+- [Display Type and Constants](#3-display-type-and-constants) - `dis_plot`, size limits, layer count, command keys
+- [Data Structures](#4-data-structures) - coordinate, drawing, text, layer and sprite state
+- [Directive Reference (v55-verified)](#directive-reference-v55-verified) - configuration and drawing directives, keyboard and mouse
+- [Receiving types and numeric parity](#receiving-types--numeric-parity--writer-level-bounding-ts-port-contract) - storage types, writer-level bounds, `Break` versus `Continue`
+- [Configuration and Initialization](#5-configuration-and-initialization) - `PLOT_Configure`
+- [Coordinate System](#6-coordinate-system) - Cartesian, polar, origin, `PRECISE`
+- [Drawing Primitives](#7-drawing-primitives) - DOT, LINE, CIRCLE, OVAL, BOX, OBOX
+- [Text Rendering System](#8-text-rendering-system) - TEXT, style bits, angle
+- [Layer System](#9-layer-system) - LAYER and CROP
+- [Sprite Rendering](#10-sprite-rendering) - SPRITEDEF and SPRITE
+- [Update Processing](#11-update-processing) - the command categories and update modes
+- [Rendering Pipeline](#12-rendering-pipeline) - the two bitmaps, anti-aliasing
+- [User Input Feedback](#13-user-input-feedback) - PC_KEY and PC_MOUSE
+- [Performance Characteristics](#14-performance-characteristics) - memory, and what is not measured
+- [Comparison with Other Display Types](#15-comparison-with-other-display-types) - BITMAP, SCOPE, SPECTRO
+- [Usage Examples](#16-usage-examples) - worked directive streams
+- [Implementation Details](#17-implementation-details) - elements, fixed point, colors
+- [Element Array Protocol Specification](#18-element-array-protocol-specification) - what the parser consumes
+- [Buffer Management and Timing](#19-buffer-management-and-timing) - update model
+- [Bitmap System and Double-Buffering](#20-bitmap-system-and-double-buffering) - `BitmapToCanvas`
+- [Shared Infrastructure](#21-shared-infrastructure) - colors, fixed point, polar, text
+- [Initialization Lifecycle](#22-initialization-lifecycle) - create, configure, close
+- [Summary](#23-summary) - capabilities in one table
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) - cross-window config, display, keyboard and mouse reference
+- [Theory of Operations](../Theory-of-Operations.md) - the compile flow
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ---
 
 ## 1. Introduction
 
-The **PLOT** display window is a versatile vector graphics display system for the Propeller 2 (P2) microcontroller debug environment. It provides a comprehensive 2D drawing canvas with support for:
+The **PLOT** display window is a vector graphics window in the Propeller 2 (P2) debug environment. It provides a 2D drawing canvas with support for:
 
 - **Primitive shapes** (dots, lines, circles, ovals, rectangles, rounded rectangles)
 - **Text rendering** with arbitrary rotation angles and styles
 - **Dual coordinate systems** (Cartesian and polar)
 - **Multi-layer compositing** (up to 8 bitmap layers)
 - **Sprite rendering** with transformations
-- **Sub-pixel precision** with anti-aliased rendering
+- **Sub-pixel placement** (after `PRECISE`) with anti-aliased rendering
 - **User input feedback** (mouse and keyboard)
 
-The PLOT window is implemented in `DebugDisplayUnit.pas` and is one of 9 specialized debug display types. It is particularly suited for creating custom visualizations, graphs, plots, and user interfaces.
+The PLOT window is implemented in `DebugDisplayUnit.pas` and is one of 9 specialized debug display types. You use it for custom visualizations, graphs and simple user interfaces.
 
 **File Location**: `DebugDisplayUnit.pas`
 
@@ -69,7 +90,7 @@ The PLOT window operates within the P2 debug display system:
 └────────────────────────┬────────────────────────────────────┘
                          │
                          │ Serial Protocol
-                         │ (Element Arrays)
+                         │ (text line)
                          ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                      SerialUnit.pas                          │
@@ -108,6 +129,8 @@ The PLOT window operates within the P2 debug display system:
 └─────────────────────────────────────────────────────────────┘
 ```
 
+**What the host source confirms about the diagram**: `SerialUnit.pas` runs a `TSerialThread` (10, 487) that fills a 16 MB ring buffer, `RxBuffSize = $1000000` (52). `DebugUnit.pas` reads bytes from it, collects a backtick display string up to a carriage return (205-221), and calls the external `P2ParseDebugString` (`GlobalUnit.pas:159`) to turn it into the element arrays. When `DebugDisplayType[0] = 1` it creates `TDebugDisplayForm.Create(Application)` (226). When it is 2 it calls `UpdateDisplay` on each target form (236). The serial link carries text, not element arrays. The boxes labelled `Windows VCL Canvas` and "Double-Buffered" describe Windows behavior that was not checked.
+
 ### 2.2 Data Flow
 
 **Configuration Flow** (Window Creation):
@@ -137,7 +160,7 @@ dis_plot = 5;
 
 The PLOT display is identified by type code `5` in the debug display system.
 
-**Source Location**: Line 38 in DebugDisplayUnit.pas
+**Source Location**: Line 27 in DebugDisplayUnit.pas
 
 ### 3.2 Size Constraints
 
@@ -152,11 +175,14 @@ plot_hmax    = 2048;    // Maximum height in pixels
 - `plot_wmin/plot_hmin`: Minimum display dimensions ensure sufficient space for meaningful visualization
 - `plot_wmax/plot_hmax`: Maximum dimensions prevent excessive memory usage and maintain performance
 
-**Memory Calculation**:
-- Maximum bitmap size: 2048 × 2048 × 4 bytes (RGBA) = 16 MB per bitmap
-- With 8 layer bitmaps: up to 128 MB additional memory
+`plot_wmax` and `plot_hmax` are `SmoothFillMax`, which is `DataSets`, which is `1 shl DataSetsExp` with `DataSetsExp = 11`: 2048 (lines 154-155, 208).
 
-**Source Location**: Lines 60-63 in DebugDisplayUnit.pas
+**Memory Calculation**:
+- `Bitmap[0]` and `Bitmap[1]` are `pf24bit` (597, 599): 3 bytes per pixel
+- Maximum size: 2048 × 2048 × 3 bytes = 12 MiB per bitmap, 24 MiB for the pair
+- The 8 layer bitmaps are sized by the BMP files loaded into them, not by `plot_wmax`
+
+**Source Location**: Lines 218-221 in DebugDisplayUnit.pas
 
 ### 3.3 Layer System
 
@@ -166,7 +192,7 @@ plot_layermax = 8;      // Maximum number of layer bitmaps
 
 The PLOT window supports up to 8 independent bitmap layers that can be loaded from external BMP files and composited onto the main display canvas.
 
-**Source Location**: Line 64 in DebugDisplayUnit.pas
+**Source Location**: Line 222 in DebugDisplayUnit.pas
 
 ### 3.4 Command Key Constants
 
@@ -189,7 +215,7 @@ The PLOT window responds to the following command keys:
 | `key_cartesian` | 45 | `CARTESIAN` | Enable Cartesian coordinates |
 | `key_origin` | 65 | `ORIGIN` | Set coordinate origin |
 | `key_set` | 77 | `SET` | Set current position |
-| `key_precise` | 71 | `PRECISE` | Toggle precision mode |
+| `key_precise` | 71 | `PRECISE` | Toggle between whole-pixel and 8.8 fixed-point coordinates (see 6.5) |
 
 **Source Locations**: Lines 44-122 in DebugDisplayUnit.pas
 
@@ -212,10 +238,10 @@ vPixelX      : integer;     // Current X position (relative to origin)
 vPixelY      : integer;     // Current Y position (relative to origin)
 
 // Precision control
-vPrecise     : byte;        // Precision mode: 8 = sub-pixel, 0 = pixel (decl 342)
+vPrecise     : byte;        // Shift applied to user coordinates: 8 = whole pixels (default), 0 = raw 8.8 fixed point (decl 342)
 
 // Polar coordinate parameters
-vTwoPi       : int64;       // Full circle value (default: $100000000 = 2^32; decl 315 — must be int64, the default does not fit int32)
+vTwoPi       : int64;       // Full circle value (default: $100000000 = 2^32; decl 315 - must be int64, the default does not fit int32)
 vTheta       : integer;     // Theta offset for polar coordinates
 ```
 
@@ -224,7 +250,7 @@ vTheta       : integer;     // Theta offset for polar coordinates
 - **vDirX/vDirY**: Allow coordinate system flipping for different orientations
 - **vOffsetX/vOffsetY**: Define the origin point for drawing operations
 - **vPixelX/vPixelY**: Track the current drawing position
-- **vPrecise**: Controls sub-pixel precision (8 = 1/256th pixel, 0 = whole pixel)
+- **vPrecise**: The left shift applied to coordinates and line sizes before drawing. At 8 (the default) they are whole pixels. At 0 they are taken as 8.8 fixed point, so 256 equals one pixel (see 6.5)
 - **vTwoPi**: Defines the value representing a full circle in polar mode
 - **vTheta**: Adds an angular offset to all polar coordinates
 
@@ -241,10 +267,10 @@ vDotSizeY := 1;
 vPlotColor := DefaultPlotColor;   // clCyan  = $00FFFF (consts 184/195)
 vTextColor := DefaultTextColor;   // clWhite = $FFFFFF (consts 187/196)
 vOpacity := $FF;
-vPrecise := 8;            // Sub-pixel precision enabled
+vPrecise := 8;            // Whole-pixel coordinates (PRECISE toggles to 0)
 ```
 
-> **v55 note:** `vPolar` is **not** reset in `PLOT_Configure`. It retains whatever value it had at window creation (typically False from `FormCreate`). `vPolar` is only written by `POLAR`/`CARTESIAN` directives in the update phase.
+> **v55 note:** `vPolar` is **not** reset in `PLOT_Configure`. It is reset by the shared `SetDefaults` (`vPolar := False`, 2908), which `FormCreate` calls at 631 just before the `case DisplayType` dispatch at 633-643. `SetDefaults` also sets `vTwoPi := $100000000` and `vTheta := 0`. After that `vPolar` is only written by the `POLAR` and `CARTESIAN` directives in the update phase.
 
 ### 4.2 Drawing State Variables
 
@@ -252,7 +278,7 @@ vPrecise := 8;            // Sub-pixel precision enabled
 vPlotColor   : integer;     // Current drawing color (RGB24)
 vTextColor   : integer;     // Text color (RGB24)
 vBackColor   : integer;     // Background color (RGB24)
-vOpacity     : byte;        // Transparency (0-255, 255 = opaque; decl 341 — byte, so writes are `& $FF` truncated)
+vOpacity     : byte;        // Transparency (0-255, 255 = opaque; decl 341 - byte, so writes are `& $FF` truncated)
 vLineSize    : integer;     // Line/dot size in pixels
 ```
 
@@ -266,12 +292,12 @@ vLineSize    : integer;     // Line/dot size in pixels
 ### 4.3 Text Rendering Variables
 
 ```pascal
-vTextSize    : integer;     // Font size in points — default DefaultTextSize = 10
+vTextSize    : integer;     // Font size in points - default DefaultTextSize = 10
                             //   (PLOT_Configure does not set it; changed at runtime
-                            //   via TEXTSIZE or the inline size of TEXT, clamp 6..200)
-vTextStyle   : integer;     // Style encoding (decl 340 — full signed integer; only the low bits
+                            //   via TEXTSIZE (clamped 6..200) or the inline size of TEXT (not clamped, 2045-2048))
+vTextStyle   : integer;     // Style encoding (decl 340 - full signed integer; only the low bits
                             //   weight/italic/underline/halign/valign are consumed downstream)
-vTextAngle   : integer;     // Text rotation angle (tenths of degrees; stored 0-3590, MakeTextAngle = (val mod 360)*10)
+vTextAngle   : integer;     // Text rotation angle (tenths of degrees; Cartesian 0-3590 from (val mod 360)*10, polar 0-3600 from MakeTextAngle at 3073-3077)
 ```
 
 **Style Encoding** (vTextStyle bit fields):
@@ -285,7 +311,7 @@ vTextAngle   : integer;     // Text rotation angle (tenths of degrees; stored 0-
 | 6-7 | $C0 | 0-3 | Vertical alignment: 0/1=center, 2=top, 3=bottom |
 
 **Text Angle Units**:
-- Stored in tenths of degrees (0-3590; one full turn = 3600 maps to 0)
+- Stored in tenths of degrees. Cartesian: 0-3590, one full turn (3600) maps to 0. Polar: `Round(val mod vTwoPi / vTwoPi * 3600)` can reach 3600 when the input rounds up to a full turn
 - Windows expects angle in tenths of degrees
 - Polar mode converts vTwoPi units to degrees
 
@@ -308,7 +334,7 @@ PlotBitmap   : array[0..plot_layermax - 1] of TBitmap;  // 8 layer bitmaps
 for i := 0 to plot_layermax - 1 do PlotBitmap[i] := TBitmap.Create;
 ```
 
-> **v55 note:** `PixelFormat := pf32bit` is not set in v55 — it was present in an earlier revision.
+> **v55 note:** `PixelFormat := pf32bit` is not set in v55 - it was present in an earlier revision.
 
 **Cleanup** (PLOT_Close, lines 2169-2174):
 ```pascal
@@ -330,18 +356,18 @@ const
   SpriteMaxY   = 32;      // Maximum sprite height in pixels
 
 var
-  SpriteSizeX  : array[0..SpriteMax - 1] of integer;          // Sprite widths
-  SpriteSizeY  : array[0..SpriteMax - 1] of integer;          // Sprite heights
-  SpritePixels : array[0..SpriteMax * SpriteMaxX * SpriteMaxY - 1] of byte;    // Pixel indices
-  SpriteColors : array[0..SpriteMax * 256 - 1] of integer;    // Color palettes (RGBA)
+  SpriteSizeX  : array[0..SpriteMax - 1] of byte;             // Sprite widths (decl 399)
+  SpriteSizeY  : array[0..SpriteMax - 1] of byte;             // Sprite heights (decl 400)
+  SpritePixels : array[0..SpriteMax * SpriteMaxX * SpriteMaxY - 1] of byte;    // Pixel indices (397)
+  SpriteColors : array[0..SpriteMax * 256 - 1] of integer;    // Color palettes (RGBA, 398)
 ```
 
 **Total Memory**:
-- SpriteSizeX: 256 × 4 bytes = 1 KB
-- SpriteSizeY: 256 × 4 bytes = 1 KB
+- SpriteSizeX: 256 × 1 byte = 256 bytes
+- SpriteSizeY: 256 × 1 byte = 256 bytes
 - SpritePixels: 256 × 32 × 32 = 256 KB
 - SpriteColors: 256 × 256 × 4 bytes = 256 KB
-- **Total: ~514 KB**
+- **Total: 524,800 bytes (~513 KB)**
 
 ---
 
@@ -356,9 +382,9 @@ Accepted by `PLOT_Configure` only (window-creation phase). Line refs: 1882–190
 
 | Directive | Parameters | Range / Default | Notes |
 |---|---|---|---|
-| `TITLE` | `'string'` | — | Window title |
+| `TITLE` | `'string'` | - | Window title |
 | `POS` | `left top` | Screen coords | Window screen position |
-| `SIZE` | `width height` | 32–2048 each; **default 256 × 256** (from global `SetDefaults` 2880–2884; `PLOT_Configure` does not override) | Canvas dimensions (client = `vWidth·vDotSize × vHeight·vDotSizeY`; with default dotsize 1×1 → 256 × 256 px, zero margins) |
+| `SIZE` | `width height` | 32–2048 each; **default 256 × 256** (from global `SetDefaults` 2884–2885; `PLOT_Configure` does not override) | Canvas dimensions (client = `vWidth·vDotSize × vHeight·vDotSizeY`; with default dotsize 1×1 → 256 × 256 px, zero margins) |
 | `DOTSIZE` | `x {y}` | **1–256** each; default **1×1** | Pixel-scaling factor; if only x given, y copies x (`1891-1894`) |
 | color-mode | `LUT1`…`RGB24` | Keyword token | Initial color mode (`KeyColorMode`; `1896-1897`) |
 | `LUTCOLORS` | `rgb24…` | 256 color longs | 256-entry LUT palette (`1898-1899`) |
@@ -366,7 +392,7 @@ Accepted by `PLOT_Configure` only (window-creation phase). Line refs: 1882–190
 | `UPDATE` | _(flag)_ | Default: off (auto-update) | Enable manual-update (buffered) mode (`1902-1903`) |
 | `HIDEXY` | _(flag)_ | Default: show | Suppress on-screen cursor coordinate readout (`1904-1905`) |
 
-> **v55 note:** `POLAR`, `CARTESIAN`, `TEXTSIZE`, `SAMPLES`, and `RATE` are **not** accepted in `PLOT_Configure` — they are update-phase-only directives. The v51a-era documentation of those as config parameters was incorrect.
+> **v55 note:** `POLAR`, `CARTESIAN`, `TEXTSIZE`, `SAMPLES`, and `RATE` are **not** accepted in `PLOT_Configure` - they are update-phase-only directives. The v51a-era documentation of those as config parameters was incorrect.
 
 ### Display / data directives (drawing command set)
 
@@ -379,19 +405,19 @@ Accepted by `PLOT_Update` (1918–2155). PLOT is the only window whose update ph
 | `BACKCOLOR` | `color` | Any color | 1932–1933 | Set background color |
 | `COLOR` | `color` | Any color | 1934–1943 | Set `vPlotColor`; if next key is `TEXT`, also sets `vTextColor` |
 | `BLACK`…`GRAY` | `{brightness}` | Brightness 0–15 | 1934–1943 | Named-color shorthand; optional brightness nibble |
-| `OPACITY` | `byte` | **0–255** by byte truncation; default `$FF` | 1944–1945 | `if NextNum then vOpacity := val` — no `Within` clamp; `vOpacity` is a `byte`, so the 0–255 bound is byte truncation (`& $FF`) on store, not a parse-time clamp |
-| `PRECISE` | _(toggle)_ | Starts at 8 (on) | 1946–1947 | XOR `vPrecise` 8↔0; enables/disables sub-pixel fixed-point |
-| `LINESIZE` | `size` | — | 1948–1949 | Set `vLineSize` default for DOT/LINE |
-| `ORIGIN` | `{x y}` | — | 1950–1956 | Set coordinate origin; no args = use current `vPixelX,vPixelY` |
-| `SET` | `x_rho y_theta` | — | 1957–1964 | Set current position; applies polar conversion if `vPolar` |
+| `OPACITY` | `byte` | **0–255** by byte truncation; default `$FF` | 1944–1945 | `if NextNum then vOpacity := val` - no `Within` clamp; `vOpacity` is a `byte`, so the 0–255 bound is byte truncation (`& $FF`) on store, not a parse-time clamp |
+| `PRECISE` | _(toggle)_ | Starts at 8 (whole-pixel coordinates) | 1946–1947 | XOR `vPrecise` 8↔0. At 0, coordinates and line sizes are taken as 8.8 fixed point (see 6.5) |
+| `LINESIZE` | `size` | - | 1948–1949 | Set `vLineSize` default for DOT/LINE |
+| `ORIGIN` | `{x y}` | - | 1950–1956 | Set coordinate origin; no args = use current `vPixelX,vPixelY` |
+| `SET` | `x_rho y_theta` | - | 1957–1964 | Set current position; applies polar conversion if `vPolar` |
 | `DOT` | `{linesize {opacity}}` | linesize default `vLineSize`; opacity default `vOpacity` | 1965–1979 | Draw dot at current position; does **not** advance position |
 | `LINE` | `x_rho y_theta {linesize {opacity}}` | linesize default `vLineSize`; opacity default `vOpacity` | 1980–2011 | Draw line; advances `vPixelX/Y` to destination |
 | `CIRCLE` | `width {linesize {opacity}}` | linesize default 0 (filled); opacity default `vOpacity` | 2012–2036 | Filled/outlined circle; center = current pos via `PLOT_GetXY` |
 | `OVAL` | `width height {linesize {opacity}}` | linesize default 0 (filled); opacity default `vOpacity` | 2012–2036 | Filled/outlined ellipse; center = current pos |
 | `BOX` | `width height {linesize {opacity}}` | linesize default 0 (filled); opacity default `vOpacity` | 2012–2036 | Filled/outlined rectangle; center = current pos |
 | `OBOX` | `width height xradius yradius {linesize {opacity}}` | linesize default 0 (filled); opacity default `vOpacity` | 2012–2036 | Rounded rectangle; center = current pos |
-| `TEXTSIZE` | `size` | — | 2037–2038 | Set default text point size (`KeyTextSize`) |
-| `TEXTSTYLE` | `style` | signed int (only low byte used) | 2039–2040 | `KeyVal(vTextStyle)` — stores full signed int; only low bits (weight/italic/underline/halign/valign) consumed downstream |
+| `TEXTSIZE` | `size` | - | 2037–2038 | Set default text point size (`KeyTextSize`) |
+| `TEXTSTYLE` | `style` | signed int (only low byte used) | 2039–2040 | `KeyVal(vTextStyle)` - stores full signed int; only low bits (weight/italic/underline/halign/valign) consumed downstream |
 | `TEXTANGLE` | `angle` | degrees 0–359 (Cartesian) or 0–vTwoPi (polar) | 2041–2042 | Set `vTextAngle`; calls `MakeTextAngle` for unit conversion |
 | `TEXT` | `{size {style {angle}}} 'string'` | up to 3 optional numeric overrides | 2043–2055 | Render string |
 | `LAYER` | `layer 'filename.bmp'` | layer **1–8** | 2056–2062 | Load BMP file into layer; file must exist with `.bmp` extension |
@@ -400,15 +426,15 @@ Accepted by `PLOT_Update` (1918–2155). PLOT is the only window whose update ph
 | `SPRITE` | `id {orientation {scale {opacity}}}` | id **0–255**; orientation **0–7** default 0; scale **1–64** default 1; opacity **0–255** default `vOpacity` | 2102–2134 | Render sprite at current pos |
 | `POLAR` | `{twopi {theta}}` | twopi default `$100000000`; theta default 0 | 2135–2136 | Enable polar mode (`KeyTwoPi`); sets `vPolar`, `vTwoPi`, `vTheta` |
 | `CARTESIAN` | `{flipy {flipx}}` | flipy/flipx 0 or 1 | 2137–2142 | Disable polar mode; optionally set `vDirY`, `vDirX` flip flags |
-| `CLEAR` | _(none)_ | — | 2143–2144 | Clear canvas to `vBackColor` (`ClearBitmap`) |
-| `UPDATE` | _(none)_ | — | 2145–2146 | Flush `Bitmap[0]` to screen (`BitmapToCanvas(0)`) |
-| `SAVE` | _(see KeySave)_ | — | 2147–2148 | Write canvas to `<name>.bmp` or desktop region |
-| `PC_KEY` | _(none)_ | — | 2149–2150 | Poll keyboard latch → transmit 1 LONG to P2 (`SendKeyPress`) |
-| `PC_MOUSE` | _(none)_ | — | 2151–2152 | Transmit 2 LONGs to P2: packed x/y/buttons/wheel + pixel color (`SendMousePos`) |
+| `CLEAR` | _(none)_ | - | 2143–2144 | Clear canvas to `vBackColor` (`ClearBitmap`) |
+| `UPDATE` | _(none)_ | - | 2145–2146 | Flush `Bitmap[0]` to screen (`BitmapToCanvas(0)`) |
+| `SAVE` | _(see KeySave)_ | - | 2147–2148 | Write canvas to `<name>.bmp` or desktop region |
+| `PC_KEY` | _(none)_ | - | 2149–2150 | Poll keyboard latch → transmit 1 LONG to P2 (`SendKeyPress`) |
+| `PC_MOUSE` | _(none)_ | - | 2151–2152 | Transmit 2 LONGs to P2: packed x/y/buttons/wheel + pixel color (`SendMousePos`) |
 
 ### Keyboard & mouse
 
-PLOT uses the **shared input model** (see Matrix §4). All nine debug-display windows share identical form-level handlers — there is no PLOT-specific keyboard or mouse logic beyond coordinate mapping.
+PLOT uses the **shared input model** (see Matrix §4). All nine debug-display windows share identical form-level handlers - there is no PLOT-specific keyboard or mouse logic beyond coordinate mapping.
 
 | Handler | Lines | Behavior |
 |---|---|---|
@@ -451,21 +477,21 @@ A directive that stores into a `byte` receiver (`OPACITY`, `PRECISE`, sprite pix
 
 Geometry is **not** range-checked when parsed; it is bounded inside the drawing routines:
 
-- **Thickness clamp — 128 px.** `SmoothLine` clamps the (8.8-fixed) radius via `radius1 := Min(radius, maxr shl 8)` with `maxr = 128` (3872). Line, dot, and shape outline thickness therefore saturate at 128 px regardless of the requested `linesize`.
-- **Shape dimension rejection.** `SmoothShape` `Exit`s (draws nothing) unless `xs/ys ∈ [1, SmoothFillMax]`, `xro/yro ∈ [0, SmoothFillMax shr 1]`, and `thick ≥ 0` (`SmoothFillMax` = 2048 → `xs/ys ∈ [1,2048]`, `xro/yro ∈ [0,1024]`); see guards 3606–3612. Out-of-range width/height/radius silently produces no shape.
+- **Radius clamp - 128 px.** `SmoothLine` clamps the (8.8-fixed) radius via `radius1 := Min(radius, maxr shl 8)` with `maxr = 128` (3846, 3872). `DOT` and `LINE` pass `linesize shl vPrecise shr 1` as the radius, so the thickness saturates at a 128 px radius, a 256 px linesize at the default `vPrecise = 8`. `SmoothDot` is `SmoothLine(x, y, x, y, ...)` (3839-3842). Shape outlines (`thick` in `SmoothShape`) are not clamped this way.
+- **Shape dimension rejection.** `SmoothShape` `Exit`s (draws nothing) unless `xs/ys ∈ [1, SmoothFillMax]`, `xro/yro ∈ [0, SmoothFillMax shr 1]`, and `thick ≥ 0`, and also unless the center lies within `SmoothFillMax` of the bitmap on every side (`xc ∈ [-SmoothFillMax, vBitmapWidth + SmoothFillMax]`, likewise `yc`). `SmoothFillMax` = 2048 → `xs/ys ∈ [1,2048]`, `xro/yro ∈ [0,1024]`; see guards 3606–3612. Out-of-range width/height/radius silently produces no shape.
 - **Coordinate clipping.** `SmoothFill` clips `y` to `[0, vBitmapHeight)` and trims the run to `[0, vBitmapWidth)` (3783–3792); `SmoothPlot` rejects any pixel outside the bitmap (3815). Coordinates are clipped at draw time, not rejected at parse time.
 - **OBOX corner auto-clamp.** A corner radius larger than half the side is reduced to half: `if xro shl 1 > xs then xro := xs shr 1` (and likewise `yro`), 3638.
-- **`TEXTANGLE` = `val mod 360`** in Cartesian mode (`a := val mod 360 * 10`, 3076); polar mode uses `val mod vTwoPi`.
+- **`TEXTANGLE` = `val mod 360`** in Cartesian mode (`a := val mod 360 * 10`, 3076); polar mode uses `a := Round(val mod vTwoPi / vTwoPi * 3600)` (3075).
 
 ### Numeric-parity notes (Delphi → TS)
 
 - **Banker's rounding.** Delphi `Round` uses round-half-to-even. It appears in `PolarToCartesian` (`Round(Yf * rho_x)` / `Round(Xf * rho_x)`, 3069–3070) and in the gamma-corrected alpha blend in `SmoothFill` (3803) and `SmoothPlot` (3827–3829). A port must use banker's rounding here, **not** `Math.round` (round-half-up).
 - **Signed `mod`.** Pascal `mod` keeps the sign of the dividend, so a negative `TEXTANGLE` stays negative through `val mod 360`. JS `%` matches this; do not normalize to a positive residue.
-- **`shr` is logical** (unsigned) shift — use `>>>` in a port for the `shr` operations, not `>>`.
+- **`shr` is logical** (unsigned) shift - use `>>>` in a port for the `shr` operations, not `>>`.
 
 ### Control flow: `Break` vs `Continue` on a missing argument
 
-`PLOT_Update` is a `while NextKey do case val of` loop over the whole directive burst. Many directives `Break` on a missing required argument, which exits the **entire** `case`/`while` and **aborts every remaining directive in the update batch** — not just the current directive. Directives that `Break`-abort the batch include: `SET`, `LINE`, the shape group (`CIRCLE`/`OVAL`/`BOX`/`OBOX`), `TEXT` (missing string), `LAYER`, `CROP`, and `SPRITEDEF`. By contrast `CARTESIAN` and `SPRITE` use `Continue`, which skips only the current directive and keeps processing the rest of the burst.
+`PLOT_Update` is a `while NextKey do case val of` loop over the whole directive burst. Many directives `Break` on a missing required argument, which exits the **entire** `case`/`while` and **aborts every remaining directive in the update batch** - not just the current directive. Directives that `Break`-abort the batch include: `SET`, `LINE`, the shape group (`CIRCLE`/`OVAL`/`BOX`/`OBOX`), `TEXT` (missing string), `LAYER`, `CROP`, `SPRITEDEF`, and `SPRITE` when its id is missing (2105). By contrast `CARTESIAN` (2140, no flipy operand) and `SPRITE` (2112, only when the sprite id was never defined, so its size is 0) use `Continue`, which skips only the current directive and keeps processing the rest of the burst. A `Break` inside a `for` loop, as in the `TEXT` operand loop (2048) and the `SPRITEDEF` pixel and color loops (2097-2100), leaves only that loop.
 
 ### COLOR-then-TEXT binding (peek + push-back)
 
@@ -537,12 +563,12 @@ end;
 
 ### 5.2 Configuration Parameters
 
-> **v55:** Only the directives below are parsed in `PLOT_Configure`. `POLAR`, `CARTESIAN`, `TEXTSIZE`, `SAMPLES`, and `RATE` are **not** config-phase directives — they are update-phase only.
+> **v55:** Only the directives below are parsed in `PLOT_Configure`. `POLAR`, `CARTESIAN`, `TEXTSIZE`, `SAMPLES`, and `RATE` are **not** config-phase directives - they are update-phase only.
 
 | Parameter | Command | Default | Range | Purpose |
 |-----------|---------|---------|-------|---------|
-| Title | `TITLE 'string'` | "Plot" | - | Window title |
-| Position | `POS x y` | Cascaded | Screen coords | Window position |
+| Title | `TITLE 'string'` | `<window name> - PLOT` (`SetCaption`, 626, with `TypeName`) | - | Window title |
+| Position | `POS x y` | `P2.DebugDisplayLeft` / `DebugDisplayTop` (628-629) | Screen coords | Window position |
 | Size | `SIZE width height` | **256 × 256** | 32–2048 | Canvas dimensions (default from global `SetDefaults` 2884–2885; `PLOT_Configure` does not override) |
 | Dot Size | `DOTSIZE x {y}` | 1 × 1 | **1–256** | Pixel scaling (v55: `1891-1894`) |
 | Color mode | `LUT1`…`RGB24` | - | - | Initial color mode |
@@ -566,7 +592,7 @@ vDotSizeY := 1;
 vPlotColor := DefaultPlotColor;
 vTextColor := DefaultTextColor;
 vOpacity := $FF;              // Fully opaque
-vPrecise := 8;                // Sub-pixel precision
+vPrecise := 8;                // Whole-pixel coordinates (PRECISE toggles)
 ```
 
 **Step 2**: Process configuration commands
@@ -594,18 +620,18 @@ SetSize(0, 0, 0, 0);          // Create window with canvas size
 
 ## 6. Coordinate System
 
-The PLOT window features a sophisticated dual-mode coordinate system with origin control, direction flipping, and precision modes.
+The PLOT window has two coordinate modes (Cartesian and polar), an origin, direction flipping, and the `PRECISE` toggle.
 
 ### 6.1 Cartesian Mode
 
-**Default Mode**: Cartesian coordinates with origin at (0, 0) in top-left corner.
+**Default Mode**: Cartesian coordinates with the origin at (0, 0) in the **bottom-left** corner, X increasing rightward and Y increasing **upward**. With `vDirY` False, `PLOT_GetXY` maps user Y to screen row `vHeight - 1 - vOffsetY - vPixelY`, so user Y = 0 is the bottom row. The mouse readout agrees (`TextY := ClientHeight - Y` when `vDirY` is False, 722).
 
 **Standard Configuration**:
 ```pascal
 vPolar := False;
 vDirX := False;               // X increases rightward
-vDirY := False;               // Y increases downward
-vOffsetX := 0;                // Origin at top-left
+vDirY := False;               // Y increases upward (screen row counted from the bottom)
+vOffsetX := 0;                // Origin at bottom-left
 vOffsetY := 0;
 ```
 
@@ -644,14 +670,14 @@ Both flip:  screen_x = (vWidth - 1 - vOffsetX) - vPixelX
 CARTESIAN {flipy {flipx}}
 ```
 
-- `flipy`: 0 = Y increases downward (default), 1 = Y increases upward
+- `flipy`: 0 = Y increases upward (default), 1 = Y increases downward (screen convention)
 - `flipx`: 0 = X increases rightward (default), 1 = X increases leftward
 
-**Example**:
+**Example** (on a 512 × 512 canvas):
 ```
-CARTESIAN 1 0         // Mathematical convention: Y up, X right
+CARTESIAN 0 0         // Default: Y up, X right (mathematical convention)
 ORIGIN 256 256        // Center origin
-SET 100 100           // Point at (100, 100) relative to center
+SET 100 100           // Point at (100, 100) up and right of center
 ```
 
 ### 6.2 Polar Mode
@@ -715,6 +741,8 @@ $80000000      180°
 $C0000000      270°
 $100000000     360° (wraps to 0°)
 ```
+
+**NOTE:** *`theta` arrives through `KeyVal` into a signed 32-bit `integer`, so `$80000000` and `$C0000000` arrive as negative numbers, and `$100000000` does not fit at all. The first two still land on 180° and 270°, because `PolarToCartesian` takes the angle modulo a full turn through `SinCos`. To pass a full-turn value, pick a smaller `twopi` such as `$100` and use its units.*
 
 ### 6.3 Origin Control
 
@@ -791,7 +819,7 @@ end;
 
 ### 6.5 Precision Mode
 
-**PRECISE Command**: Toggles sub-pixel precision mode.
+**PRECISE Command**: Toggles between whole-pixel coordinates and 8.8 fixed-point coordinates.
 
 **Syntax**:
 ```
@@ -805,15 +833,15 @@ key_precise:
 ```
 
 **States**:
-- `vPrecise = 8`: Sub-pixel precision **enabled** (default)
-  - Coordinates use 8.8 fixed-point format
-  - Position stored with 1/256th pixel resolution
-  - Anti-aliasing fully effective
+- `vPrecise = 8` (default): the values you send (`SET`, `LINE`, `DOT` and the line size) are **whole pixels**.
+  - Each is shifted left 8 into the 8.8 format the `Smooth*` routines take
+  - You cannot place a point between pixels
 
-- `vPrecise = 0`: Sub-pixel precision **disabled**
-  - Coordinates use whole pixels
-  - Faster rendering for pixel-aligned graphics
-  - Anti-aliasing still applies but with pixel-aligned positioning
+- `vPrecise = 0` (after one `PRECISE`): the values you send are **already 8.8 fixed point**.
+  - 256 equals one pixel, so a line size of 256 is one pixel wide and `SET 128 128` lands half a pixel in
+  - This is the mode that gives sub-pixel placement
+
+The origin offset is the exception: `ORIGIN` values are always whole pixels (`vOffsetX shl 8`, never shifted by `vPrecise`). Note that the default value 8 is the whole-pixel mode, and the value 0 is the sub-pixel one.
 
 **Fixed-Point Coordinate Calculation** (example from DOT, lines 1970-1978):
 ```pascal
@@ -832,25 +860,26 @@ else
 ```
 When vPrecise = 8:
   coord_fixed = (offset shl 8) + (pixel shl 8)
-  Result: 8.8 fixed-point (256 subpixels per pixel)
+  Result: pixel is a whole-pixel value, scaled to 8.8
 
 When vPrecise = 0:
   coord_fixed = (offset shl 8) + (pixel shl 0)
-  Result: whole pixels (pixel is not shifted)
+  Result: pixel is itself 8.8 (256 per pixel), offset is still whole pixels
 ```
 
 **Usage**:
 ```
-PRECISE           // Toggle precision
-DOT               // Draw with current precision
-PRECISE           // Toggle back
+PRECISE           // Switch to 8.8 coordinates
+SET 640 384       // 2.5 pixels right, 1.5 pixels up from the origin
+DOT 512           // a 2 pixel diameter dot (512 / 256)
+PRECISE           // Back to whole pixels
 ```
 
 ---
 
 ## 7. Drawing Primitives
 
-The PLOT window provides six fundamental drawing primitives, all with anti-aliased rendering support.
+The PLOT window provides six drawing primitives, all anti-aliased. The examples in this section are directive text as it follows the window name in a `debug()` string (see the note at the start of section 16).
 
 ### 7.1 DOT Command
 
@@ -1151,7 +1180,7 @@ All shape primitives ultimately call the `SmoothShape` method for anti-aliased r
 
 **Signature**:
 ```pascal
-procedure SmoothShape(x, y, w, h, rx, ry, t: integer; c: integer; opa: integer);
+procedure SmoothShape(xc, yc, xs, ys, xro, yro, thick, color: integer; opacity: byte);
 ```
 
 **Parameters**:
@@ -1166,37 +1195,23 @@ procedure SmoothShape(x, y, w, h, rx, ry, t: integer; c: integer; opa: integer);
 
 **Rendering Algorithm** (lines 3590–3743):
 
-The SmoothShape method implements a sophisticated anti-aliased rendering algorithm:
+`SmoothShape` is built from rectangles plus table-driven corner arcs. It does not compute a per-pixel distance field.
 
-1. **Bounding Box Calculation**:
-   - Determine pixel bounds based on shape dimensions
-   - Expand bounds for anti-aliasing coverage
+1. **Reject bad input** (3606-3612): see the guards under "Writer-level bounding".
+2. **Solid or frame** (3616-3617): `solid` is true when `thick` is 0 or `thick shl 1` reaches either dimension. A shape is a plain **rectangle** when `xro` or `yro` is 0.
+3. **Rectangles** (3619-3635): `SmoothRect` fills the whole rectangle, or four bars for a frame, then the routine exits.
+4. **Rounded shapes**: corner radii are clamped to half the side (3638-3639), then the flat sections (`xf`, `yf`) are drawn with `SmoothRect` (3649-3670), as top, bottom and middle bars when solid, or four frame bars otherwise.
+5. **Corner lookup tables** (3671-3689): for each x column and y row of the corner, `xo_lut/yo_lut` (outer ellipse) and `xi_lut/yi_lut` (inner ellipse, for frames) hold `Sin(ArcCos(...))` values times 256. Small biases (`1/(r+1)`) improve shading on small radii.
+6. **Corner pixels** (3690-3743): the fractional part of each table entry becomes an x and a y opacity, multiplied into `opa = (xopa * yopa + $FF) shr 8`. A fully opaque pixel on a solid shape fills the rest of its row with `SmoothFill`. Any other pixel is plotted by `SmoothPlot` in all four quadrants with `(opa * opacity + $FF) shr 8`.
+7. **Blend**: `SmoothFill` and `SmoothPlot` blend with gamma correction, `Round(Power((Power(dst, 2.0) * ($FF - opacity) + Power(src, 2.0) * opacity) / $100, 0.5))` (3803, 3827-3829), unless opacity is `$FF`, which writes the color directly.
 
-2. **Distance Field Calculation**:
-   - For each pixel, compute distance to shape boundary
-   - Handle corner rounding using distance from corner centers
-
-3. **Outline vs. Fill**:
-   - If `t = 0`: Filled shape (distance < 0 = inside)
-   - If `t > 0`: Outline (abs(distance) < t/2 = on stroke)
-
-4. **Anti-Aliasing**:
-   - Sub-pixel coverage calculation using distance
-   - Gamma-corrected alpha blending
-
-5. **Pixel Compositing**:
-   - Blend shape color with existing pixel color based on coverage
-
-**Performance**:
-- Per-pixel distance calculations
-- More expensive than simple filled rectangles
-- Optimized with bounding box culling
+**Cost**: the corner tables are rebuilt on every call, and only the corner arcs go through per-pixel `SmoothPlot` calls. Straight sections are rectangle fills.
 
 ---
 
 ## 8. Text Rendering System
 
-The PLOT window features a sophisticated text rendering system with support for arbitrary rotation angles, font styles, and precise alignment control.
+The PLOT window draws text at any rotation angle, with weight, italic, underline and alignment chosen by a style value.
 
 ### 8.1 TEXT Command
 
@@ -1245,7 +1260,7 @@ COLOR WHITE
 SET 256 256
 TEXT 'Hello World'                    // Default size, style, angle
 TEXT 16 'Large Text'                  // Size 16, default style and angle
-TEXT 12 $87 90 'Rotated'              // Size 12, bold+italic+underlined, 90° rotation
+TEXT 12 $0F 90 'Rotated'              // Size 12, heavy+italic+underlined, 90° rotation
 ```
 
 ### 8.2 Text Style Encoding
@@ -1312,13 +1327,15 @@ end;
 
 **Style Examples**:
 ```
-$00 = Thin, normal, no underline, centered
-$02 = Thin, normal, no underline, centered (same as 0)
+$00 = Thin (100), upright, no underline, centered
+$01 = Normal weight (400), upright, no underline, centered
+$02 = Bold (700), upright, no underline, centered
 $04 = Thin, italic, no underline, centered
-$0A = Normal weight, bold, underlined, centered
-$20 = Thin, normal, no underline, left-aligned, centered vertically
-$C0 = Thin, normal, no underline, centered horizontally, bottom-aligned
-$87 = Heavy, bold, italic, underlined, centered
+$0A = Bold, upright, underlined, centered
+$20 = Thin, upright, no underline, left-aligned, centered vertically
+$C0 = Thin, upright, no underline, centered horizontally, bottom-aligned
+$87 = Heavy (900), italic, no underline, centered horizontally, top-aligned
+$0F = Heavy, italic, underlined, centered
 ```
 
 ### 8.3 Text Angle Conversion
@@ -1343,8 +1360,8 @@ end;
 
 **Polar Mode** (vPolar = True):
 - Input: Angle in vTwoPi units
-- Output: Angle in tenths of degrees (0-3590)
-- Formula: `output = ((input mod vTwoPi) / vTwoPi) × 3600`
+- Output: Angle in tenths of degrees (0-3600; the `Round` can return 3600)
+- Formula: `output = Round(((input mod vTwoPi) / vTwoPi) × 3600)`
 - Example (vTwoPi = $100): `$40` → `900` (90.0°)
 
 **Windows Angle Format**:
@@ -1666,7 +1683,7 @@ end;
 - `t6`: Destination x
 - `t7`: Destination y
 
-> **Bounding (writer-level):** every CROP coordinate is read with `KeyValWithin`, so the source rect is clamped to the **layer bitmap** size (`PlotBitmap[t1-1].Width/.Height`, 2078–2082) and the destination is clamped to the **canvas** size (`vBitMapWidth`/`vBitmapHeight`). An out-of-range value past the first that already parsed causes a `Break`, which aborts the whole update batch (see "Receiving types & writer-level bounding" subsection).
+> **Bounding (writer-level):** every CROP coordinate is read with `KeyValWithin`, so the source rect is clamped to the **layer bitmap** size (`PlotBitmap[t1-1].Width/.Height`, 2078–2082) and the destination is clamped to the **canvas** size (`vBitMapWidth`/`vBitmapHeight`). `KeyValWithin` clamps an out-of-range value and returns False only when no number is present. So an out-of-range operand is clamped, and a missing operand after the first one that parsed causes a `Break`, which aborts the whole update batch (see "Receiving types & writer-level bounding" subsection).
 
 **Default Behavior**:
 ```
@@ -1708,9 +1725,8 @@ t6 := x;     t7 := y;                     // Destination
 Bitmap[0].Canvas.CopyRect(DstRect, SrcCanvas, SrcRect);
 ```
 
-- Windows `CopyRect` performs pixel-perfect copy
-- No scaling (source and destination rectangles must match dimensions)
-- Alpha blending depends on bitmap pixel format
+- The source and destination rectangles are built with the same width and height (2088), so the code requests no scaling
+- How Windows `CopyRect` treats pixel format and alpha was not verified
 
 **Example Usage**:
 ```
@@ -1732,8 +1748,8 @@ CROP 1 200 200 100 100 50 50    // Copy 100×100 region from (200,200) to (50,50
 
 **Multi-Layer Composition**:
 ```
-// Initialize canvas
-SIZE 512 512
+// Initialize canvas (SIZE belongs on the line that creates the window,
+// for example: debug(`PLOT scene SIZE 512 512)
 BACKCOLOR BLACK
 CLEAR
 
@@ -1769,8 +1785,8 @@ const
   SpriteMaxY   = 32;      // Maximum sprite height
 
 var
-  SpriteSizeX  : array[0..SpriteMax - 1] of integer;
-  SpriteSizeY  : array[0..SpriteMax - 1] of integer;
+  SpriteSizeX  : array[0..SpriteMax - 1] of byte;
+  SpriteSizeY  : array[0..SpriteMax - 1] of byte;
   SpritePixels : array[0..SpriteMax * SpriteMaxX * SpriteMaxY - 1] of byte;
   SpriteColors : array[0..SpriteMax * 256 - 1] of integer;
 ```
@@ -1928,7 +1944,7 @@ end;
 
 ### 10.4 Sprite Orientations
 
-The sprite system supports 8 orientations combining flips and rotations:
+The sprite system supports 8 orientations: the four flips and the four 90-degree rotations and diagonal mirrors:
 
 | Orientation | Transformation | X Formula | Y Formula |
 |-------------|----------------|-----------|-----------|
@@ -1936,12 +1952,14 @@ The sprite system supports 8 orientations combining flips and rotations:
 | 1 | Flip X | `(width - x)` | `y - 1` |
 | 2 | Flip Y | `x - 1` | `(height - y)` |
 | 3 | Flip X+Y (180°) | `(width - x)` | `(height - y)` |
-| 4 | Rotate 90° CCW | `y - 1` | `x - 1` |
-| 5 | Rotate 90° CCW + Flip X | `y - 1` | `(width - x)` |
+| 4 | Transpose (mirror on the main diagonal) | `y - 1` | `x - 1` |
+| 5 | Rotate 90° CCW | `y - 1` | `(width - x)` |
 | 6 | Rotate 90° CW | `(height - y)` | `x - 1` |
-| 7 | Rotate 90° CW + Flip X | `(height - y)` | `(width - x)` |
+| 7 | Anti-transpose (mirror on the other diagonal) | `(height - y)` | `(width - x)` |
 
-**Visualization** (4×4 sprite):
+The formulas are the offsets added to the sprite origin in `SmoothShape` (lines 2124-2131), with `x` and `y` counted from 1.
+
+**Visualization** (4×4 sprite, each grid is the screen result):
 
 ```
 Original (0):     Flip X (1):      Flip Y (2):      Flip X+Y (3):
@@ -1950,11 +1968,11 @@ E F G H           H G F E           I J K L           L K J I
 I J K L           L K J I           E F G H           H G F E
 M N O P           P O N M           A B C D           D C B A
 
-Rot 90° CCW (4):  90CCW+FlipX (5): Rot 90° CW (6):   90CW+FlipX (7):
-D H L P           A E I M           M I E A           P L H D
-C G K O           B F J N           N J F B           O K G C
-B F J N           C G K O           O K G C           N J F B
-A E I M           D H L P           P L H D           M I E A
+Transpose (4):    Rot 90° CCW (5): Rot 90° CW (6):   Anti-transpose (7):
+A E I M           D H L P           M I E A           P L H D
+B F J N           C G K O           N J F B           O K G C
+C G K O           B F J N           O K G C           N J F B
+D H L P           A E I M           P L H D           M I E A
 ```
 
 **Rendering Code**:
@@ -1979,8 +1997,8 @@ Inc(t1, t5 shr 1);        // Offset by scale/2
 Inc(t2, t5 shr 1);
 ```
 
-- Centers the sprite on the specified position
-- Without adjustment, top-left corner would be at position
+- Each sprite pixel is drawn by `SmoothShape` as a `scale × scale` shape centered on its coordinates, so half a cell has to be added
+- The result puts the top-left corner of the sprite's first pixel on the current position's screen pixel, and the sprite extends right and down on screen. It does not center the sprite on the position
 
 **Example**:
 ```
@@ -2140,8 +2158,8 @@ if not vUpdate then BitmapToCanvas(0);
 - Changes are immediately visible
 
 **Manual Update Mode**:
-```
-PLOT SIZE 512 512 UPDATE
+```spin2
+debug(`PLOT MyPlot SIZE 512 512 UPDATE)
 ```
 
 - `vUpdate := True` (set during configuration)
@@ -2160,7 +2178,7 @@ LINE 200 100 3 255
 TEXT 14 'Hello'
 ```
 
-**Processing Flow**:
+**Processing Flow** (simplified: the listings omit the polar and direction branches, and the `Break` tests shown in full in section 7):
 
 1. **COLOR RED**:
    ```pascal
@@ -2195,7 +2213,7 @@ TEXT 14 'Hello'
      KeyVal(t3);                  // t3 := 3 (thickness)
      KeyVal(t4);                  // t4 := 255 (opacity)
      // Transform start (100, 100) and end (200, 100)
-     SmoothLine(x1, y1, x2, y2, 3, vPlotColor, 255);
+     SmoothLine(x1, y1, x2, y2, 3 shl 8 shr 1, vPlotColor, 255);   // radius 384 = 1.5 px in 8.8
      vPixelX := 200;              // Update position
      vPixelY := 100;
    ```
@@ -2230,6 +2248,8 @@ Bitmap: array[0..1] of TBitmap;
 - **Bitmap[0]**: Render target (all drawing operations)
 - **Bitmap[1]**: Display buffer (shown on canvas)
 
+Both are created `pf24bit` in `FormCreate` (596-599) and sized by `SetSize` (2926-2964).
+
 **Rendering Flow**:
 ```
 Drawing Command → Render to Bitmap[0] → BitmapToCanvas(0) → Copy to Bitmap[1] → Display on Canvas
@@ -2254,7 +2274,7 @@ end;
 **Processing**:
 1. If `Level = 0`: Copy Bitmap[0] to Bitmap[1]
 2. If PLOT display: Stretch-draw Bitmap[1] to canvas
-3. Stretch allows zooming/scaling if window resized
+3. `StretchDraw` takes the destination rectangle `vClientWidth` × `vClientHeight`. What Windows does when the client size differs from the bitmap was not verified
 
 ### 12.3 Rendering Coordinate System
 
@@ -2285,35 +2305,25 @@ end;
    else          y_screen = (vHeight - 1) - y_relative
    ```
 
-5. **Fixed-Point Conversion**:
+5. **Fixed-Point Conversion** (as the code does it, DOT 1970-1977 and LINE 1988-2007: the origin and the position are combined in one expression, not in the order of steps 3 and 4):
    ```pascal
-   x_fixed = x_screen shl 8 + x_pixel shl vPrecise
-   y_fixed = y_screen shl 8 + y_pixel shl vPrecise
+   x_fixed = vOffsetX shl 8 + vPixelX shl vPrecise                   // no X flip
+   y_fixed = (vHeight - 1 - vOffsetY) shl 8 - vPixelY shl vPrecise   // no Y flip
    ```
 
 6. **Rendering**: SmoothDot, SmoothLine, SmoothShape use fixed-point coordinates
 
 ### 12.4 Anti-Aliased Rendering
 
-All primitives use anti-aliased rendering for smooth edges.
+All primitives are anti-aliased.
 
-**SmoothDot** (circular dots):
-- Distance-based coverage calculation
-- Gamma-corrected alpha blending
+**SmoothDot**: `SmoothLine(x, y, x, y, radius, ...)` (3839-3842), a zero-length line.
 
-**SmoothLine** (thick lines):
-- Perpendicular distance to line segment
-- Rounded end caps
+**SmoothLine** (3844 on): centers the 8.8 coordinates in their pixels (`Inc(x1, $80)` and so on), clips the segment to the bitmap (`SmoothClip`), clamps the radius to 128 px, and builds six lookup tables of `Round(Sqrt(...))` values for the end caps and the sides before it fills spans.
 
-**SmoothShape** (shapes with rounded corners):
-- Distance field for rounded rectangles
-- Outline vs. fill modes
-- Per-pixel coverage sampling
+**SmoothShape**: rectangles plus table-driven corner arcs, described in 7.7.
 
-**Performance Impact**:
-- Higher quality than simple pixel filling
-- Slower than non-anti-aliased rendering
-- Most noticeable for small shapes and thin lines
+All three finish in `SmoothFill` or `SmoothPlot`, which blend in gamma-corrected space unless opacity is `$FF`.
 
 ### 12.5 Text Rendering Pipeline
 
@@ -2444,47 +2454,43 @@ end;
 
 ### 14.1 Memory Usage
 
-**Base Display**:
-- Bitmap[0]: vWidth × vHeight × 4 bytes (render target)
-- Bitmap[1]: vWidth × vHeight × 4 bytes (display buffer)
+**Base Display** (both bitmaps are `pf24bit`, 3 bytes per pixel):
+- Bitmap[0]: vWidth × vHeight × 3 bytes (render target)
+- Bitmap[1]: vWidth × vHeight × 3 bytes (display buffer)
 
 **Example (512×512)**:
-- Bitmap[0]: 512 × 512 × 4 = 1 MB
-- Bitmap[1]: 512 × 512 × 4 = 1 MB
-- **Total: 2 MB**
+- Bitmap[0]: 512 × 512 × 3 = 786,432 bytes (768 KiB)
+- Bitmap[1]: the same
+- **Total: 1.5 MiB**
 
 **Layer System**:
 - PlotBitmap[0..7]: 8 independent bitmaps
-- Each layer can be different size
-- Maximum per layer: 2048 × 2048 × 4 = 16 MB
-- **Maximum all layers: 128 MB**
+- Each layer takes the size and pixel format of the BMP file loaded into it, so there is no fixed maximum
 
 **Sprite System**:
-- SpriteSizeX/Y: 256 × 4 × 2 = 2 KB
+- SpriteSizeX/Y: 256 × 1 × 2 = 512 bytes
 - SpritePixels: 256 × 32 × 32 = 256 KB
 - SpriteColors: 256 × 256 × 4 = 256 KB
-- **Total: ~514 KB**
+- **Total: 524,800 bytes (~513 KB)**
 
-**Typical Memory**:
-- 512×512 canvas + 4 moderate-size layers + sprites: ~10-20 MB
+The sprite arrays are global and shared by every window (see 22.6).
 
 ### 14.2 Rendering Performance
 
-**Primitive Costs** (relative):
-| Primitive | Cost | Notes |
-|-----------|------|-------|
-| DOT | Low | Single SmoothDot call |
-| LINE | Medium | SmoothLine with per-pixel distance calc |
-| CIRCLE | High | SmoothShape with many pixels |
-| OVAL | High | SmoothShape with ellipse math |
-| BOX | Medium-High | SmoothShape, simpler than circles |
-| OBOX | High | SmoothShape with corner radius math |
-| TEXT | Variable | Windows GDI rendering, depends on string length |
+**NOTE:** *Nobody has timed these primitives. The table says what each one calls, from the source, and no relative cost is claimed.*
+
+| Primitive | Implementation |
+|-----------|----------------|
+| DOT | One `SmoothDot`, which is a zero-length `SmoothLine` |
+| LINE | One `SmoothLine`: six lookup tables rebuilt per call, then span fills |
+| CIRCLE, OVAL | One `SmoothShape` with `xro = xs shr 1`, `yro = ys shr 1`: corner tables plus per-pixel plots |
+| BOX | One `SmoothShape` with `xro = yro = 0`: takes the rectangle path (`SmoothRect` only) |
+| OBOX | One `SmoothShape` with the given radii |
+| TEXT | A new `LOGFONT` per call, then GDI `TextOut` |
 
 **Anti-Aliasing Impact**:
-- All primitives use anti-aliasing
-- Increases quality at cost of performance
-- Per-pixel coverage calculations
+- Every primitive goes through the `Smooth*` routines, so every one is anti-aliased
+- Opacity below `$FF` takes the gamma-blend path per pixel, which is slower than the direct write
 
 **Batch Rendering**:
 - Use `UPDATE` mode for batch operations
@@ -2520,7 +2526,7 @@ for i := 1 to 1000 do
 
 **Use Manual Update Mode**:
 ```
-PLOT SIZE 512 512 UPDATE    // Enable manual update
+PLOT MyPlot SIZE 512 512 UPDATE    // Enable manual update (on the line that creates the window)
 COLOR RED
 SET 0 0
 LINE 100 0
@@ -2561,14 +2567,15 @@ CIRCLE 20
 - Vector graphics primitives (circles, lines, text)
 - Coordinate system with origin control
 - Polar coordinate mode
-- Sub-pixel precision with anti-aliasing
+- Sub-pixel placement (after `PRECISE`) with anti-aliasing
 - Easier for programmatic drawing
 
 **BITMAP Advantages**:
 - Pixel-by-pixel control
-- 19 color modes (vs. PLOT's RGB24)
 - Trace/scan patterns for oscilloscope-style displays
 - More efficient for pixel-exact rendering
+
+Both windows take the same color-mode keywords (`LUT1` through `RGB24`, 19 of them), so the color mode is not a difference.
 
 **Common Features**:
 - Sprite rendering system (shared)
@@ -2619,6 +2626,13 @@ CIRCLE 20
 
 ## 16. Usage Examples
 
+In a `debug()` string the window needs a name right after the display type. The line that creates the window carries the configuration directives, and every later line starts with the window name. The examples below show that text without the `debug()` wrapper, and the `for` loops are pseudocode for a Spin2 `repeat`. For instance `PLOT SIZE 512 512` stands for:
+
+```spin2
+debug(`PLOT MyPlot SIZE 512 512)   ' create and configure
+debug(`MyPlot COLOR RED)           ' later lines start with the name
+```
+
 ### 16.1 Basic Drawing
 
 **Simple Shapes**:
@@ -2658,7 +2672,8 @@ LINE 50 50
 
 **Circular Pattern**:
 ```
-PLOT SIZE 512 512 POLAR $100
+PLOT SIZE 512 512
+POLAR $100                  // update phase: POLAR is not a configuration directive
 BACKCOLOR BLACK
 CLEAR
 ORIGIN 256 256
@@ -2671,7 +2686,8 @@ for theta := 0 to 255 do
 
 **Spiral**:
 ```
-PLOT SIZE 512 512 POLAR $100
+PLOT SIZE 512 512
+POLAR $100
 BACKCOLOR BLACK
 CLEAR
 ORIGIN 256 256
@@ -2712,7 +2728,7 @@ CLEAR
 
 COLOR BLUE
 SET 256 100
-TEXT 18 $02 'Normal'
+TEXT 18 $01 'Normal'
 
 SET 256 200
 TEXT 18 $06 'Bold Italic'
@@ -2797,8 +2813,8 @@ loop:
   pos := receive_long()
   color := receive_long()
   if pos <> $03FFFFFF then
-    x := pos & $FFF
-    y := pos >> 12 & $FFF
+    x := pos & $1FFF          // bits 0-12
+    y := pos >> 13 & $1FFF    // bits 13-25
     SET x y
     DOT 10 255
   goto loop
@@ -2808,10 +2824,10 @@ loop:
 
 **Sine Wave**:
 ```
-PLOT SIZE 512 256 CARTESIAN 1
+PLOT SIZE 512 256
 BACKCOLOR WHITE
 CLEAR
-ORIGIN 0 128
+ORIGIN 0 128                // default Cartesian: Y increases upward
 
 COLOR RED
 SET 0 0
@@ -2831,7 +2847,8 @@ COLOR CYAN
 t := 0
 rho := 50
 theta := 0
-SET rho theta (polar mode)
+POLAR 360                   // full circle = 360 units, so theta is in degrees
+SET rho theta
 for t := 1 to 360 do
   rho := 100 + 50 * sin(t * 3)
   theta := t
@@ -2874,25 +2891,21 @@ Element Array:
 ### 17.2 Fixed-Point Arithmetic
 
 **8.8 Format**:
-- 8 integer bits, 8 fractional bits
-- Range: 0 to 255.996 (for positive values)
+- The 8 is the number of fractional bits. The values are 32-bit signed `integer`s (for example `(vHeight - 1 - vOffsetY) shl 8`), so there are 24 integer bits, not 8
 - Resolution: 1/256 pixel
 
 **Conversion**:
 ```pascal
-// Integer to fixed-point
-fixed := integer shl 8;
-
-// Fixed-point to integer (rounding)
-integer := (fixed + 128) shr 8;
+// Whole pixels to fixed-point
+fixed := pixel shl 8;
 ```
 
 **Precision Mode**:
 ```pascal
-// Sub-pixel precision (vPrecise = 8)
+// vPrecise = 8 (default): user value is whole pixels
 coord_fixed := pixel shl 8;
 
-// Pixel precision (vPrecise = 0)
+// vPrecise = 0 (after PRECISE): user value is already 8.8
 coord_fixed := pixel shl 0;  // No shift
 ```
 
@@ -2931,20 +2944,16 @@ end;
 - Y-axis: Increases downward
 
 **User Coordinates** (default Cartesian, no flipping):
-- Origin: Top-left corner (0, 0)
+- Origin: Bottom-left corner (0, 0)
 - X-axis: Increases rightward
-- Y-axis: Increases downward (mathematical convention requires CARTESIAN 1 to flip Y)
+- Y-axis: Increases **upward** (the mathematical convention is the default)
 
-**Mathematical Convention**:
+**Screen-style Y**:
 ```
-CARTESIAN 1 0         // Y increases upward
-ORIGIN 256 256        // Center origin
+CARTESIAN 1 0         // flipy = 1: Y increases downward, as on the screen
 ```
 
-Now coordinates match mathematical convention:
-- Origin: Center (256, 256)
-- X-axis: Increases rightward
-- Y-axis: Increases upward
+With `ORIGIN 256 256` on a 512 × 512 canvas, the default puts (0, 0) at the center with Y up, and `CARTESIAN 1` flips it so Y counts down from the origin.
 
 ---
 
@@ -2958,7 +2967,7 @@ The parser helpers (`NextKey`, `NextNum`, `NextStr`, `KeyVal`, `KeyValWithin`, `
 
 ### 18.2 PLOT_Configure Parsing Flow
 
-`PLOT_Configure` (lines 1882–1906) uses a `while NextKey do case val of` loop. Only the directives listed in the Configuration table above are recognized; any unrecognized key breaks the loop. After the loop, layer bitmaps are created and sprite arrays zeroed (lines 1908–1913).
+`PLOT_Configure` (lines 1882–1906) uses a `while NextKey do case val of` loop. Only the directives listed in the Configuration table above have a `case` arm. A key with no arm is consumed and ignored, because the `case` has no `else`. A non-key element (a stray number or string) ends the loop, since `NextKey` then returns False without consuming it (4109-4139). After the loop, layer bitmaps are created and sprite arrays zeroed (lines 1908–1913).
 
 **Example command stream** → `PLOT SIZE 256 256 DOTSIZE 2 UPDATE`:
 ```
@@ -3007,7 +3016,7 @@ The helpers are shared across all display types. Their exact behavior is relevan
 - **`KeyIs(key)`**: peeks at the next element; if it is the given key, consumes it and returns True.
 - **`NextStr`**: reads the next element if it is a string pointer; sets `val` to the PChar pointer.
 
-These helpers are what make all PLOT parameters truly optional — each helper returns False if the element is absent or not the expected type, leaving the variable at its default.
+These helpers are what make all PLOT parameters truly optional - each helper returns False if the element is absent or not the expected type, leaving the variable at its default.
 
 ---
 
@@ -3046,7 +3055,7 @@ key_update in element array → BitmapToCanvas(0) → visible update
 
 ### 19.3 PLOT_GetXY (lines 2157–2167)
 
-`PLOT_GetXY` converts the current drawing position (`vPixelX`, `vPixelY`) to screen-space integer pixel coordinates for use by text and shape helpers. It is **not** the fixed-point coordinate path used by DOT and LINE — those commands compute their own fixed-point coords inline (lines 1970–1978, 1990–2007).
+`PLOT_GetXY` converts the current drawing position (`vPixelX`, `vPixelY`) to screen-space integer pixel coordinates for use by text and shape helpers. It is **not** the fixed-point coordinate path used by DOT and LINE - those commands compute their own fixed-point coords inline (lines 1970–1978, 1990–2007).
 
 ```pascal
 procedure TDebugDisplayForm.PLOT_GetXY(var x, y: integer);
@@ -3062,21 +3071,21 @@ begin
 end;
 ```
 
-`PLOT_GetXY` is called by `CIRCLE`, `OVAL`, `BOX`, `OBOX` (line 2018), `TEXT` (line 2053), and `SPRITE` (line 2104). It does not perform any polar conversion or floating-point scaling — those are handled separately by `PolarToCartesian` at the `SET` / `LINE` level.
+`PLOT_GetXY` is called by `CIRCLE`, `OVAL`, `BOX`, `OBOX` (line 2018), `TEXT` (line 2053), and `SPRITE` (line 2104). It does not perform any polar conversion or floating-point scaling - those are handled separately by `PolarToCartesian` at the `SET` / `LINE` level.
 
 ### 19.4 Layer System
 
 Layers are stored as `PlotBitmap: array[0..plot_layermax - 1] of TBitmap` (8 elements, indices 0–7 internally, 1–8 in directives).
 
 - **`LAYER`** (lines 2056–2062): validates the file exists and has `.bmp` extension, then calls `PlotBitmap[t1-1].LoadFromFile(...)`.
-- **`CROP`** (lines 2063–2089): composites a rectangular region of a layer onto `Bitmap[0]` using `Canvas.CopyRect`. No scaling is performed — source and destination rectangles have the same dimensions.
+- **`CROP`** (lines 2063–2089): composites a rectangular region of a layer onto `Bitmap[0]` using `Canvas.CopyRect`. No scaling is performed - source and destination rectangles have the same dimensions.
 - Neither command triggers `BitmapToCanvas`; the update model (§19.1) governs when the result becomes visible.
 
 ### 19.5 Sprite System Timing
 
 - `SPRITEDEF` stores pixel indices and palette colors into the global flat arrays (`SpritePixels`, `SpriteColors`). No display update occurs.
 - `SPRITE` iterates over all sprite pixels, calls `SmoothShape` per non-transparent pixel, and the result sits in `Bitmap[0]`; the update model controls when it becomes visible.
-- There is no pre-rendering of orientations — all 8 orientation transforms are computed at render time via the coordinate arithmetic in the `case t4 of` block (lines 2123–2132).
+- There is no pre-rendering of orientations - all 8 orientation transforms are computed at render time via the coordinate arithmetic in the `case t4 of` block (lines 2123–2132).
 
 ---
 
@@ -3092,10 +3101,10 @@ Bitmap: array[0..1] of TBitmap;
 ```
 
 **Bitmap Roles**:
-- **Bitmap[0]**: Render target — all drawing operations go here.
-- **Bitmap[1]**: Display buffer — copied to the form `Canvas` for display.
+- **Bitmap[0]**: Render target - all drawing operations go here.
+- **Bitmap[1]**: Display buffer - copied to the form `Canvas` for display.
 
-> **v55 note:** `PixelFormat := pf32bit` is **not** explicitly set in `PLOT_Configure`. The bitmaps are created inside `SetSize` (called at line 1915). The exact pixel format depends on the shared `SetSize` implementation, not on PLOT-specific code.
+> **v55 note:** `PixelFormat := pf32bit` is **not** set anywhere in the PLOT path. Both bitmaps are created in `FormCreate` (596-599) with `PixelFormat := pf24bit`. `SetSize` (called at line 1915) only sets their width and height (2926-2962) and ends with `ClearBitmap`.
 
 ### 20.2 BitmapToCanvas Transfer (lines 3522–3530)
 
@@ -3111,7 +3120,7 @@ begin
 end;
 ```
 
-There is **no buffer swap** — the roles of Bitmap[0] and Bitmap[1] are fixed. `Level = 0` copies Bitmap[0] (render target) into Bitmap[1] (display buffer), then Bitmap[1] is stretch-drawn to the form canvas. For PLOT (and BITMAP/SPECTRO), `StretchDraw` is used, which scales the bitmap if the window has been resized.
+There is **no buffer swap** - the roles of Bitmap[0] and Bitmap[1] are fixed. `Level = 0` copies Bitmap[0] (render target) into Bitmap[1] (display buffer), then Bitmap[1] is stretch-drawn to the form canvas. For PLOT (and BITMAP/SPECTRO), `StretchDraw` is used, which scales the bitmap if the window has been resized.
 
 ### 20.3 Anti-Aliased Primitive Rendering
 
@@ -3128,7 +3137,7 @@ SmoothLine(t5, t6, t7, t8, t3 shl vPrecise shr 1, vPlotColor, t4);
 
 // Shapes path (lines 2031–2034):
 SmoothShape(xc, yc, xs, ys, xro, yro, thick, color: integer; opacity: byte);
-// (lines 3590+) — center in integer pixels, size/radii/thickness in integer pixels
+// (lines 3590+) - center in integer pixels, size/radii/thickness in integer pixels
 ```
 
 The `t3/t4` (DOT) and `t5–t8` (LINE) coordinates are 8.8 fixed-point values computed inline; `PLOT_GetXY` returns plain integer screen coordinates used by shapes and text.
@@ -3144,8 +3153,8 @@ PlotBitmap: array[0..plot_layermax - 1] of TBitmap;  // plot_layermax = 8
 ```pascal
 SpritePixels : array[0..SpriteMax * SpriteMaxX * SpriteMaxY - 1] of byte;
 SpriteColors : array[0..SpriteMax * 256 - 1] of integer;
-SpriteSizeX  : array[0..SpriteMax - 1] of integer;
-SpriteSizeY  : array[0..SpriteMax - 1] of integer;
+SpriteSizeX  : array[0..SpriteMax - 1] of byte;
+SpriteSizeY  : array[0..SpriteMax - 1] of byte;
 ```
 
 There is no `Sprite[0..255, 0..7] of TBitmap` structure. Sprite orientations are computed at render time using the coordinate arithmetic in the `case t4 of` block (lines 2123–2132). No pre-rendering or bilinear scaling is performed.
@@ -3172,7 +3181,7 @@ Bitmap[0].Canvas.Font.Color := WinRGB(vTextColor);
 ```
 
 **Default color constants** (assigned in `PLOT_Configure`, 1877–1878, and global
-`SetDefaults`, 2891) — `clXxx` are literal RGB24 values from `DebugDisplayUnit.pas`
+`SetDefaults`, 2891) - `clXxx` are literal RGB24 values from `DebugDisplayUnit.pas`
 179–196:
 
 | Variable | Default constant | Hex | Source |
@@ -3196,10 +3205,10 @@ t3 := vOffsetX shl 8 + vPixelX shl vPrecise;   // X fixed-point
 t4 := (vHeight - 1 - vOffsetY) shl 8 - vPixelY shl vPrecise;  // Y fixed-point
 ```
 
-- When `vPrecise = 8` (default on): `pixel shl 8` → full 8.8 precision, 1/256-pixel resolution.
-- When `vPrecise = 0` (toggled off): `pixel shl 0` → whole-pixel addressing.
+- When `vPrecise = 8` (default): `pixel shl 8`, so the value you send is whole pixels.
+- When `vPrecise = 0` (after one `PRECISE`): `pixel shl 0`, so the value you send is already 8.8, 1/256-pixel resolution.
 
-The DOT radius is `t1 shl vPrecise shr 1`, making radius half the linesize, in matching precision units.
+The DOT radius is `t1 shl vPrecise shr 1`, making radius half the linesize, in the same units as the coordinates.
 
 ### 21.3 Polar Coordinate Conversion
 
@@ -3217,17 +3226,17 @@ begin
 end;
 ```
 
-`PLOT_GetXY` does **not** perform polar conversion — it only applies the `vDirX/vDirY/vOffsetX/vOffsetY` transform on whatever `vPixelX/vPixelY` already contain. By the time `PLOT_GetXY` is called (for shapes/text/sprites), those variables already hold Cartesian values.
+`PLOT_GetXY` does **not** perform polar conversion - it only applies the `vDirX/vDirY/vOffsetX/vOffsetY` transform on whatever `vPixelX/vPixelY` already contain. By the time `PLOT_GetXY` is called (for shapes/text/sprites), those variables already hold Cartesian values.
 
 ### 21.4 Precision Mode (`vPrecise`)
 
-`vPrecise` is an `integer` (not a boolean). It holds either `8` (sub-pixel on, default) or `0` (sub-pixel off). The `PRECISE` directive XORs it: `vPrecise := vPrecise xor 8` (line 1947).
+`vPrecise` is a `byte` (declaration 342), not a boolean. It holds either `8` (whole-pixel coordinates, the default) or `0` (8.8 coordinates). The `PRECISE` directive XORs it: `vPrecise := vPrecise xor 8` (line 1947).
 
-There is no `PRECISE_OFF` command — a single `PRECISE` directive toggles the state.
+There is no `PRECISE_OFF` command - a single `PRECISE` directive toggles the state.
 
 ### 21.5 Text Rendering Infrastructure
 
-Text rendering uses the Windows GDI `TCanvas.TextOut` with a custom `LOGFONT`. The complete implementation is `AngleTextOut` (lines 3483–3520; see §8.4). Font properties (weight, italic, underline) are encoded in `vTextStyle`; font size is in `vTextSize`. There is no separate `vFont`/`vFontName` variable in PLOT — the font face is whatever is set on `Bitmap[0].Canvas.Font` by the size assignment at line 2050.
+Text rendering uses the Windows GDI `TCanvas.TextOut` with a custom `LOGFONT`. The complete implementation is `AngleTextOut` (lines 3483–3520; see §8.4). Font properties (weight, italic, underline) are encoded in `vTextStyle`; font size is in `vTextSize`. There is no separate `vFont`/`vFontName` variable in PLOT - the font face is whatever is set on `Bitmap[0].Canvas.Font` by the size assignment at line 2050.
 
 ### 21.6 Origin and Flip Control
 
@@ -3258,11 +3267,11 @@ The `SAVE` command invokes `KeySave` (line 2148), a shared helper that writes th
 
 ### 22.1 Window Creation Sequence
 
-The display manager (in `DebugUnit.pas`) creates the `TDebugDisplayForm`, sets `DisplayType := dis_plot`, and then calls `PLOT_Configure` with the element array from the serial command. The relevant PLOT-specific portion is `PLOT_Configure` (lines 1864–1916).
+The display manager (in `DebugUnit.pas`) creates the `TDebugDisplayForm`. Its `FormCreate` (591-645) builds the two `pf24bit` bitmaps, reads `DisplayType` from the element array (`P2.DebugDisplayValue[0]`, 625), sets the caption (626), runs `SetDefaults` (631), then dispatches on `DisplayType` to `PLOT_Configure` (639) with the parameter pointer at element 2 (632). The PLOT-specific portion is `PLOT_Configure` (lines 1864–1916).
 
 ### 22.2 PLOT_Configure: What It Actually Does (v55)
 
-**Step 1 — Set defaults** (lines 1869–1880):
+**Step 1 - Set defaults** (lines 1869–1880):
 ```pascal
 vDirX := False;
 vDirY := False;
@@ -3278,7 +3287,7 @@ vOpacity := $FF;
 vPrecise := 8;
 ```
 
-**Step 2 — Parse configuration directives** (lines 1882–1906):
+**Step 2 - Parse configuration directives** (lines 1882–1906):
 ```pascal
 while NextKey do
 case val of
@@ -3298,9 +3307,9 @@ case val of
 end;
 ```
 
-The accepted config directives are exactly these nine cases — no `POLAR`, `CARTESIAN`, `RANGE`, `FONT`, `FLIPX`, `FLIPY`, `LWIDTH`, `OPACITY`, or `PRECISE` in the configure phase.
+The accepted config directives are exactly these nine cases - no `POLAR`, `CARTESIAN`, `RANGE`, `FONT`, `FLIPX`, `FLIPY`, `LWIDTH`, `OPACITY`, or `PRECISE` in the configure phase.
 
-**Step 3 — Create layer bitmaps and zero sprite arrays** (lines 1908–1913):
+**Step 3 - Create layer bitmaps and zero sprite arrays** (lines 1908–1913):
 ```pascal
 for i := 0 to plot_layermax - 1 do PlotBitmap[i] := TBitmap.Create;
 FillChar(SpritePixels, SizeOf(SpritePixels), 0);
@@ -3309,7 +3318,7 @@ FillChar(SpriteSizeX,  SizeOf(SpriteSizeX),  0);
 FillChar(SpriteSizeY,  SizeOf(SpriteSizeY),  0);
 ```
 
-**Step 4 — Set initial window size** (line 1915):
+**Step 4 - Set initial window size** (line 1915):
 ```pascal
 SetSize(0, 0, 0, 0);
 ```
@@ -3330,8 +3339,8 @@ vDotSize = 1, vDotSizeY = 1
 vPlotColor = DefaultPlotColor
 vTextColor = DefaultTextColor
 vOpacity = $FF (255)
-vPrecise = 8 (sub-pixel on)
-vPolar = False (not reset here; retains FormCreate value, which is False)
+vPrecise = 8 (whole-pixel coordinates)
+vPolar = False (not set here; SetDefaults at 2908 made it False before PLOT_Configure ran)
 vUpdate = False (automatic) unless UPDATE specified
 vHideXY = False unless HIDEXY specified
 PlotBitmap[0..7] = freshly created empty TBitmap objects
@@ -3366,109 +3375,69 @@ begin
 end;
 ```
 
-Only the layer bitmaps are freed here. The shared sprite arrays (`SpritePixels`, `SpriteColors`, `SpriteSizeX`, `SpriteSizeY`) are global and not freed per-window. The main `Bitmap[0]`/`Bitmap[1]` are freed by the shared form destruction logic.
+Only the layer bitmaps are freed here. The shared sprite arrays (`SpritePixels`, `SpriteColors`, `SpriteSizeX`, `SpriteSizeY`) are global and not freed per-window. The main `Bitmap[0]`/`Bitmap[1]` are freed by the shared `FormDestroy` (875-876).
 
 ---
 
 ## 23. Summary
 
-The **PLOT** display window is a comprehensive vector graphics system for the Propeller 2 debug environment. It combines traditional 2D drawing primitives with advanced features like polar coordinates, rotated text, multi-layer compositing, and sprite rendering.
+The **PLOT** window is the one DEBUG window whose update phase is a drawing command set. It draws anti-aliased primitives, rotated text, layers loaded from BMP files and sprites, and it can send the keyboard and mouse state back to the P2.
 
-### 23.1 Key Capabilities
+### 23.1 Capabilities
 
-**Drawing Primitives**:
-- DOT, LINE, CIRCLE, OVAL, BOX, OBOX
-- Anti-aliased rendering with sub-pixel precision
-- Configurable line thickness and opacity
+| Area | What it does | Where |
+|---|---|---|
+| Primitives | DOT, LINE, CIRCLE, OVAL, BOX, OBOX with line size and opacity | 7 |
+| Coordinates | Cartesian (default, Y up) and polar; `ORIGIN`; `CARTESIAN {flipy {flipx}}`; `PRECISE` toggles 8.8 coordinates | 6 |
+| Text | any angle; weight, italic, underline, alignment from the style value | 8 |
+| Layers | 8 layers loaded from `.bmp` files, copied with `CROP` | 9 |
+| Sprites | 256 definitions up to 32 × 32, 8 orientations, scale 1-64, opacity; shared with BITMAP | 10 |
+| Input | `PC_KEY` and `PC_MOUSE` send one or two LONGs back to the P2 | 13 |
 
-**Coordinate Systems**:
-- Cartesian and polar modes
-- Origin control and direction flipping
-- Precision mode toggle (sub-pixel vs. pixel)
+### 23.2 Limits to remember
 
-**Text Rendering**:
-- Arbitrary rotation angles
-- Comprehensive style encoding (weight, italic, underline, alignment)
-- Supports standard Windows fonts
+- Anti-aliasing runs on the CPU, one `SmoothShape` call per sprite pixel, so a large sprite at a large scale does the most work (10.7)
+- `SIZE` is 32 to 2048 each way; `DOTSIZE` is 1 to 256
+- The line radius saturates at 128 px (7.7, and the writer-level bounding section)
+- Use `UPDATE` mode for batches, and composite static layers once
 
-**Layer System**:
-- Up to 8 bitmap layers
-- Load from external BMP files
-- Flexible cropping and compositing
+**NOTE:** *Nothing on this page has been timed. The cost remarks describe what the code calls.*
 
-**Sprite Rendering**:
-- 256 sprite definitions
-- 8 orientations (flips and rotations)
-- Scaling and opacity control
-- Shared with BITMAP display
+The P2 side sends the commands over the DEBUG serial link, at 2,000,000 baud by default (`debugBaud` in `src/classes/spinResolver.ts`).
 
-**Interactive Features**:
-- Keyboard input feedback (PC_KEY)
-- Mouse position and color feedback (PC_MOUSE)
-- Bidirectional communication with P2
+## How to Contribute
 
-### 23.2 Performance Profile
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
 
-**Strengths**:
-- Efficient for vector graphics
-- Sub-pixel anti-aliasing for smooth edges
-- Double-buffering eliminates flicker
-
-**Limitations**:
-- Anti-aliasing increases rendering cost
-- Large sprites can be expensive (many SmoothShape calls)
-- No hardware acceleration (CPU rendering)
-
-**Optimization**:
-- Use manual update mode for batch rendering
-- Minimize sprite scale factors
-- Composite static layers once, then draw dynamic content
-
-### 23.3 Common Use Cases
-
-**Data Visualization**:
-- Real-time graphs and charts
-- Mathematical function plotting
-- Polar plots and circular diagrams
-
-**User Interfaces**:
-- Custom controls and widgets
-- Interactive dashboards
-- Annotated displays
-
-**Game Graphics**:
-- Sprite-based 2D games
-- Geometric game objects
-- Text overlays and HUDs
-
-**Educational Tools**:
-- Coordinate system demonstrations
-- Geometry and trigonometry visualization
-- Physics simulations
-
-### 23.4 Integration with P2 Workflow
-
-The PLOT window seamlessly integrates into the P2 debug ecosystem:
-
-1. **Hardware Execution**: P2 runs user program with DEBUG statements
-2. **Serial Transmission**: Commands sent via USB serial at 2 Mbaud
-3. **Command Processing**: PLOT_Update parses and executes commands
-4. **Real-Time Display**: Graphics appear on PC screen
-5. **User Feedback**: Mouse/keyboard state returned to P2
-6. **Interactive Loop**: P2 responds to user input
-
-### 23.5 Design Philosophy
-
-The PLOT window embodies a "programmable canvas" design philosophy:
-
-- **Flexibility**: Wide range of primitives and configurations
-- **Simplicity**: Intuitive command structure
-- **Power**: Advanced features (polar coords, layers, sprites) when needed
-- **Integration**: Shares infrastructure with other display types
-- **Extensibility**: Easy to add new commands or features
-
-This balance makes PLOT suitable for both simple quick visualizations and complex interactive graphics applications.
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
 
 ---
 
-**End of PLOT Theory of Operations**
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

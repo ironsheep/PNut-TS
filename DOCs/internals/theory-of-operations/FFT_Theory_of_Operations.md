@@ -1,37 +1,60 @@
-# FFT Window - Complete Theory of Operations
+# PNut-TS - FFT Window Theory of Operations
+A joint project between Chip Gracey and Stephen M Moraco.
 
-**Current as of**: PNut v55 for Propeller 2
-**Document Version**: 1.1
-**Date**: 2026-06-01
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how the PNut DEBUG FFT window collects samples from a P2, runs a fixed-point FFT on the host, and draws the spectrum. Every claim cites the routine or line of the PNut v55 host source it comes from (`REF-V52A/DebugDisplayUnit.pas`, the reference source this repo carries for v55).
+
+**Current as of**: PNut v55 for Propeller 2, directive coverage re-verified against `DebugDisplayUnit.pas` on 2026-06-01, line citations re-checked on 2026-12-03
+
 **Source Files**: DebugDisplayUnit.pas, DebugUnit.pas, SerialUnit.pas, GlobalUnit.pas
-**Author**: Analysis of P2 PNut Debug Display System
-**Companion**: [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) — cross-window directive reference; directive coverage re-verified against `DebugDisplayUnit.pas` (v55) on 2026-06-01
-
----
 
 ## Executive Summary
 
-The FFT (Fast Fourier Transform) window in DebugDisplayUnit.pas is a real-time frequency spectrum analyzer that receives time-domain sample data over a serial connection from a Propeller 2 microcontroller and displays the frequency-domain representation. The window supports multiple channels (up to 8), configurable sample sizes, logarithmic/linear scaling, and sophisticated anti-aliased rendering.
-
----
+The FFT (Fast Fourier Transform) window in DebugDisplayUnit.pas is a real-time frequency spectrum analyzer. It receives time-domain sample data over a serial connection from a Propeller 2, transforms it on the host PC, and displays the frequency-domain result. It supports up to 8 channels, 4 to 2048 samples per transform (snapped to a power of 2), linear or logarithmic amplitude scaling, and anti-aliased lines, dots and bars.
 
 ## Table of Contents
 
-1. [Architecture Overview](#1-architecture-overview)
-2. [Data Structures](#2-data-structures)
-3. [Window Creation and Initialization](#3-window-creation-and-initialization)
-4. [Serial Communication and Data Flow](#4-serial-communication-and-data-flow)
-5. [FFT_Update Method - Data Ingestion](#5-fft_update-method---data-ingestion)
-6. [FFT_Draw Method - Rendering Pipeline](#6-fft_draw-method---rendering-pipeline)
-7. [FFT Algorithm Implementation](#7-fft-algorithm-implementation)
-8. [Rendering System](#8-rendering-system)
-9. [Display Update Messages and Commands](#9-display-update-messages-and-commands)
-10. [Performance Characteristics](#10-performance-characteristics)
-11. [Key Behaviors and Edge Cases](#11-key-behaviors-and-edge-cases)
-12. [Integration Points](#12-integration-points)
-13. [Advanced Features](#13-advanced-features)
-14. [Limitations and Constraints](#14-limitations-and-constraints)
-15. [Comparison to Related Display Types](#15-comparison-to-related-display-types)
+On this Page:
+
+- [Architecture Overview](#1-architecture-overview) - display type, constants
+- [Data Structures](#2-data-structures) - arrays, circular buffer, per-channel settings, numeric parity
+- [Directive Reference](#directive-reference-v55-verified) - every configuration and update directive, keyboard and mouse
+- [Window Creation and Initialization](#3-window-creation-and-initialization) - FormCreate and `FFT_Configure`
+- [Serial Communication and Data Flow](#4-serial-communication-and-data-flow) - how a message reaches the window
+- [FFT_Update](#5-fft_update-method---data-ingestion) - sample ingestion
+- [FFT_Draw](#6-fft_draw-method---rendering-pipeline) - the rendering pipeline
+- [FFT Algorithm Implementation](#7-fft-algorithm-implementation) - tables, windowing, butterflies, power
+- [Rendering System](#8-rendering-system) - fixed-point coordinates, line and dot drawing
+- [Display Update Messages and Commands](#9-display-update-messages-and-commands) - message framing and examples
+- [Performance Characteristics](#10-performance-characteristics) - operation counts and memory
+- [Key Behaviors and Edge Cases](#11-key-behaviors-and-edge-cases)
+- [Integration Points](#12-integration-points)
+- [Advanced Features](#13-advanced-features)
+- [Limitations and Constraints](#14-limitations-and-constraints)
+- [Comparison to Related Display Types](#15-comparison-to-related-display-types)
+- [Element Array Protocol Specification](#16-element-array-protocol-specification)
+- [Buffer Management and Timing](#17-buffer-management-and-timing)
+- [Bitmap System and Double-Buffering](#18-bitmap-system-and-double-buffering)
+- [Shared Infrastructure](#19-shared-infrastructure)
+- [Initialization Lifecycle](#20-initialization-lifecycle)
+- [Conclusion](#conclusion)
+- [References](#references)
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) - cross-window directive reference
+- [BITMAP Theory of Operations](BITMAP_Theory_of_Operations.md) - the BITMAP window, which defers to this page for serial reception
+- [LOGIC Theory of Operations](LOGIC_Theory_of_Operations.md) - the LOGIC window
+- [SPECTRO Theory of Operations](SPECTRO_Theory_of_Operations.md) - the window that reuses the FFT engine
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ---
 
@@ -107,7 +130,7 @@ vLow[0..7]    : integer    // Minimum value (unused in FFT)
 vMag[0..7]    : integer    // Magnitude multiplier (0-11, right-shift divisor)
 vTall[0..7]   : integer    // Vertical display height in pixels
 vBase[0..7]   : integer    // Vertical baseline offset in pixels
-vGrid[0..7]   : integer    // Grid display flags (bitwise: 1=baseline, 2=top)
+vGrid[0..7]   : integer    // Grid display flags (bitwise: 1=baseline line, 2=top line, 4=baseline label, 8=top label)
 vColor[0..7]  : integer    // Channel color (RGB format: $00RRGGBB)
 ```
 
@@ -118,33 +141,33 @@ vColor[0..7]  : integer    // Channel color (RGB format: $00RRGGBB)
 This subsection captures the exact numeric semantics a TypeScript port must reproduce for
 byte-for-byte parity. Every claim is anchored to a `DebugDisplayUnit.pas` line.
 
-**Receiving field types** — every FFT receiving field is a **signed 32-bit `integer`**
+**Receiving field types** - every FFT receiving field is a **signed 32-bit `integer`**
 (Delphi `integer`, two's-complement, *wraps* on overflow), not an unsigned long:
 - `vHigh[0..7]: integer`, `vMag/vTall/vBase/vGrid/vColor: integer` (303–311); `val: integer`
   (358, the global into which `NextNum` deposits every parsed numeric element).
-- ⚠️ The per-channel scale maximum `vHigh[]` default and clamp ceiling `$7FFFFFFF` is
+- **WARNING:** The per-channel scale maximum `vHigh[]` default and clamp ceiling `$7FFFFFFF` is
   **signed `INT_MAX`** (1610, 1633), *not* unsigned `0x7FFFFFFF`. A port must store and
   compare it as a signed 32-bit value; treating it as an unsigned `0x7FFFFFFF` would diverge
   on any arithmetic that can carry into bit 31.
 
-**Internal widening** — FFT working math is **64-bit**, deliberately widened from the
+**Internal widening** - FFT working math is **64-bit**, deliberately widened from the
 32-bit receiving fields:
 - `FFTsin/cos/win/real/imag: array of int64` (388–392); `PerformFFT` butterfly locals
   `ax,ay,bx,by,rx,ry: int64` (4196).
 - `FFT_Draw`'s per-bin accumulator is `v: int64` (1684), and the log-scale step explicitly
   widens with `Int64(v)` / `Int64(vHigh[j])` before the `Log2` (1699). A port must perform
-  these in 64-bit (e.g. `BigInt`) — a 32-bit intermediate would overflow on large
+  these in 64-bit (e.g. `BigInt`) - a 32-bit intermediate would overflow on large
   `vHigh`/power values.
 
-**Packing drives unpacking** — the `Pack` fields set by `SetPack` (`vPackCount`,
+**Packing drives unpacking** - the `Pack` fields set by `SetPack` (`vPackCount`,
 `vPackShift`, `vPackMask`, `vPackSignx`, 4146–4156) are exactly the inputs `UnPack`
 consumes (4166–4171); the configure-time `Pack` declaration is what later governs every
 `UnPack` extraction in `FFT_Update`.
 
-**Parity notes (rounding / shift / sign semantics — the headline hazards):**
+**Parity notes (rounding / shift / sign semantics - the headline hazards):**
 - **`Trunc` = toward zero.** SAMPLES power-of-2 snap is
   `FFTexp := Trunc(Log2(Within(val, 4, 2048)))` (1576; default-path mirror at 1558).
-  This is *truncation toward zero* of the log2 — equivalently `floor(log2(n))` for the
+  This is *truncation toward zero* of the log2 - equivalently `floor(log2(n))` for the
   in-range positive `n`, i.e. the **largest power of 2 ≤ n**, *not* "nearest power of 2".
   A port uses `Math.trunc`/`Math.floor` of `log2`, never `Math.round`.
 - **Delphi `Round` is banker's rounding (round-half-to-even).** This is the headline FFT
@@ -156,6 +179,11 @@ consumes (4166–4171); the configure-time `Pack` declaration is what later gove
 
   A naïve TypeScript `Math.round` rounds halves *up* (toward +∞) and **diverges** from
   Delphi on exact-half cases; a round-half-to-even helper is required.
+
+  **Verification status:** the three `Round(...)` call sites above are confirmed in
+  `DebugDisplayUnit.pas`. That Delphi's `Round` is round-half-to-even is a property of the
+  Delphi runtime (`System.Round` with the default FPU rounding mode), which is not in this
+  repo, so it is stated here from the language definition and was not tested.
 - **`shr` is a *logical* (unsigned) shift.** In `$800 shl FFTexp shr FFTmag` (4248) the
   right shift is logical. `UnPack` (4169–4170) likewise uses logical `shr vPackShift`, then
   applies **signed** sign-extension (`Result or ($FFFFFFFF xor vPackMask)`) only when the
@@ -172,19 +200,19 @@ consumes (4166–4171); the configure-time `Pack` declaration is what later gove
 
 ### Configuration directives
 
-Accepted by `FFT_Configure` (lines 1552–1618) — run once at window creation.
+Accepted by `FFT_Configure` (lines 1552–1618) - run once at window creation.
 
 | Directive | Parameters / range · default | Notes |
 |---|---|---|
 | `TITLE 'str'` | string | Window title (`KeyTitle`) |
-| `POS left top` | integers | Window screen position (`KeyPos`, 2712–2716). The **2nd arg (`top`) is read only if the 1st (`left`) is present** — `KeyPos` does `if NextNum then Left:=… else Exit` (2714), so a lone `POS` with no operands leaves both unchanged. |
+| `POS left top` | integers | Window screen position (`KeyPos`, 2712–2716). The **2nd arg (`top`) is read only if the 1st (`left`) is present** - `KeyPos` does `if NextNum then Left:=… else Exit` (2714), so a lone `POS` with no operands leaves both unchanged. |
 | `SIZE w h` | int **32..2048** · 256, int **32..2048** · 256 | Plot area in pixels (`KeySize`, clamped to `scope_w/hmin..max`) |
 | `SAMPLES n {first last}` | n: int **4..2048** (snapped to power-of-2) · 512; first: int **0..n/2−2** · 0; last: int **first+1..n/2−1** · n/2−1 | Sets `vSamples` AND the displayed bin range `FFTfirst`/`FFTlast`. Without `first last`, full spectrum (0 .. n/2−1) is shown. Lines 1573–1582. |
 | `RATE n` | int **1..2048** · *effective* `vSamples` | Update every *n* new samples (`KeyValWithin(vRate,1,FFTmax)`, 1583–1584). **Default mechanism**: `vRate` inherits `0` from `SetDefaults` (2902); because the clamp floor is 1, `0` is *unsettable* via the directive, so a literal 0 never reaches `vRate`. The post-loop fixup `if vRate=0 then vRate:=vSamples` (1603) then substitutes the effective default `vSamples`. |
 | `DOTSIZE n` | int **0..32** · 0 | Dot radius (0 = none). If both DOTSIZE and LINESIZE are 0 after configure, DOTSIZE is forced to 1 (line 1606). |
 | `LINESIZE n` | int **−32..32** · 3 | Line width. **Positive**: connected polyline mode. **Zero**: no lines. **Negative**: vertical filled-bar mode (absolute value = bar width). Lines 1587–1588. |
 | `TEXTSIZE n` | int **6..200** · FontSize | Label text size (`KeyTextSize`, line 1589) |
-| `COLOR back grid` | named-color or numeric · black, gray | Background then grid color (1591–1593). The **grid color is read only if the back color parses**: `if KeyColor(vBackColor) then KeyColor(vGridColor)` (1591–1593) — a `COLOR` with an unparseable/absent first operand sets neither, and a `COLOR back` with only one operand leaves `vGridColor` at its default. |
+| `COLOR back grid` | named-color or numeric · black, gray | Background then grid color (1591–1593). The **grid color is read only if the back color parses**: `if KeyColor(vBackColor) then KeyColor(vGridColor)` (1591–1593) - a `COLOR` with an unparseable/absent first operand sets neither, and a `COLOR back` with only one operand leaves `vGridColor` at its default. |
 | `LOGSCALE` | *(flag)* | Logarithmic amplitude scaling (line 1594) |
 | `HIDEXY` | *(flag)* | Suppress on-screen measurement cursor readout (line 1596) |
 | `LONGS_1BIT` … `BYTES_4BIT` | *(packed-data declaration)* | Sample packing format (`KeyPack`, lines 1598–1599) |
@@ -195,20 +223,20 @@ Per-channel defaults (all 8 channels): `vMag`=0, `vHigh`=$7FFFFFFF, `vTall`=vHei
 
 ### Display / data directives
 
-Accepted by `FFT_Update` (lines 1620–1679) — run on every subsequent message.
+Accepted by `FFT_Update` (lines 1620–1679) - run on every subsequent message.
 
 | Directive / element | Parameters | Notes |
 |---|---|---|
 | **Numeric sample stream** | integers | The primary data stream. Samples are interleaved by channel: Ch0, Ch1, …, Ch(N−1), Ch0, … One FFT drawn per `vRate` complete sample sets after the circular buffer is full (`vSamples` samples). Lines 1657–1678. |
-| **Channel-def string** | `'label' {mag {high {tall {base {grid {color}}}}}}` | A string element defines (or redefines) the next channel in order. All parameters are optional and positional: *mag* int **0..11** (right-shift divisor for FFT magnitude, default 0); *high* int **1..$7FFFFFFF** (Y-axis full-scale, default $7FFFFFFF); *tall* int (height in px, default vHeight); *base* int (baseline offset in px, default 0); *grid* int (bitfield: bit 0=baseline line, bit 1=top line, default 0); *color* named-color or $00RRGGBB. Lines 1628–1638. **Beyond 8 channels: the 9th and later channel-def strings overwrite slot 8** — `vIndex` saturates via `if vIndex <> Channels then Inc(vIndex)` (1630), so once `vIndex = Channels(8)` it stops advancing and every subsequent definition lands in `[vIndex-1] = [7]`. |
-| `CLEAR` | — | Erase display, reset `SamplePop` and rate counter (lines 1642–1648) |
-| `SAVE` | — | Save bitmap to file (`KeySave`, line 1649) |
-| `PC_KEY` | — | Poll latched keypress and transmit to P2 (`SendKeyPress`, line 1651) |
-| `PC_MOUSE` | — | Poll mouse position/buttons/wheel and transmit to P2 (`SendMousePos`, line 1653) |
+| **Channel-def string** | `'label' {mag {high {tall {base {grid {color}}}}}}` | A string element defines (or redefines) the next channel in order. All parameters are optional and positional: *mag* int **0..11** (right-shift divisor for FFT magnitude, default 0); *high* int **1..$7FFFFFFF** (Y-axis full-scale, default $7FFFFFFF); *tall* int (height in px, default vHeight); *base* int (baseline offset in px, default 0); *grid* int (bitfield: 1=baseline line, 2=top line, 4=baseline label, 8=top label, default 0; `ClearBitmap` 3298-3333); *color* named-color or $00RRGGBB. Lines 1628–1638. **Beyond 8 channels: the 9th and later channel-def strings overwrite slot 8** - `vIndex` saturates via `if vIndex <> Channels then Inc(vIndex)` (1630), so once `vIndex = Channels(8)` it stops advancing and every subsequent definition lands in `[vIndex-1] = [7]`. |
+| `CLEAR` | - | Erase display, reset `SamplePop` and rate counter (lines 1642–1648) |
+| `SAVE` | - | Save bitmap to file (`KeySave`, line 1649) |
+| `PC_KEY` | - | Poll latched keypress and transmit to P2 (`SendKeyPress`, line 1651) |
+| `PC_MOUSE` | - | Poll mouse position/buttons/wheel and transmit to P2 (`SendMousePos`, line 1653) |
 
 ### Keyboard & mouse
 
-FFT uses the **shared form-level input model** — identical to all other display windows.
+FFT uses the **shared form-level input model** - identical to all other display windows.
 
 | Mechanism | Lines | Behavior |
 |---|---|---|
@@ -222,7 +250,7 @@ FFT uses the **shared form-level input model** — identical to all other displa
 
 **`PC_MOUSE` → `SendMousePos`** (3537–3577): transmits two LONGs.
 - **LONG 1**: `x` = bits 0–12, `y` = bits 13–25, `wheel` = bits 26–27, L/M/R buttons = bits 28/29/30.
-  ⚠️ For FFT, `SendMousePos` has **no transform branch** (it only special-cases SPECTRO/PLOT/BITMAP and TERM), so it transmits the **raw client-pixel** `x,y`. The `x = cursor − vMarginLeft`, `y = vMarginTop + vHeight − 1 − mouseY` inversion (line 668–675) is the **on-screen readout** (`FormMouseMove`) only — it is *not* what the P2 receives via `PC_MOUSE`.
+  **WARNING:** For FFT, `SendMousePos` has **no transform branch** (it only special-cases SPECTRO/PLOT/BITMAP and TERM), so it transmits the **raw client-pixel** `x,y`. The `x = cursor − vMarginLeft`, `y = vMarginTop + vHeight − 1 − mouseY` inversion (line 668–675) is the **on-screen readout** (`FormMouseMove`) only - it is *not* what the P2 receives via `PC_MOUSE`.
   If cursor is outside the client area: LONG 1 = `$03FFFFFF`.
 - **LONG 2**: RGB color of the pixel under the cursor (byte-swapped to `$RRGGBB`).
   If outside: LONG 2 = `$FFFFFFFF`.
@@ -419,29 +447,35 @@ Margins:
 
 **Location**: SerialUnit.pas:1-100
 
-### 4.2 Debug Command Parsing (DebugUnit.pas:200-236)
+### 4.2 Debug Command Parsing (DebugUnit.pas:202-236)
 
-**Command Detection**:
+**Command Detection** (lines 203-207):
 ```pascal
-if x = $FF then DisplayStrFlag := True;      // Start of DEBUG command
+if (x = $60) and not DisplayStrFlag then      // a backtick starts a display string
+begin
+  DisplayStrLen := 0;
+  DisplayStrFlag := True;
+end
 ```
 
-**String Accumulation** (lines 202-215):
+**String Accumulation** (lines 208-220, abridged):
 ```pascal
 else if DisplayStrFlag then
 begin
-  if x <> 13 then
+  if DisplayStrLen < DebugStringLimit then    // DebugStringLimit = $8000 (GlobalUnit.pas:34)
   begin
-    P2.DebugDisplayStr[DisplayStrLen] := x;   // Accumulate character
-    Inc(DisplayStrLen);
-  end
-  else
-  begin
-    P2.DebugDisplayStr[DisplayStrLen] := 0;   // Null-terminate
-    P2ParseDebugString;                       // Parse into element arrays
-    DisplayStrFlag := False;
-  end;
-end;
+    if x <> 13 then
+    begin
+      P2.DebugDisplayStr[DisplayStrLen] := x;   // Accumulate character
+      Inc(DisplayStrLen);
+    end
+    else
+    begin
+      P2.DebugDisplayStr[DisplayStrLen] := 0;   // Null-terminate
+      P2ParseDebugString;                       // Parse into element arrays
+      DisplayStrFlag := False;
+      // ... create or update the display (see 4.3)
+    end;
 ```
 
 **P2ParseDebugString** (GlobalUnit.pas):
@@ -451,7 +485,7 @@ end;
   - `P2.DebugDisplayType[]` - Element types (ele_key=3, ele_num=4, ele_str=5, ele_end=0)
   - `P2.DebugDisplayValue[]` - Corresponding values
 
-### 4.3 Display Update Trigger (DebugUnit.pas:224-232)
+### 4.3 Display Update Trigger (DebugUnit.pas:221-236)
 
 **Update Command** (when `P2.DebugDisplayType[0] = 2`):
 ```pascal
@@ -715,18 +749,18 @@ var
 
 **Step 1: Clear Canvas** (line 1687)
 ```pascal
-ClearBitmap;        // DebugDisplayUnit.pas:3227
+ClearBitmap;        // DebugDisplayUnit.pas:3235
 ```
 
-**ClearBitmap Implementation** (lines 3227-3404):
-1. Fill background with `vBackColor`
-2. Draw frame rectangle (for FFT: lines 3276-3281)
-3. Draw grid lines if `vGrid[channel]` is set (lines 3283-3319)
-4. Draw log scale markers if `vLogScale = True` (lines 3350-3393)
-5. Draw channel labels (lines 3394-3401)
-6. Copy Bitmap[0] → Bitmap[1] (line 3403)
+**ClearBitmap Implementation** (lines 3235-3412; FFT shares the `dis_scope, dis_fft` branch at 3284):
+1. Fill the bitmap with the background color (3240)
+2. Draw the frame rectangle (3287-3289)
+3. Draw grid lines and grid labels for each channel with `vGrid[channel] <> 0` (3291-3335)
+4. Draw the word `logscale` at the top right if `vLogScale = True` (3358-3365)
+5. Draw channel names (3366-3408)
+6. Copy Bitmap[0] to Bitmap[1] (3411)
 
-**Frame Drawing** (lines 3278-3281):
+**Frame Drawing** (lines 3287-3289):
 ```pascal
 Bitmap[0].Canvas.Brush.Color := WinRGB(vGridColor);
 Bitmap[0].Canvas.FrameRect(Rect(vMarginLeft - 1, vMarginTop - 1,
@@ -734,10 +768,10 @@ Bitmap[0].Canvas.FrameRect(Rect(vMarginLeft - 1, vMarginTop - 1,
                                  vMarginTop + vHeight + 1));
 ```
 
-**Grid Line Drawing** (lines 3283-3319):
+**Grid Line Drawing** (lines 3291-3335, dotted pen). `vGrid` bit values: 1 = baseline line, 2 = top line, 4 = baseline label (the lower of `vLow`/`vHigh`), 8 = top label (the higher of them). The two line cases are shown here:
 For each channel where `vGrid[i] <> 0`:
 ```pascal
-color := AlphaBlend(vColor[i], vBackColor, $40);   // 25% channel color + 75% background
+color := AlphaBlend(vColor[i], vBackColor, $40);   // gamma-blended, weight $40 of $FF on the channel color
 
 if (vGrid[i] and 1) <> 0 then                      // Baseline
 begin
@@ -754,16 +788,14 @@ begin
 end;
 ```
 
-**Log Scale Markers** (lines 3350-3393):
+**Log Scale Indicator** (lines 3358-3365). The window draws no power-of-2 tick marks; it only labels itself:
 ```pascal
 if (DisplayType = dis_fft) and vLogScale then
 begin
-  // Draw power-of-2 markers (1, 2, 4, 8, 16, ...)
-  for i := 0 to 31 do
-  begin
-    y := Log2(1 shl i) / Log2(vHigh[0]) * vTall[0];
-    // ... draw text and line
-  end;
+  Bitmap[0].Canvas.Font.Style := [];
+  Bitmap[0].Canvas.Font.Color := WinRGB(vGridColor);
+  s := 'logscale';
+  Bitmap[0].Canvas.TextOut(vBitmapWidth - 1 - vMarginRight - Length(s) * ChrWidth, ChrHeight div 2, s);
 end;
 ```
 
@@ -807,7 +839,7 @@ begin
       DrawLineDot(x, y, color, k = FFTfirst)       // Line + dot mode
     else
     begin
-      // Filled bar mode (vLineSize negative) — line 1705
+      // Filled bar mode (vLineSize negative) - line 1705
       SmoothLine(x, (vMarginTop + vHeight - 1 - vBase[j]) shl 8, x, y, -vLineSize shl 6, color, $FF);
       if vDotSize > 0 then
         SmoothDot(x, y, vDotSize shl 7, color, $FF);
@@ -852,10 +884,10 @@ y := (vMarginTop + vHeight - 1 - vBase[j]) shl 8 - Round(v * fScale);
 
 **Step 3: Update Display** (line 1711)
 ```pascal
-BitmapToCanvas(0);     // DebugDisplayUnit.pas:3514
+BitmapToCanvas(0);     // DebugDisplayUnit.pas:3522
 ```
 
-**BitmapToCanvas Implementation** (lines 3514-3522):
+**BitmapToCanvas Implementation** (lines 3522-3530):
 ```pascal
 procedure TDebugDisplayForm.BitmapToCanvas(Level: integer);
 begin
@@ -943,7 +975,7 @@ end;
 
 **Complexity**: O(N log₂ N)
 
-**Phase 1: Windowing** (lines 4191-4195)
+**Phase 1: Windowing** (lines 4198-4203)
 ```pascal
 for i1 := 0 to (1 shl FFTexp) - 1 do
 begin
@@ -957,7 +989,7 @@ end;
 - Reduces spectral leakage caused by finite observation window
 - Initializes imaginary components to zero (input is real-valued)
 
-**Phase 2: Decimation-in-Time FFT** (lines 4197-4233)
+**Phase 2: Decimation-in-Time FFT** (lines 4204-4241)
 
 **Overview**:
 - Iterative algorithm (not recursive)
@@ -1033,7 +1065,7 @@ Stage 2: i1=2, i2=2, blocks=2×2, butterflies=2×2
 Stage 3: i1=1, i2=4, blocks=4×4, butterflies=1×1
 ```
 
-**Phase 3: Magnitude/Phase Extraction** (lines 4235-4242)
+**Phase 3: Magnitude/Phase Extraction** (lines 4242-4250)
 ```pascal
 for i1 := 0 to (1 shl (FFTexp - 1)) - 1 do      // N/2 bins (Nyquist theorem)
 begin
@@ -1119,7 +1151,7 @@ end;
 - `vWidth`, `vHeight`: Plot area dimensions
 - Total form size: `vClientWidth`, `vClientHeight` (includes margins)
 
-### 8.2 DrawLineDot Method (DebugDisplayUnit.pas:3415-3423)
+### 8.2 DrawLineDot Method (DebugDisplayUnit.pas:3423-3431)
 
 **Purpose**: Draw line segment and/or dot at specified position
 
@@ -1169,16 +1201,16 @@ end;
 
 ### 8.3 Anti-Aliased Rendering
 
-#### SmoothLine (DebugDisplayUnit.pas:3754-3864)
+#### SmoothLine (DebugDisplayUnit.pas:3844-3985)
 
-**Algorithm**: Modified Bresenham's line drawing with sub-pixel positioning
+**Algorithm**: sub-pixel line with a round brush, drawn column by column from look-up tables (`y1_lut1` ... `y2_lut2`, each `-limr..limr` entries with `maxr = 128`). It is not Bresenham's algorithm.
 
-**Features**:
-- Handles arbitrary angles (all octants)
-- Variable line width (radius parameter)
-- Opacity/alpha blending
-- Clipping to display bounds
-- Gamma-corrected color blending
+**Features** (all visible in the routine's first lines):
+- Coordinates carry 8 fractional bits and are centered in the pixel (`Inc(x1, $80)` and so on)
+- Clipped to the bitmap by `SmoothClip` (4015); a line wholly outside exits early
+- Radius is capped at `maxr shl 8`, so the brush never exceeds 128 pixels
+- Swaps X and Y when the line is more vertical than horizontal (`swapxy`)
+- Opacity parameter, 0 to 255
 
 **Parameters**:
 ```pascal
@@ -1189,15 +1221,15 @@ procedure SmoothLine(x1, y1, x2, y2, radius, color: integer; opacity: byte);
 - `color`: RGB color
 - `opacity`: Alpha value (0=transparent, 255=opaque)
 
-#### SmoothDot (DebugDisplayUnit.pas:3867-3934)
+#### SmoothDot (DebugDisplayUnit.pas:3839-3842)
 
-**Algorithm**: Circular brush with anti-aliased edges
+**Algorithm**: a zero-length `SmoothLine`. The whole routine is:
 
-**Features**:
-- True circular shape (not square)
-- Sub-pixel positioning
-- Distance-based alpha for smooth edges
-- Opacity control
+```pascal
+SmoothLine(x, y, x, y, radius, color, opacity);
+```
+
+so a dot is the round brush stamped at one point, with all of the `SmoothLine` features above.
 
 **Parameters**:
 ```pascal
@@ -1208,17 +1240,7 @@ procedure SmoothDot(x, y, radius, color: integer; opacity: byte);
 - `color`: RGB color
 - `opacity`: Alpha value
 
-**Edge Anti-Aliasing**:
-```pascal
-for dx := -r to r do
-  for dy := -r to r do
-    d := sqrt(dx² + dy²);                    // Distance from center
-    if d <= r then
-      alpha := opacity * (1 - (d - floor(d)));  // Fractional distance
-      blend_pixel(x+dx, y+dy, color, alpha);
-```
-
-#### AlphaBlend (DebugDisplayUnit.pas:3406-3413)
+#### AlphaBlend (DebugDisplayUnit.pas:3414-3421)
 
 **Purpose**: Gamma-corrected alpha blending
 
@@ -1259,7 +1281,7 @@ end;
 4. **Clipping**: Early exit for off-screen pixels
 5. **Double-Buffering**: Eliminates flicker without disabling screen updates
 
-**Pixel Access** (DebugDisplayUnit.pas:3425-3436):
+**Pixel Access** (`PlotPixel`, DebugDisplayUnit.pas:3433-3444; FFT itself does not call it, it is shared with BITMAP):
 ```pascal
 procedure TDebugDisplayForm.PlotPixel(p: integer);
 var
@@ -1291,9 +1313,11 @@ for i := 0 to vBitmapHeight - 1 do
 ### 9.1 Command Structure
 
 **Protocol**:
-- Prefix: `0xFF 0x00` (marks DEBUG command)
-- Body: ASCII string
-- Terminator: `0x0D` (carriage return)
+- Prefix: one backtick, `$60` (`DebugUnit.pas:203`)
+- Body: ASCII text, at most `DebugStringLimit` = `$8000` bytes (`GlobalUnit.pas:34`)
+- Terminator: `$0D` (carriage return)
+
+**NOTE:** *The message text in the examples below is illustrative. `P2ParseDebugString` does the tokenizing and is external to the Pascal sources (it lives in `p2com.asm`), so this page did not re-derive the element values it stores.*
 
 **Parsed Representation**:
 ```pascal
@@ -1315,68 +1339,61 @@ ele_str = 5    // String
 
 #### Create FFT Window
 ```
-Serial: 0xFF 0x00 "FFT `My Spectrum samples 1024 logscale" 0x0D
+Message: "`FFT MySpectrum samples 1024 logscale" 0x0D
 
 Parsed:
-[0] type=ele_dis, value=1                (1 = create new)
-[1] type=ele_num, value=0                (display type: dis_fft)
-[2] type=ele_str, value="My Spectrum"    (title)
-[3] type=ele_key, value=key_samples
-[4] type=ele_num, value=1024
-[5] type=ele_key, value=key_logscale
-[6] type=ele_end
+[0] value=dis_fft                        (display type, DebugDisplayValue[0])
+[1] type=ele_str, value="MySpectrum"     (window name, DebugDisplayValue[1])
+[2] type=ele_key, value=key_samples      (FFT_Configure starts here, ptr = 2)
+[3] type=ele_num, value=1024
+[4] type=ele_key, value=key_logscale
+[5] type=ele_end
 ```
 
 #### Update with Configuration
 ```
-Serial: 0xFF 0x00 "FFT `0 samples 512 100 200 rate 10 clear" 0x0D
+Message: "`MyFFT samples 512 100 200 rate 10 clear" 0x0D
 
-Parsed:
-[0] type=ele_dis, value=2                (2 = update existing)
-[1] type=ele_num, value=0                (display index)
-[2] type=ele_key, value=key_samples
-[3] type=ele_num, value=512
-[4] type=ele_num, value=100              (FFTfirst)
-[5] type=ele_num, value=200              (FFTlast)
-[6] type=ele_key, value=key_rate
-[7] type=ele_num, value=10
-[8] type=ele_key, value=key_clear
-[9] type=ele_end
+Parsed (the leading `MyFFT` is the target list, which selects the window; `UpdateDisplay` sets `ptr := Index`, the first element after the targets, `DebugDisplayUnit.pas:899-901`, so the element list begins there and is numbered from 0 here):
+[0] type=ele_key, value=key_samples
+[1] type=ele_num, value=512
+[2] type=ele_num, value=100              (FFTfirst)
+[3] type=ele_num, value=200              (FFTlast)
+[4] type=ele_key, value=key_rate
+[5] type=ele_num, value=10
+[6] type=ele_key, value=key_clear
+[7] type=ele_end
 ```
 
 #### Update with Samples
 ```
-Serial: 0xFF 0x00 "FFT `0 100,200,300,400,500" 0x0D
+Message: "`MyFFT 100,200,300,400,500" 0x0D
 
-Parsed:
-[0] type=ele_dis, value=2
-[1] type=ele_num, value=0
-[2] type=ele_num, value=100              (sample data)
-[3] type=ele_num, value=200
-[4] type=ele_num, value=300
-[5] type=ele_num, value=400
-[6] type=ele_num, value=500
-[7] type=ele_end
+Parsed (from the first element after the target list, as above):
+[0] type=ele_num, value=100              (sample data)
+[1] type=ele_num, value=200
+[2] type=ele_num, value=300
+[3] type=ele_num, value=400
+[4] type=ele_num, value=500
+[5] type=ele_end
 ```
 
 #### Update with Channel Definition
 ```
-Serial: 0xFF 0x00 "FFT `0 "Audio Left" 2 5000000 256 0 1 $00FF00 100,200,300" 0x0D
+Message: "`MyFFT 'Audio Left' 2 5000000 256 0 1 $00FF00 100,200,300" 0x0D
 
-Parsed:
-[0] type=ele_dis, value=2
-[1] type=ele_num, value=0
-[2] type=ele_str, value="Audio Left"     (channel label)
-[3] type=ele_num, value=2                (vMag = 2, divide by 4)
-[4] type=ele_num, value=5000000          (vHigh = 5000000)
-[5] type=ele_num, value=256              (vTall = 256 pixels)
-[6] type=ele_num, value=0                (vBase = 0)
-[7] type=ele_num, value=1                (vGrid = 1, show baseline)
-[8] type=ele_num, value=$00FF00          (vColor = green)
-[9] type=ele_num, value=100              (sample data follows)
-[10] type=ele_num, value=200
-[11] type=ele_num, value=300
-[12] type=ele_end
+Parsed (from the first element after the target list, as above):
+[0] type=ele_str, value='Audio Left'     (channel label)
+[1] type=ele_num, value=2                (vMag = 2, divide by 4)
+[2] type=ele_num, value=5000000          (vHigh = 5000000)
+[3] type=ele_num, value=256              (vTall = 256 pixels)
+[4] type=ele_num, value=0                (vBase = 0)
+[5] type=ele_num, value=1                (vGrid = 1, show baseline)
+[6] type=ele_num, value=$00FF00          (vColor = green)
+[7] type=ele_num, value=100              (sample data follows)
+[8] type=ele_num, value=200
+[9] type=ele_num, value=300
+[10] type=ele_end
 ```
 
 ### 9.3 Configuration Keywords
@@ -1441,7 +1458,7 @@ OperateDebug() (main thread)
     ↓
 ChrIn() (DebugUnit)
     ↓
-0xFF 0x00 detected → DisplayStrFlag := True
+backtick ($60) detected → DisplayStrFlag := True
     ↓
 Accumulate characters until 0x0D
     ↓
@@ -1474,27 +1491,24 @@ Render to screen
 
 **FFT Algorithm**: O(N log₂ N)
 
-| Sample Size | Operations | Typical Time |
+| Sample Size | N log₂ N (butterfly inputs) | Butterflies, N/2 × log₂ N |
 |-------------|------------|--------------|
-| 64          | 384        | < 1 ms       |
-| 128         | 896        | < 1 ms       |
-| 256         | 2048       | ~1 ms        |
-| 512         | 4608       | ~2 ms        |
-| 1024        | 10240      | ~4 ms        |
-| 2048        | 22528      | ~8 ms        |
+| 64          | 384        | 192          |
+| 128         | 896        | 448          |
+| 256         | 2048       | 1024         |
+| 512         | 4608       | 2304         |
+| 1024        | 10240      | 5120         |
+| 2048        | 22528      | 11264        |
 
-(Estimates based on typical Pentium-class CPU)
+**NOTE:** *We have not timed `PerformFFT`, so this page gives no milliseconds or frame rates. The earlier draft's time column was an estimate with no measurement behind it and has been removed.*
 
-**Operations per Sample**:
-- Windowing: 1 multiply
-- FFT: log₂(N) butterfly operations = 2 complex multiplies + 2 complex adds
-- Magnitude: 1 square root (Hypot)
-- Total: ~3×log₂(N) floating-point operations per sample
+**Work per transform** (`PerformFFT`, 4193-4251):
+- Windowing: one 64-bit multiply per sample
+- Each butterfly: one complex multiply (4 integer multiplies, 2 integer `div $1000`) and 4 adds or subtracts, all in `int64`
+- Magnitude: one `Hypot` and one `ArcTan2` per output bin, N/2 bins
 
 **Per-Channel Overhead**:
-- Each channel requires full FFT execution
-- 8 channels @ 512 samples = ~16 ms per frame
-- 60 FPS = 16.67 ms budget → Limited to ~1 channel for real-time
+- Each channel runs a full `PerformFFT` (`FFT_Draw` loops `j := vIndex - 1 downto 0`, 1688-1695)
 
 ### 10.2 Memory Usage
 
@@ -1523,22 +1537,18 @@ Bitmap[1] : 512 × 512 × 3 = 786,432 bytes = 768 KB
 Total:                                      1536 KB
 ```
 
-**Form Variables**: ~10 KB (negligible)
-
-**Total Memory**: ~1.7 MB (typical configuration)
+**Subtotal for the arrays above plus a 512×512 window**: 96 KB + 64 KB + 1536 KB = 1696 KB, about 1.7 MB. This is arithmetic from the declarations (`DebugDisplayUnit.pas:384-403`), not a measured process size.
 
 ### 10.3 Serial Bandwidth
 
 **Sample Rates**:
-- Uncompressed: 4 bytes per sample
-- Example: 8 channels × 1000 Hz = 8000 samples/sec = 32 KB/sec
-- Compressed: 1-16 bits per sample (via packing)
-- Example: 8 channels × 1000 Hz × 1 byte = 8 KB/sec
+- Each sample is one number in the message text (a decimal number of up to 11 characters plus a separator), so the wire cost per sample depends on its digits, not on a fixed 4 bytes
+- Packing (`LONGS_8BIT` and the other `KeyPack` modes) puts several samples into one number, which cuts the numbers sent per sample
 
-**Serial Port Overhead**:
-- Baud rate: 2,000,000 (default, SerialUnit.pas:49)
-- Effective throughput: ~200 KB/sec (with overhead)
-- Command overhead: ~20 bytes per update message
+**Serial Port Ceiling**:
+- Baud rate: 2,000,000 (default, `SerialUnit.pas:49`)
+- At 10 bits on the wire per byte (8N1) that is 200,000 bytes per second at most, before message framing
+- We have not measured sustained throughput
 
 **Update Rate Control**:
 ```pascal
@@ -1601,7 +1611,7 @@ if SamplePop <> vSamples then Continue;         // Exit if not full
 - `SamplePop` never exceeds `vSamples`
 
 **Overflow Protection**:
-- Buffer size (2048) > max samples (2048) → No overflow possible
+- Buffer size (`Y_Sets` = 2048 sets) equals the maximum `vSamples` (2048), so a full transform window always fits
 - Circular wrapping handles continuous streaming
 - Old data automatically overwritten
 
@@ -1626,9 +1636,8 @@ for j := vIndex - 1 downto 0 do     // Reverse order (back to front)
   - Result: Stacked display, different sensitivities
 
 **Color Blending**:
-- Overlapping channels blend via alpha
-- Grid lines use 25% opacity (AlphaBlend with $40)
-- Spectrum lines use 100% opacity
+- Grid lines use `AlphaBlend(vColor[i], vBackColor, $40)` (a gamma-space blend weighted $40 of $FF toward the channel color)
+- Spectrum lines and dots are drawn at opacity `$FF`, so overlapping channels do not blend: a channel drawn later (lower index) covers one drawn earlier
 
 ### 11.3 Logarithmic Scaling
 
@@ -1651,15 +1660,7 @@ v_scaled = log₂(v + 1) / log₂(vHigh + 1) × vHigh
 - Dynamic range: 0..vHigh → 0..vHigh (scaled)
 - Useful for signals with wide dynamic range (e.g., audio)
 
-**Visual Markers** (lines 3350-3393):
-Powers of 2 marked on Y-axis:
-```pascal
-for i := 0 to 31 do
-begin
-  y := Log2(1 shl i) / Log2(vHigh[0]) * vTall[0];
-  // Draw line and label: "1", "2", "4", "8", ...
-end;
-```
+**Visual Marker** (lines 3358-3365): the only on-screen sign of log scaling is the word `logscale` at the top right (see section 6.2). There are no per-power-of-2 lines or labels.
 
 **Why +1 in Formula**:
 - Prevents `log₂(0)` = -∞
@@ -1670,7 +1671,7 @@ end;
 
 **Parameter**: `FFTmag` (0-11), stored per channel in `vMag[j]`
 
-**Application** (line 4240):
+**Application** (line 4248):
 ```pascal
 FFTpower[i1] := Round(Hypot(rx, ry) / ($800 shl FFTexp shr FFTmag));
 ```
@@ -1694,7 +1695,7 @@ FFTpower[i1] := Round(Hypot(rx, ry) / ($800 shl FFTexp shr FFTmag));
 
 **Parameters**: `FFTfirst`, `FFTlast`
 
-**Default**: 0 to (vSamples div 2 - 1) — Full spectrum
+**Default**: 0 to (vSamples div 2 - 1) - Full spectrum
 
 **Configuration**:
 ```
@@ -1736,8 +1737,8 @@ Example:
 
 **Example**: 1-bit logic analyzer
 ```
-Unpacked: 32 samples = 32 × 4 bytes = 128 bytes
-Packed:   32 samples = 1 × 4 bytes = 4 bytes (32× reduction)
+Unpacked: 32 samples = 32 numbers in the message
+Packed:   32 samples = 1 number (one 32-bit value), 32 times fewer numbers
 ```
 
 **Configuration**:
@@ -1786,19 +1787,13 @@ key_bytes_4bit   : 2 samples × 4 bits = 8 bits
 ### 12.1 Serial Protocol
 
 **Command Structure**:
-- Prefix: `0xFF 0x00` (2 bytes)
-- Body: ASCII string (variable length)
-- Terminator: `0x0D` (carriage return)
+- Prefix: one backtick, `$60` (1 byte)
+- Body: ASCII text (variable length, at most `$8000` bytes)
+- Terminator: `$0D` (carriage return)
 
-**Example**:
-```
-Hex:  FF 00 46 46 54 20 60 30 20 31 30 30 2C 32 30 30 0D
-ASCII:      F  F  T     `  0     1  0  0  ,  2  0  0  CR
-```
-
-**Detection** (DebugUnit.pas:200):
+**Detection** (DebugUnit.pas:203):
 ```pascal
-if x = $FF then DisplayStrFlag := True;
+if (x = $60) and not DisplayStrFlag then DisplayStrFlag := True;   // abridged: line 205 also zeroes DisplayStrLen
 ```
 
 **Parsing** (GlobalUnit.pas):
@@ -1814,13 +1809,13 @@ P2.DebugDisplayType[]   : array[0..DebugDisplayLimit-1] of byte
 P2.DebugDisplayValue[]  : array[0..DebugDisplayLimit-1] of integer
 ```
 - Location: GlobalUnit.pas:126-127
-- Size: DebugDisplayLimit (typically 256)
+- Size: `DebugDisplayLimit` = 1100 elements (`GlobalUnit.pas:35`)
 
 **Display Enable Flags**:
 ```pascal
 P2.DebugDisplayEna      : integer    // 32 bitwise enables (0-31)
 ```
-- Location: GlobalUnit.pas:123
+- Location: GlobalUnit.pas:122
 - Bit n = 1: Display n is open
 - Bit n = 0: Display n is closed
 
@@ -1842,7 +1837,7 @@ P2.DebugDisplayTargs    : integer    // Number of target displays
 ```
 Serial: "FFT `My FFT samples 1024"
 ```
-→ DebugUnit.pas:217-221:
+→ DebugUnit.pas:221-225:
 ```pascal
 if P2.DebugDisplayType[0] = 1 then
 begin
@@ -1928,8 +1923,8 @@ PackDef[key_longs_2bit]  = 0 shl 16 +  2 shl 8 + 16    // sign=0, shift=2, count
 ```
 
 **Encoding** (decoded by `SetPack`, lines 4146–4156):
-- Bits 0-7: `vPackCount` — sample count per packed value
-- Bits 8-15: `vPackShift` — bits per sample (right-shift amount)
+- Bits 0-7: `vPackCount` - sample count per packed value
+- Bits 8-15: `vPackShift` - bits per sample (right-shift amount)
 - Bit 16: unused placeholder, hard-coded `0` for every `PackDef` entry (lines 140–152) and never read for sign. Sign-extension is conveyed instead via the `signx` boolean parameter to `SetPack` (lines 4146–4156), which `KeyPack` (lines 2825–2831) sets from the `SIGNED` keyword. See §19.1.
 
 **NewPack Function**:
@@ -1937,7 +1932,7 @@ PackDef[key_longs_2bit]  = 0 shl 16 +  2 shl 8 + 16    // sign=0, shift=2, count
 function TDebugDisplayForm.NewPack: integer;
 begin
   Result := val;
-  // ALT mode: reverse nibble/byte/word ordering
+  // ALT mode: swap adjacent bits, then bit pairs, then nibbles (each step gated by vPackShift)
   if vPackAlt and (vPackShift <= 1) then Result := Result shr 1 and $55555555 or Result shl 1 and $AAAAAAAA;
   if vPackAlt and (vPackShift <= 2) then Result := Result shr 2 and $33333333 or Result shl 2 and $CCCCCCCC;
   if vPackAlt and (vPackShift <= 4) then Result := Result shr 4 and $0F0F0F0F or Result shl 4 and $F0F0F0F0;
@@ -1986,19 +1981,16 @@ end;
 - Format: "X,Y" (origin at bottom-left of plot)
 - Rendered as custom cursor bitmap
 
-**Custom Cursor** (FormMouseMove, lines 737-775):
-```pascal
-CursorMask.Canvas.FillRect(Rect(0, 0, W, H));           // Black background
-CursorColor.Canvas.FillRect(Rect(0, 0, W, H));          // Transparent
-CursorColor.Canvas.TextOut(8, 8, Str);                   // Draw text
-// ... create cursor from bitmaps
-```
+**Custom Cursor** (FormMouseMove, lines 737-790 region):
+- The readout text is cleared to empty when `HIDEXY` is set (737)
+- The cursor image is built from two bitmaps: `CursorColor` is cleared to black and `CursorMask` to white
+- The text is placed relative to the cursor by quadrant of the window (which quarter the pointer is in), so it stays on screen (741-770)
 
 **Send to P2** (key_pc_mouse command, lines 3537–3577):
 Transmits two LONGs. If the cursor is outside the client area, LONG 1 = `$03FFFFFF` and LONG 2 = `$FFFFFFFF`. Otherwise:
 - LONG 1: `x` = bits 0–12, `y` = bits 13–25, `vMouseWheel` = bits 26–27, L/M/R buttons = bits 28/29/30 (via `GetAsyncKeyState`). Then clears `vMouseWheel`.
 - LONG 2: pixel color under cursor (byte-swapped to `$RRGGBB`).
-For FFT (same case as SCOPE): coordinates are raw client-area pixel x,y — **no** margin subtraction or Y-inversion is applied inside `SendMousePos`; the coordinate mapping described in §4.4 applies only to the on-screen measurement-cursor overlay in `FormMouseMove`.
+For FFT (same case as SCOPE): coordinates are raw client-area pixel x,y - **no** margin subtraction or Y-inversion is applied inside `SendMousePos`; the coordinate mapping described in §4.4 applies only to the on-screen measurement-cursor overlay in `FormMouseMove`.
 
 ### 13.3 Keyboard Feedback
 
@@ -2006,16 +1998,20 @@ For FFT (same case as SCOPE): coordinates are raw client-area pixel x,y — **no
 ```pascal
 procedure TDebugDisplayForm.FormKeyPress(Sender: TObject; var Key: Char);
 begin
-  vKeyPress := Ord(Key);
+  vKeyPress := Byte(Key);            // capture keys from OnKeyPress
+  KeyTimer.Enabled := False;         // restart the 100 ms timer
+  KeyTimer.Interval := 100;
+  KeyTimer.Enabled := True;
 end;
 ```
+(`DebugDisplayUnit.pas:825-831`)
 
-**Key Timer** (FormKeyTimerTick):
+**Key Timer** (FormKeyTimerTick, 853-857):
 ```pascal
 procedure TDebugDisplayForm.FormKeyTimerTick(Sender: TObject);
 begin
-  vKeyPress := 0;                              // Clear after timeout
-  KeyTimer.Enabled := False;
+  KeyTimer.Enabled := False;         // 100 ms reached
+  vKeyPress := 0;                    // cancel an unused key
 end;
 ```
 
@@ -2038,28 +2034,33 @@ Note: transmits a **LONG** (4 bytes), not a byte.
 
 **Trigger**: `key_save` command
 
-**KeySave Method** (lines 2839–2866):
+**KeySave Method** (lines 2839–2871):
 ```pascal
 procedure TDebugDisplayForm.KeySave;
 begin
-  if NextStr then Bitmap[1].SaveToFile(PChar(val) + '.bmp')
+  if NextStr then Bitmap[1].SaveToFile(PChar(val) + '.bmp')    // the code appends '.bmp'
   else
   begin
-    // WINDOW or l/t/w/h variant: capture desktop region to DesktopBitmap
     if NextKey then
     begin
       if val <> key_window then Exit;
-      // uses window Left/Top/Width/Height
-    end else
+      l := Left;  t := Top;  w := Width;  h := Height;         // the window's own rectangle
+    end
+    else
     begin
-      // reads l, t, w, h parameters
+      if not KeyVal(l) then Exit;                               // l t w h must all be present
+      if not KeyVal(t) then Exit;
+      if not KeyVal(w) then Exit;
+      if not KeyVal(h) then Exit;
     end;
+    DesktopBitmap.Width := w;  DesktopBitmap.Height := h;
+    BitBlt(DesktopBitmap.Canvas.Handle, 0, 0, w, h, DesktopDC, l, t, SRCCOPY);
     if NextStr then DesktopBitmap.SaveToFile(PChar(val) + '.bmp');
   end;
 end;
 ```
 
-**Format**: Windows BMP (24-bit)
+**Format**: Windows BMP. `Bitmap[1]` is `pf24bit`; the pixel format of `DesktopBitmap` was not checked.
 
 **Content**: `Bitmap[1]` (the display/front buffer) for the simple `SAVE 'name'` form. For the `SAVE WINDOW 'name'` or `SAVE l t w h 'name'` forms, saves a captured desktop region via `DesktopBitmap` (BitBlt from `DesktopDC`).
 
@@ -2106,7 +2107,7 @@ FFTexp := Trunc(Log2(Within(val, 4, FFTmax)));
 vSamples := 1 shl FFTexp;
 ```
 - User input snapped to the **largest power of 2 ≤ n** via `Trunc(Log2(...))` (truncation
-  toward zero / floor of log2 — *not* "nearest"; see §2.4 parity notes)
+  toward zero / floor of log2 - *not* "nearest"; see §2.4 parity notes)
 - Minimum: 4 (2²)
 - Maximum: 2048 (2¹¹)
 
@@ -2120,9 +2121,9 @@ vSamples := 1 shl FFTexp;
 ### 14.2 Display Resolution
 
 **Default window size**: `vWidth × vHeight = 256 × 256` (from global `SetDefaults`,
-2880–2884 — `FFT_Configure` does not override them). Overridable by `SIZE w h`. The
+2880–2884 - `FFT_Configure` does not override them). Overridable by `SIZE w h`. The
 plot bitmap is `256 × 256`; the client window adds margins (`ChrWidth` left/right/bottom,
-`ChrHeight × 2` top — `SetSize` at 1617).
+`ChrHeight × 2` top - `SetSize` at 1617).
 
 **Window Size Constraints** (`SIZE` directive, `KeySize`):
 ```pascal
@@ -2184,30 +2185,19 @@ x := vMarginLeft shl 8;
 **Limitations**:
 - Sin/cos accuracy: ±0.00024 (1/4096)
 - Position accuracy: ±0.0039 pixels (1/256)
-- Accumulated error in long FFT chains: negligible for N≤2048
+- Each butterfly truncates its products with `div $1000` (toward zero, lines 4224-4225), so rounding error accumulates across the log₂ N stages. We have not measured its size.
 
 **Precision Loss Scenarios**:
-- Very large input values (>2³¹) may overflow
-- Very small FFT magnitudes may round to zero
+- Input samples are 32-bit signed and are multiplied by the window in `int64` (4201), so the transform math itself has 64-bit headroom. The 32-bit limit shows up in `FFTpower` (an `integer`, 4248) and in `vHigh`.
+- Very small FFT magnitudes round to zero in `FFTpower`
 
 **Workaround**: Use appropriate `FFTmag` and `vHigh` scaling
 
 ### 14.5 Real-Time Performance
 
-**CPU Usage** (estimates):
-```
-1024-point FFT: ~4 ms (single channel)
-8 channels: ~32 ms
-60 FPS budget: 16.67 ms
-Result: Cannot maintain 60 FPS with 8 channels
-```
+**CPU Usage**: each channel costs one full `PerformFFT` per draw, so cost scales with channel count and N log₂ N (section 10.1). We have not timed it.
 
-**Serial Bandwidth** (2 Mbaud):
-```
-Effective: ~200 KB/sec
-Uncompressed (8ch × 1kHz × 4B): 32 KB/sec (OK)
-Uncompressed (8ch × 10kHz × 4B): 320 KB/sec (OVERFLOW)
-```
+**Serial Bandwidth** (2 Mbaud): at most 200,000 bytes per second at 8N1, shared by every message the P2 sends (section 10.3).
 
 **Recommendations**:
 - Use rate limiting (`vRate` parameter)
@@ -2265,9 +2255,9 @@ Frequency of bin k = k × (sampling_rate / vSamples)
 - Same configuration keywords (size, color, etc.)
 
 **Code Reuse**:
-- SCOPE_Configure (lines 1161-1213) similar to FFT_Configure
-- SCOPE_Update (lines 1215-1269) similar to FFT_Update
-- SCOPE_Draw (lines 1271-1363) different algorithm (no FFT)
+- SCOPE_Configure (lines 1151-1208) similar to FFT_Configure
+- SCOPE_Update (lines 1209-1338) similar to FFT_Update
+- SCOPE_Draw (lines 1339-1365) different algorithm (no FFT)
 
 ### 15.2 vs. SPECTRO (dis_spectro = 4)
 
@@ -2284,10 +2274,10 @@ Frequency of bin k = k × (sampling_rate / vSamples)
 
 **Shared**:
 - Both use `PerformFFT()` and `FFTpower[]`
-- Same FFT configuration (samples, mag, range)
+- `SAMPLES` handling and the `PrepareFFT` tables (SPECTRO also has its own `MAG`, `RANGE` and `DEPTH` directives; FFT sets its magnitude shift per channel)
 - Pre-computed lookup tables
 
-**SPECTRO Implementation** (lines 1719-1857):
+**SPECTRO Implementation** (lines 1719-1863):
 ```pascal
 procedure TDebugDisplayForm.SPECTRO_Update;
 // ... similar to FFT_Update
@@ -2299,7 +2289,8 @@ PerformFFT;                                     // Same FFT
 for x := FFTfirst to FFTlast do
 begin
   v := FFTpower[x];                             // Use magnitude
-  p := Round(v * fScale);                       // Convert to color
+  p := Round(v * fScale);                       // Convert to color (fScale = 255 / vRange)
+  if p > $FF then p := $FF;                     // clamp
   if vColorMode in [key_hsv16..key_hsv16x] then
     p := p or FFTangle[x] shr 16 and $FF00;    // Add phase (optional)
   PlotPixel(p);                                 // Write to bitmap
@@ -2370,6 +2361,8 @@ DebugDisplayLimit = 1100;  // Allows 1k data elements + commands
 ```pascal
 const
   ele_end   = 0;    // End of message marker
+  ele_dis   = 1;    // (ele_dis and ele_nam exist at lines 16-17 but the window code never tests for them)
+  ele_nam   = 2;
   ele_key   = 3;    // Keyword/command
   ele_num   = 4;    // Numeric value
   ele_str   = 5;    // String value (pointer to PChar)
@@ -2438,34 +2431,34 @@ end;
 
 **ASCII Debug Command** (from Propeller 2):
 ```spin2
-debug(`FFT SIZE 256 128 RATE 128 DOTSIZE 2 LOGSCALE TITLE "Audio Spectrum")
+debug(`FFT MyFFT SIZE 256 128 RATE 128 DOTSIZE 2 LOGSCALE TITLE 'Audio Spectrum')
 ```
-Note: `LUMA8X` is **not** a valid FFT directive — it belongs to SPECTRO only. FFT does not accept color-mode keywords.
+Note: `LUMA8X` is **not** a valid FFT directive - it belongs to SPECTRO only. FFT does not accept color-mode keywords.
 
-**Resulting Element Array** (conceptual representation):
+**Resulting Element Array** (conceptual representation; the window's own parsing starts at element 2, because `FormCreate` has already used elements 0 and 1 for the display type and name and set `ptr := 2`, `DebugDisplayUnit.pas:631-632`):
 ```
 Type:  [ele_key]  [ele_num] [ele_num] [ele_key]  [ele_num] [ele_key]    [ele_num] [ele_key]    [ele_key]   [ele_str]        [ele_end]
-Value: [key_size] [256]     [128]     [key_rate]  [128]    [key_dotsize] [2]      [key_logscale] [key_title] ["Audio Spectrum"] [0]
-Index: [0]        [1]       [2]       [3]         [4]      [5]           [6]      [7]            [8]         [9]               [10]
+Value: [key_size] [256]     [128]     [key_rate]  [128]    [key_dotsize] [2]      [key_logscale] [key_title] ['Audio Spectrum'] [0]
+Index: [2]        [3]       [4]       [5]         [6]      [7]           [8]      [9]            [10]        [11]              [12]
 ```
 
-**Parsing Sequence**:
+**Parsing Sequence** (indices as in the table above):
 ```pascal
-// ptr=0: FFT_Configure starts
-while NextKey do                    // ptr=0: ele_key → val=key_size, ptr→1
+// ptr=2: FFT_Configure starts
+while NextKey do                    // ptr=2: ele_key → val=key_size, ptr→3
   case val of
     key_size:
       KeySize(vWidth, vHeight, ...); // consumes two ele_num values (256, 128)
-    key_rate:                        // ptr=3: ele_key → val=key_rate, ptr→4
-      KeyValWithin(vRate, 1, FFTmax); // ptr=4: ele_num → val=128, ptr→5
-    key_dotsize:                     // ptr=5: ele_key → val=key_dotsize, ptr→6
-      KeyValWithin(vDotSize, 0, 32); // ptr=6: ele_num → val=2, ptr→7
-    key_logscale:                    // ptr=7: ele_key, ptr→8
+    key_rate:                        // ptr=5: ele_key → val=key_rate, ptr→6
+      KeyValWithin(vRate, 1, FFTmax); // ptr=6: ele_num → val=128, ptr→7
+    key_dotsize:                     // ptr=7: ele_key → val=key_dotsize, ptr→8
+      KeyValWithin(vDotSize, 0, 32); // ptr=8: ele_num → val=2, ptr→9
+    key_logscale:                    // ptr=9: ele_key, ptr→10
       vLogScale := True;
-    key_title:                       // ptr=8: ele_key, ptr→9
-      KeyTitle;                      // ptr=9: ele_str consumed, ptr→10
+    key_title:                       // ptr=10: ele_key, ptr→11
+      KeyTitle;                      // ptr=11: ele_str consumed, ptr→12
   end;
-// ptr=10: NextKey returns False (ele_end found)
+// ptr=12: NextKey returns False (ele_end found)
 ```
 
 ### 16.5 Data Update Example
@@ -2474,21 +2467,20 @@ while NextKey do                    // ptr=0: ele_key → val=key_size, ptr→1
 ```spin2
 ' Pack 4 samples using LONGS_8BIT mode
 packed := sample1 | (sample2 << 8) | (sample3 << 16) | (sample4 << 24)
-debug(`FFT `UDEC_(packed))
+debug(`MyFFT `UDEC_(packed))
 ```
 
-**Element Array**:
+**Element Array** (only the part the update loop reads: `UpdateDisplay` starts `ptr` after the list of target displays, `DebugDisplayUnit.pas:899-901`):
 ```
 Type:  [ele_num] [ele_end]
 Value: [packed_samples] [0]
-Index: [0]       [1]
 ```
 
 **Parsing in FFT_Update** (simplified; see §5.5 and §17.2 for the full loop):
 ```pascal
 while not NextEnd do
 begin
-  while NextNum do                  // ptr=0: ele_num → val=packed_samples
+  while NextNum do                  // ptr at the first element after the targets: ele_num → val=packed_samples
   begin
     v := NewPack;                   // Apply ALT bit-reversal if set; return val
     for i := 1 to vPackCount do     // Loop 4 times (LONGS_8BIT)
@@ -2631,14 +2623,15 @@ if SamplePop = vSamples then        // Wait until buffer full
     FFT_Draw;                       // Execute draw
 ```
 
-**Timing Diagram** (vRate=4, vSamples=8):
+**Timing Diagram** (vRate=4, vSamples=8; `FFT_Configure` sets `vRateCount := vRate - 1`, line 1604):
 ```
-Samples received:  S S S S | S S S S | S S S S | S S S S
-SamplePop:         4       | 8 (full)| 8       | 8
-RateCycle:         F F F T | F F F T | F F F T | F F F T
-FFT_Draw:          -       | DRAW    | -       | DRAW
+Sample sets received:  1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16
+SamplePop:             1 2 3 4 5 6 7 8 8 8  8  8  8  8  8  8
+RateCycle called:      - - - - - - - Y Y Y  Y  Y  Y  Y  Y  Y   (only once SamplePop = vSamples)
+RateCycle result:                    T F F  F  T  F  F  F  T
+FFT_Draw:                            D -  -  -  D  -  -  -  D
 
-Result: Draw every 4 samples (vRate=4)
+Result: the first draw is on the set that fills the buffer, then one every 4 sets (vRate=4)
 ```
 
 ### 17.5 Buffer Synchronization
@@ -2690,7 +2683,7 @@ Example (512×256):
 
 ### 18.2 BitmapToCanvas Method
 
-**DebugDisplayUnit.pas:3514-3522**:
+**DebugDisplayUnit.pas:3522-3530**:
 ```pascal
 procedure BitmapToCanvas(Level: integer);
 begin
@@ -2733,11 +2726,11 @@ end;
    Bitmap[0] (rendered) → Bitmap[1] (copy) → Screen (displayed)
 ```
 
-**Anti-Flicker Guarantee**: User never sees partial render (always sees Bitmap[1], which is fully rendered).
+**Why two bitmaps**: the screen is painted from Bitmap[1], which is refreshed from Bitmap[0] by `BitmapToCanvas` (and by the last line of `ClearBitmap`, 3411).
 
 ### 18.4 Scanline Access for Direct Pixel Manipulation
 
-**Fast Pixel Writing** (PlotPixel, DebugDisplayUnit.pas:3425-3436):
+**Fast Pixel Writing** (PlotPixel, DebugDisplayUnit.pas:3433-3444):
 ```pascal
 procedure PlotPixel(p: integer);
 var
@@ -2755,7 +2748,7 @@ end;
 
 **BitmapLine Array**: Pre-calculated pointers to each scanline for fast access.
 
-**Performance**: Direct memory write bypasses GDI, ~10-100× faster than Pixels[x,y].
+**Performance**: a direct memory write bypasses the canvas pixel call. We have not timed the difference.
 
 ---
 
@@ -2792,13 +2785,13 @@ sub-word unpacking.
 function TDebugDisplayForm.NewPack: integer;
 begin
   Result := val;
-  // ALT mode: reverse nibble/byte/word ordering
+  // ALT mode: swap adjacent bits, then bit pairs, then nibbles (each step gated by vPackShift)
   if vPackAlt and (vPackShift <= 1) then Result := Result shr 1 and $55555555 or Result shl 1 and $AAAAAAAA;
   if vPackAlt and (vPackShift <= 2) then Result := Result shr 2 and $33333333 or Result shl 2 and $CCCCCCCC;
   if vPackAlt and (vPackShift <= 4) then Result := Result shr 4 and $0F0F0F0F or Result shl 4 and $F0F0F0F0;
 end;
 ```
-`NewPack` returns `val` (the already-consumed numeric element) with optional ALT bit-reversal applied. It does **not** call `NextNum` — the caller (`FFT_Update`'s `while NextNum do` loop) already advanced `ptr`.
+`NewPack` returns `val` (the already-consumed numeric element) with optional ALT bit-reversal applied. It does **not** call `NextNum` - the caller (`FFT_Update`'s `while NextNum do` loop) already advanced `ptr`.
 
 **UnPack Method** (DebugDisplayUnit.pas:4166-4171):
 ```pascal
@@ -2826,11 +2819,12 @@ Unpack 4: $12 (extract bits 0-7,  shift right 8)  → result=$12
 
 **Modes**: LUT (palette), LUMA8, HSV8/16, RGBI8, RGB8/16/24.
 
-**Shared By**: FFT, SPECTRO, BITMAP, PLOT (color-based displays).
+**Called from**: `PlotPixel` and the BITMAP sparse path (BITMAP, SPECTRO), and `KeyColor` (2752-2783), which every window uses to parse a color operand.
 
-FFT itself does **not** call `TranslateColor` for its channel curves — trace colors are
-stored pre-resolved as RGB24 in `vColor[]` (set by `KeyColor` at configure, or from the
-default palette below).
+FFT draws its channel curves from colors already resolved to RGB24 in `vColor[]`. Those are
+set either from the default palette below or by `KeyColor`, which runs a numeric operand through
+`TranslateColor` in the current color mode (`key_rgb24` by default, line 2889) and a named color
+through `TranslateColor(h shl 5 or p shl 1, key_rgbi8x)` (2779). The FFT window has no color-mode directive.
 
 #### 19.2.1 Default Channel Colors
 
@@ -2840,14 +2834,14 @@ global `SetDefaults` assigns `vColor[0..7] := DefaultScopeColors` before
 
 ```pascal
 DefaultScopeColors: array[0..7] of integer = (   // DebugDisplayUnit.pas line 241
-  clLime,     // $00FF00 — Lime green   (channel 0)
-  clRed,      // $FF0000 — Red          (channel 1)
-  clCyan,     // $00FFFF — Cyan         (channel 2)
-  clYellow,   // $FFFF00 — Yellow       (channel 3)
-  clMagenta,  // $FF00FF — Magenta      (channel 4)
-  clBlue,     // $7F7FFF — Blue         (channel 5; note: NOT pure $0000FF)
-  clOrange,   // $FF7F00 — Orange       (channel 6; note: NOT web $FFA500)
-  clOlive);   // $7F7F00 — Olive        (channel 7; note: NOT web $808000)
+  clLime,     // $00FF00 - Lime green   (channel 0)
+  clRed,      // $FF0000 - Red          (channel 1)
+  clCyan,     // $00FFFF - Cyan         (channel 2)
+  clYellow,   // $FFFF00 - Yellow       (channel 3)
+  clMagenta,  // $FF00FF - Magenta      (channel 4)
+  clBlue,     // $7F7FFF - Blue         (channel 5; note: NOT pure $0000FF)
+  clOrange,   // $FF7F00 - Orange       (channel 6; note: NOT web $FFA500)
+  clOlive);   // $7F7F00 - Olive        (channel 7; note: NOT web $808000)
 ```
 
 - Background color: `vBackColor` (global default `clBlack` `$000000`).
@@ -2903,16 +2897,15 @@ Bitmap[1] := TBitmap.Create;
 Bitmap[0].PixelFormat := pf24bit;
 Bitmap[1].PixelFormat := pf24bit;
 
-// Initialize state
-SamplePtr := 0;
-SamplePop := 0;
-ptr := 0;  // Element array pointer
+// Initialize state: SetDefaults (2880-2917, called from FormCreate) zeroes
+// SamplePtr and SamplePop, sets vWidth/vHeight to 256 and the shared defaults
 ```
 
-**4. FFT_Configure Called** (from DebugUnit):
+**4. FFT_Configure Called** (from `FormCreate`, 625-642):
 ```pascal
 DisplayType := DebugDisplayValue[0];    // Extract display type (dis_fft=3)
-ptr := 2;                               // Skip past type and title
+SetDefaults;
+ptr := 2;                               // Skip past type and name
 case DisplayType of
   dis_fft: FFT_Configure;
 end;
@@ -2975,7 +2968,7 @@ SetSize(...);             // Set bitmap dimensions
 
 ## Conclusion
 
-The FFT window implementation in DebugDisplayUnit.pas represents a sophisticated real-time signal processing visualization tool with the following characteristics:
+The FFT window implementation in DebugDisplayUnit.pas is a real-time spectrum display with the following characteristics:
 
 ### Strengths:
 1. **Efficient Algorithm**: Cooley-Tukey FFT with O(N log N) complexity
@@ -2990,7 +2983,7 @@ The FFT window implementation in DebugDisplayUnit.pas represents a sophisticated
 - **Real-Time Focus**: Optimized for continuous data streaming from embedded hardware
 - **Visual Quality**: Sub-pixel rendering and smooth anti-aliasing
 - **User Control**: Extensive configuration without recompilation
-- **Integration**: Seamless communication with Propeller 2 debug system
+- **Integration**: Receives its data through the same DEBUG message path as every other window
 
 ### Technical Highlights:
 - **Fixed-Point Math**: Fast integer operations with acceptable precision
@@ -3006,14 +2999,12 @@ The FFT window implementation in DebugDisplayUnit.pas represents a sophisticated
 4. **Communication Systems**: Modulation spectrum analysis
 5. **Vibration Analysis**: Mechanical frequency identification
 
-The implementation demonstrates careful attention to both computational efficiency (fixed-point arithmetic, lookup tables) and user experience (high-quality graphics, flexible configuration). It serves as a robust tool for embedded systems debugging and signal analysis on the Propeller 2 platform.
-
 ---
 
 ## References
 
 ### Source Files:
-- **DebugDisplayUnit.pas**: Main implementation (6000+ lines)
+- **DebugDisplayUnit.pas**: Main implementation (4263 lines in `REF-V52A`)
 - **DebugUnit.pas**: Display management and command routing
 - **SerialUnit.pas**: Serial communication and buffering
 - **GlobalUnit.pas**: Global types and variables
@@ -3021,7 +3012,7 @@ The implementation demonstrates careful attention to both computational efficien
 ### Key Algorithms:
 - **Cooley-Tukey FFT**: Fast Fourier Transform algorithm
 - **Hanning Window**: Window function for spectral analysis
-- **Bresenham's Line**: Anti-aliased line drawing
+- **SmoothLine**: Anti-aliased line drawing from look-up tables
 - **Gamma Correction**: Perceptually-linear color blending
 
 ### External Dependencies:
@@ -3029,6 +3020,39 @@ The implementation demonstrates careful attention to both computational efficien
 - Windows API: Serial port, device context, bitmap manipulation
 - Delphi RTL: Math functions (Log2, Hypot, ArcTan2, Sin, Cos)
 
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
+
 ---
 
-**End of Document**
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

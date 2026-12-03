@@ -1,33 +1,53 @@
-# MIDI Display Window - Theory of Operations
+# PNut-TS - MIDI Display Window Theory of Operations
+A joint project between Chip Gracey and Stephen M Moraco.
 
-**Current as of**: PNut v55 for Propeller 2
-**Directive coverage verified**: 2026-06-01 against `DebugDisplayUnit.pas` (v55)
-**Companion**: [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) — cross-window config/display/keyboard/mouse reference
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how the DEBUG **MIDI** window turns note-on and note-off bytes into a piano keyboard: the configuration directives, the five-state byte parser, the key geometry and the velocity fill. Every claim cites the line in `REF-V52A/DebugDisplayUnit.pas` (v55) it comes from.
+
+**Current as of**: PNut v55 for Propeller 2<br>
+**Directive coverage verified**: 2026-06-01 against `DebugDisplayUnit.pas` (v55); line citations and worked numbers re-checked 2026-12-03
 
 ## Table of Contents
 
-1. [Overview](#1-overview)
-2. [Display Type and Constants](#2-display-type-and-constants)
-3. [Data Structures](#3-data-structures)
-4. [Configuration and Initialization](#4-configuration-and-initialization)
-5. [MIDI Protocol Processing](#5-midi-protocol-processing)
-6. [Piano Keyboard Rendering](#6-piano-keyboard-rendering)
-7. [Note Velocity Visualization](#7-note-velocity-visualization)
-8. [Keyboard Geometry](#8-keyboard-geometry)
-9. [Update and Command Processing](#9-update-and-command-processing)
-10. [Color System](#10-color-system)
-11. [Key Numbering and Layout](#11-key-numbering-and-layout)
-12. [Command Protocol](#12-command-protocol)
-13. [Usage Examples](#13-usage-examples)
-14. [Performance Characteristics](#14-performance-characteristics)
-15. [MIDI Standard Compliance](#15-midi-standard-compliance)
-16. [Implementation Details](#16-implementation-details)
-17. [Element Array Protocol Specification](#17-element-array-protocol-specification)
-18. [Buffer Management and Timing](#18-buffer-management-and-timing)
-19. [Bitmap System and Double-Buffering](#19-bitmap-system-and-double-buffering)
-20. [Shared Infrastructure](#20-shared-infrastructure)
-21. [Initialization Lifecycle](#21-initialization-lifecycle)
-22. [Summary](#22-summary)
+On this Page:
+
+- [Overview](#1-overview) - what the window shows and what it filters
+- [Display Type and Constants](#2-display-type-and-constants) - `dis_midi`, key-size formula, note range
+- [Data Structures](#3-data-structures) - state variables, geometry arrays, colors
+- [Directive Reference (v55-verified)](#directive-reference-v55-verified) - configuration and update directives, keyboard and mouse
+- [Configuration and Initialization](#4-configuration-and-initialization) - `MIDI_Configure`, key geometry, window size
+- [MIDI Protocol Processing](#5-midi-protocol-processing) - the byte parser and channel filter
+- [Piano Keyboard Rendering](#6-piano-keyboard-rendering) - `MIDI_Draw`
+- [Note Velocity Visualization](#7-note-velocity-visualization) - `MIDI_DrawKey`
+- [Keyboard Geometry](#8-keyboard-geometry) - key dimensions and offset
+- [Update and Command Processing](#9-update-and-command-processing) - redraw triggers
+- [Color System](#10-color-system) - defaults and constants
+- [Key Numbering and Layout](#11-key-numbering-and-layout) - note numbers and octaves
+- [Command Protocol](#12-command-protocol) - element streams
+- [Usage Examples](#13-usage-examples) - Spin2 `debug()` examples
+- [Performance Characteristics](#14-performance-characteristics) - memory, and what is not measured
+- [MIDI Standard Compliance](#15-midi-standard-compliance) - what is and is not decoded
+- [Implementation Details](#16-implementation-details) - state machine, rounding, offsets
+- [Element Array Protocol Specification](#17-element-array-protocol-specification) - what the parser consumes
+- [Buffer Management and Timing](#18-buffer-management-and-timing) - the velocity array and redraw cadence
+- [Bitmap System and Double-Buffering](#19-bitmap-system-and-double-buffering) - one bitmap, one draw pass
+- [Shared Infrastructure](#20-shared-infrastructure) - colors, labels, geometry
+- [Initialization Lifecycle](#21-initialization-lifecycle) - the configure sequence
+- [Conclusion](#22-conclusion) - summary
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) - cross-window config, display, keyboard and mouse reference
+- [Theory of Operations](../Theory-of-Operations.md) - the compile flow
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ---
 
@@ -44,13 +64,13 @@ The **MIDI** display window provides a real-time visual representation of MIDI (
 - **Customizable range**: Display any subset of 128 MIDI notes (0-127)
 - **Scalable display**: Adjustable key size for different screen resolutions
 
-This window is perfect for visualizing musical performances, debugging MIDI implementations, monitoring synthesizer activity, and creating interactive music visualizations.
+You use it to watch a musical performance, check a MIDI implementation, or monitor synthesizer activity.
 
 ### 1.2 Key Features
 
 - **128-note support**: Full MIDI note range (0-127)
 - **Configurable key range**: Display any subset (e.g., 21-108 for standard piano)
-- **Realistic keyboard**: White and black keys with proper geometry and positioning
+- **Piano layout**: White and black keys placed from the per-pitch `tweak` table (2536-2549)
 - **Velocity-sensitive**: Visual feedback proportional to note velocity (0-127)
 - **Channel selection**: Filter to single MIDI channel (0-15)
 - **Dual color modes**: Separate colors for white and black key illumination
@@ -206,18 +226,18 @@ Accepted in `MIDI_Configure` (run once at window creation).
 
 Each row: directive → parameter(s) with **type · legal range · default** (matrix §7.3 MIDI; ranges resolved from `KeyValWithin`/`KeyColor` calls in `MIDI_Configure`, §7.1).
 
-| Directive | Parameter(s) — type · range · default | Pascal lines |
+| Directive | Parameter(s) - type · range · default | Pascal lines |
 |---|---|---|
 | `TITLE 'str'` | `'text'` · free string · "MIDI" | 2508–2509 |
 | `POS left top` | left, top · int (offset from base window pos) | 2510–2511 |
-| `SIZE n` | n · int **1..50** · **4** — key-size scalar (NOT pixels); `MidiKeySize = 8 + n×4` | 2512–2513 |
+| `SIZE n` | n · int **1..50** · **4** - key-size scalar (NOT pixels); `MidiKeySize = 8 + n×4` | 2512–2513 |
 | `RANGE firstKey lastKey` | firstKey · int **0..127** · **21**; lastKey · int **firstKey..127** · **108** (lastKey clamped ≥ firstKey, 2517–2518) | 2514–2519 |
-| `CHANNEL n` | n · int **0..15** · **0** — exact MIDI channel filter (no "all" sentinel) | 2520–2521 |
-| `COLOR onWhite onBlack` | onWhite, onBlack · color, color · **CYAN, MAGENTA** — velocity colors for white keys then black keys (`vColor[0]`, `vColor[1]`) | 2522–2524 |
+| `CHANNEL n` | n · int **0..15** · **0** - exact MIDI channel filter (no "all" sentinel) | 2520–2521 |
+| `COLOR onWhite onBlack` | onWhite, onBlack · color, color · **CYAN, MAGENTA** - velocity colors for white keys then black keys (`vColor[0]`, `vColor[1]`) | 2522–2524 |
 
 Color parameters accept a named color (§7.1: `BLACK WHITE ORANGE BLUE GREEN CYAN RED MAGENTA YELLOW GRAY`, optional brightness nibble) or a numeric value through the current color mode (`KeyColor`, 2752–2783).
 
-**Not accepted by MIDI_Configure**: `HIDEXY` (matrix §2, §6). MIDI is the only window that does **not** accept `HIDEXY` — there is no `key_hidexy` arm in the `MIDI_Configure` case statement (2506–2525).
+**Not accepted by MIDI_Configure**: `HIDEXY` (matrix §2, §6). MIDI is the only window that does **not** accept `HIDEXY` - there is no `key_hidexy` arm in the `MIDI_Configure` case statement (2506–2525).
 
 ### Display / data directives
 
@@ -229,16 +249,16 @@ Accepted in `MIDI_Update` (run on every subsequent message).
 | `CLEAR` | Reset all 128 note velocities to 0 and redraw | 2597–2598 |
 | `SAVE` | Save window bitmap to file (`KeySave`) | 2599–2600 |
 
-**Not accepted in Update phase**: `UPDATE`, `TRACE`, `SET`, `SCROLL`, color-mode directives, `HIDEXY` — none present in `MIDI_Update`.
+**Not accepted in Update phase**: `UPDATE`, `TRACE`, `SET`, `SCROLL`, color-mode directives, `HIDEXY` - none present in `MIDI_Update`.
 
 ### Keyboard & mouse
 
-MIDI uses the **identical shared input model** as all nine windows (`TDebugDisplayForm` form-level handlers). There is **no per-MIDI coordinate mapping** — `FormMouseMove` draws no measurement cursor, and `SendMousePos` reports raw pixel coordinates (off-window sentinel `$03FFFFFF` / `$FFFFFFFF` applies normally).
+MIDI uses the **identical shared input model** as all nine windows (`TDebugDisplayForm` form-level handlers). There is **no per-MIDI coordinate mapping** - `FormMouseMove` draws no measurement cursor, and `SendMousePos` reports raw pixel coordinates (off-window sentinel `$03FFFFFF` / `$FFFFFFFF` applies normally).
 
 | Handler / directive | Lines | Behavior |
 |---|---|---|
 | `WMGetDlgCode` | 585–589 | Captures Tab (`DLGC_WANTTAB`) |
-| `FormMouseMove` | 647–809 | Live measurement cursor suppressed when `HIDEXY` set (737) — but MIDI never sets `HIDEXY` |
+| `FormMouseMove` | 647–809 | Live measurement cursor suppressed when `HIDEXY` set (737) - but MIDI never sets `HIDEXY` |
 | `FormMouseWheel` | 811–823 | Latches wheel direction (`vMouseWheel` ±1) for 100 ms |
 | `FormKeyPress` / `FormKeyDown` | 825–857 | Latches key byte for 100 ms; non-printable mapped: Left=1 Right=2 Up=3 Down=4 Home=5 End=6 Del=7 Ins=10 PgUp=11 PgDn=12 |
 | `PC_KEY` (Update) | `SendKeyPress` 3579–3583 | Sends latched `vKeyPress` byte (0 if none) |
@@ -252,7 +272,7 @@ MIDI uses the **identical shared input model** as all nine windows (`TDebugDispl
 
 ### 4.1 MIDI_Configure Method
 
-**DebugDisplayUnit.pas:2492-2588**
+**DebugDisplayUnit.pas:2492-2588** (abridged listing: blank lines and some comments are ours, the statements are the source's)
 ```pascal
 procedure TDebugDisplayForm.MIDI_Configure;
 var
@@ -366,9 +386,9 @@ end;
 | Parameter | Key | Type | Range | Default | Description |
 |-----------|-----|------|-------|---------|-------------|
 | **title** | key_title | string | - | "MIDI" | Window title text |
-| **pos** | key_pos | left, top | - | auto | Window position only. `KeyPos` (2712-2716) reads exactly two operands — left and top — as offsets from `DebugDisplayLeft`/`DebugDisplayTop`. Window SIZE is NOT from POS; it derives from `MidiKeySize × whitekeys` (2584-2586). |
+| **pos** | key_pos | left, top | - | auto | Window position only. `KeyPos` (2712-2716) reads exactly two operands - left and top - as offsets from `DebugDisplayLeft`/`DebugDisplayTop`. Window SIZE is NOT from POS; it derives from `MidiKeySize × whitekeys` (2584-2586). |
 | **size** | key_size | integer | 1-50 | 4 | Key size multiplier |
-| **range** | key_range | first, last | first 0-127; last firstKey..127 | 21-108 | Note range to display. `lastKey` is read only if `firstKey` was supplied, and is clamped to a dynamic lower bound `firstKey..127` (default 108) — see 2515-2519. |
+| **range** | key_range | first, last | first 0-127; last firstKey..127 | 21-108 | Note range to display. `lastKey` is read only if `firstKey` was supplied, and is clamped to a dynamic lower bound `firstKey..127` (default 108) - see 2515-2519. |
 | **channel** | key_channel | integer | 0-15 | 0 | MIDI channel to monitor |
 | **color** | key_color | 2 integers | RGB24 | cyan, magenta | Active key colors (white, black) |
 
@@ -518,7 +538,7 @@ end;
 **State Diagram**:
 ```
 State 0 (Idle):
-  Wait for status byte ($80 or $90)
+  Wait for a status byte ($8n or $9n)
   ↓
   If $9n (note-on, channel n):  → State 1
   If $8n (note-off, channel n): → State 3
@@ -626,26 +646,26 @@ MidiVelocity[MidiNote] := -val;  // Negative velocity (release)
 This subsection pins the receiving-side numeric semantics a TypeScript port must
 reproduce byte-for-byte.
 
-**Receiving field types** — every MIDI state/geometry field is a **signed 32-bit
+**Receiving field types** - every MIDI state/geometry field is a **signed 32-bit
 `integer`** (`MidiSize`, `MidiKeyFirst`, `MidiKeyLast`, `MidiChannel`, `MidiState`,
 `MidiNote`, and the geometry arrays). In particular:
 - `MidiVelocity[0..127]` is a **signed** `integer` array (369-376). Note-off stores
   `-velocity` (2636), so a port MUST use a signed cell, not an unsigned byte.
-- The MIDI byte-stream value is `val and $FF` (2610) — the low 8 bits of the incoming
+- The MIDI byte-stream value is `val and $FF` (2610) - the low 8 bits of the incoming
   number. `val` itself is the shared signed-32 receive register (`val : integer`, 358).
 - `vOpacity` / `vPrecise` are `byte`-typed, but the MIDI path does **not** read them.
 
-**Integer-truncation parity** — all `div` in the MIDI path are Pascal `div`, which
+**Integer-truncation parity** - all `div` in the MIDI path are Pascal `div`, which
 **truncates toward zero** (not floor, not round):
 - `vTextSize := MidiKeySize div 3` (2528).
 - Key geometry: `(MidiKeySize * (10 - tweak) + 16) div 32`, `MidiKeySize * 20 div 32`,
   `(left + right + 1) div 2`, `(MidiKeySize * tweak + 16) div 32`, `MidiKeySize div 4`,
-  and the border `MidiKeySize div ((MidiSizeBase + MidiSizeFactor) div 2)` — all `div`.
-- Velocity fill height: `(MidiBottom[i] - r) * MidiVelocity[i] div 127` (2677) — also
+  and the border `MidiKeySize div ((MidiSizeBase + MidiSizeFactor) div 2)` - all `div`.
+- Velocity fill height: `(MidiBottom[i] - r) * MidiVelocity[i] div 127` (2677) - also
   `div`, truncating toward zero. (Inputs here are ≥ 0, so floor and truncate coincide,
   but the port should still use truncation for fidelity.)
 
-There is **no** `Round` and **no** `shr` anywhere in the MIDI path of concern — do not
+There is **no** `Round` and **no** `shr` anywhere in the MIDI path of concern - do not
 substitute either for `div`.
 
 **Clamp & bit-filter parity**:
@@ -712,7 +732,7 @@ Top layer: Black keys
 
 **Background Fill**:
 ```pascal
-Bitmap[0].Canvas.Brush.Color := clInactiveCaption;  // Light gray
+Bitmap[0].Canvas.Brush.Color := clInactiveCaption;  // Windows system color
 Bitmap[0].Canvas.FillRect(Rect(0, 0, vWidth, vHeight));
 ```
 
@@ -812,7 +832,7 @@ Key filled from pixel 69 to pixel 144 (bottom 69 pixels in cyan).
 **Visual Feedback**:
 - Soft notes (low velocity): Small colored region at bottom
 - Loud notes (high velocity): Large colored region, nearly full key
-- Forte (velocity 100-127): Key almost entirely colored
+- Velocity 100-127: about 79% to 100% of the fillable height colored
 
 ---
 
@@ -941,7 +961,6 @@ MIDI_Draw(False);  // Redraw without clearing velocities
 **Optimization**: Full redraw acceptable due to:
 - Small number of keys (typically 88)
 - Simple rendering (RoundRect primitives)
-- Hardware-accelerated GDI
 - Typical note rates (< 100 notes/sec)
 
 ### 9.3 Velocity Update Behavior
@@ -987,25 +1006,23 @@ key_color:
 
 ### 10.2 Default Colors
 
-**Pre-defined Constants** (all from `DebugDisplayUnit.pas` 179–191) — every fixed
+**Pre-defined Constants** (all from `DebugDisplayUnit.pas` 179–191) - every fixed
 color MIDI uses:
 ```pascal
-clCyan    = $00FFFF;  // vColor[0] default — active white-key tint (2502)
-clMagenta = $FF00FF;  // vColor[1] default — active black-key tint (2503)
+clCyan    = $00FFFF;  // vColor[0] default - active white-key tint (2502)
+clMagenta = $FF00FF;  // vColor[1] default - active black-key tint (2503)
 clWhite   = $FFFFFF;  // white-key fill (2658)
 clBlack   = $000000;  // black-key fill (2662)
 clGray2   = $808080;  // keyboard outline pen + black-key labels (2651, 2660)
 clGray3   = $D0D0D0;  // white-key labels (2656)
 ```
-The keyboard background is the Windows system color `clInactiveCaption` (2650) — a
+The keyboard background is the Windows system color `clInactiveCaption` (2652) - a
 GDI palette color, **not** a fixed RGB24 literal. All other colors above are literal
 RGB24 values; `WinRGB` swaps R↔B to BGR only at GDI draw time.
 
 **Default Scheme**:
 - White keys: White → Cyan (inactive → active)
 - Black keys: Black → Magenta (inactive → active)
-
-**Visual Appeal**: High contrast, easily distinguishable, visually striking.
 
 ### 10.3 Color Usage
 
@@ -1189,17 +1206,15 @@ ele_key, key_save, ele_end
 
 **Goal**: Visualize middle C note-on/off.
 
-**Configuration**:
-```
-MIDI SIZE 4 RANGE 21 108 CHANNEL 0
-```
+A `debug()` string names the window right after the display type, so every data line below starts with the window's name (`m` here). The first line creates and configures the window; later lines feed it bytes.
 
 **Propeller 2 Code**:
 ```spin2
+debug(`midi m size 4 range 21 108 channel 0)  ' create the window
 ' Middle C (note 60), channel 0, velocity 64
-debug(`MIDI $90 60 64)  ' Note-on
+debug(`m $90 60 64)     ' Note-on
 waitms(500)
-debug(`MIDI $80 60 0)   ' Note-off
+debug(`m $80 60 0)      ' Note-off
 ```
 
 **Effect**: Middle C key lights up cyan for 500 ms, then turns off.
@@ -1210,15 +1225,15 @@ debug(`MIDI $80 60 0)   ' Note-off
 
 **Propeller 2 Code**:
 ```spin2
-' C major chord (notes 60, 64, 67), channel 0
-debug(`MIDI $90 60 80)  ' C, forte
-debug(`MIDI 64 80)      ' E, forte (running status)
-debug(`MIDI 67 80)      ' G, forte
+' C major chord (notes 60, 64, 67), channel 0; window "m" already created
+debug(`m $90 60 80)     ' C, forte
+debug(`m 64 80)         ' E, forte (running status)
+debug(`m 67 80)         ' G, forte
 waitms(1000)
 ' Release all
-debug(`MIDI $80 60 0)   ' C off
-debug(`MIDI 64 0)       ' E off
-debug(`MIDI 67 0)       ' G off
+debug(`m $80 60 0)      ' C off
+debug(`m 64 0)          ' E off
+debug(`m 67 0)          ' G off
 ```
 
 **Effect**: Three keys light up simultaneously, then turn off.
@@ -1232,9 +1247,9 @@ debug(`MIDI 67 0)       ' G off
 ' Chromatic scale from C4 to C5
 note := 60
 repeat 13
-  debug(`MIDI $90 `UBYTE_(note) 100)  ' Note-on
+  debug(`m $90 `(note) 100)  ' Note-on
   waitms(100)
-  debug(`MIDI $80 `UBYTE_(note) 0)    ' Note-off
+  debug(`m $80 `(note) 0)    ' Note-off
   waitms(50)
   note++
 ```
@@ -1248,26 +1263,26 @@ repeat 13
 **Propeller 2 Code**:
 ```spin2
 ' Middle C at different velocities
-vel := 32
+vel := 31
 repeat 4
-  debug(`MIDI $90 60 `UBYTE_(vel))
+  debug(`m $90 60 `(vel))
   waitms(500)
-  debug(`MIDI $80 60 0)
+  debug(`m $80 60 0)
   waitms(200)
   vel += 32  ' Increase velocity
 ```
 
-**Effect**: Key lights up progressively brighter (32, 64, 96, 127).
+**Effect**: The fill climbs higher at each velocity (31, 63, 95, 127). The start value is 31, not 32, on purpose: the fourth step would otherwise send 128, which is `$80`, a status byte, and the parser (5.4) would reset instead of storing a velocity.
 
 ### 13.5 Multi-Channel Setup
 
 **Goal**: Monitor multiple instruments on different channels.
 
 **Configuration** (multiple windows):
-```
-MIDI SIZE 3 RANGE 48 72 CHANNEL 0  ' Piano on channel 1
-MIDI SIZE 3 RANGE 48 72 CHANNEL 1  ' Bass on channel 2
-MIDI SIZE 3 RANGE 60 84 CHANNEL 9  ' Drums on channel 10
+```spin2
+debug(`midi piano size 3 range 48 72 channel 0)  ' Piano on channel 1
+debug(`midi bass size 3 range 48 72 channel 1)   ' Bass on channel 2
+debug(`midi drums size 3 range 60 84 channel 9)  ' Drums on channel 10
 ```
 
 **Effect**: Three separate MIDI displays, each showing different channel.
@@ -1277,74 +1292,49 @@ MIDI SIZE 3 RANGE 60 84 CHANNEL 9  ' Drums on channel 10
 **Goal**: Full-screen piano keyboard.
 
 **Configuration**:
-```
-MIDI SIZE 20 RANGE 21 108  ' Large keys
+```spin2
+debug(`midi big size 20 range 21 108)  ' Large keys
 ```
 
 **Result**:
 - MidiKeySize = 8 + 20×4 = 88 pixels
 - White key: 88 × 528 pixels
-- Display: ~4576 × 532 pixels (fits 4K display)
+- border = 88 div 6 = 14 pixels
+- Display: 88 × 52 + 14 × 2 = 4604 wide, 528 + 14 = 542 high. That is wider than a 3840-pixel 4K screen, so SIZE 20 does not fit one.
 
 ---
 
 ## 14. Performance Characteristics
 
-### 14.1 Rendering Performance
+**NOTE:** *Nobody has timed the MIDI window. The source gives the work done per event, and the table below states only that. No millisecond or frame-rate figure is offered, because none was measured.*
 
-**Full Redraw Time**:
-- **88 keys**: ~88 RoundRect calls
-- **Per RoundRect**: ~0.1-0.2 ms (GDI)
-- **Total**: ~9-18 ms
-- **Frame rate**: 55-110 Hz
+### 14.1 Rendering Cost
 
-**Velocity Updates**:
-- **Active keys only**: 2× RoundRect per key
-- **10 simultaneous notes**: ~2-4 ms
-- **Frame rate**: 250-500 Hz
+| Event | Work done | Source |
+|---|---|---|
+| One completed note-on or note-off pair | one full `MIDI_Draw(False)`: a `FillRect`, then one `MIDI_DrawKey` per key in `[MidiKeyFirst..MidiKeyLast]` | 2627, 2638, 2645-2665 |
+| `MIDI_DrawKey`, key off | one `RoundRect` plus one `AngleTextOut` label | 2670-2681 |
+| `MIDI_DrawKey`, key on (`MidiVelocity[i] > 0`) | a second `RoundRect` for the fill | 2673-2679 |
+| `CLEAR` or configuration end | `MIDI_Draw(True)`: zero 128 velocities, then the same full draw | 2598, 2587 |
 
-**Optimization**: No optimization for incremental updates (full redraw always).
+An 88-key display therefore makes 88 off-key `RoundRect` calls per event, plus one more per sounding key. There is no incremental single-key path.
 
 ### 14.2 MIDI Processing Speed
 
-**State Machine**: O(1) per byte
-
-**Typical Message**: 3 bytes (status + note + velocity)
-
-**Processing Time**: ~0.001 ms per message
-
-**Maximum Throughput**: ~1,000,000 messages/sec (theoretical, limited by serial bandwidth)
-
-**Practical Limit**: ~10,000 notes/sec (limited by rendering, not parsing)
+The parser is O(1) per byte: one mask, one status test and one `case` on `MidiState` (2610-2640). A typical message is 3 bytes (status, note, velocity).
 
 ### 14.3 Memory Usage
 
-**Bitmap Buffers** (88-key display, MidiSize=4):
-- Bitmap[0], Bitmap[1]: 1256 × 148 pixels × 3 bytes = 557,376 bytes (~545 KB)
-- **Total**: ~1.09 MB
+**Bitmap buffers** (88-key display, MidiSize=4): `Bitmap[0]` and `Bitmap[1]` are both created `pf24bit` (596-599) and both sized to the client area, which for MIDI (margins 0) is `vWidth` × `vHeight` (2956-2961); MIDI draws only into `Bitmap[0]`.
+- Width 1256 × 3 bytes = 3768 bytes per row, already a multiple of 4
+- 3768 × 148 rows = 557,664 bytes per bitmap (~545 KB)
+- Two bitmaps: 1,115,328 bytes (~1.06 MiB)
 
-**Geometry Arrays**:
-- MidiBlack, MidiLeft, MidiRight, MidiBottom, MidiNumX, MidiVelocity
-- 128 × (1 + 4×4 + 4) bytes = 2,688 bytes (~2.6 KB)
-
-**Total Memory**: ~1.09 MB
+**Geometry arrays**: `MidiBlack` (boolean, 1 byte), `MidiLeft`, `MidiRight`, `MidiBottom`, `MidiNumX`, `MidiVelocity` (integer, 4 bytes each): 128 × (1 + 5×4) = 2,688 bytes (~2.6 KB).
 
 ### 14.4 Latency
 
-**MIDI-to-Display Latency**:
-```
-Serial transmission → State machine → Velocity update → Redraw → Display
-    ~1 ms               <0.01 ms        <0.01 ms      ~10 ms    ~0 ms
-```
-
-**Total**: ~11 ms (typical)
-
-**Factors**:
-- Serial baudrate (default: 31250 baud for MIDI, or 2 Mbaud for debug)
-- Rendering complexity (key count)
-- Display refresh rate (60 Hz = 16.67 ms)
-
-**Perceived Latency**: ~10-20 ms (excellent for musical applications)
+The path is serial receive, `MidiState` machine, `MidiVelocity` write, full redraw. Only the data rate is fixed by the source side: DEBUG defaults to 2,000,000 baud (`debugBaud` in `src/classes/spinResolver.ts`), not the 31,250 baud of a MIDI cable. How long the redraw takes depends on the key count and the Windows GDI, and is not measured here.
 
 ---
 
@@ -1357,8 +1347,8 @@ Serial transmission → State machine → Velocity update → Redraw → Display
 - **Note-Off** ($8n): With release velocity
 - **Running Status**: Consecutive messages without status byte
 
-**Partially Supported**:
-- **Note-On with velocity 0**: Not treated as note-off (standard practice)
+**Works by side effect**:
+- **Note-On with velocity 0**: stored as velocity 0, so the key draws off (see 15.4)
 
 **Not Supported**:
 - Program Change ($Cn)
@@ -1407,11 +1397,9 @@ Bits: 7 6 5 4 3 2 1 0
 
 **MIDI Standard**: Note-On with velocity 0 should be treated as Note-Off.
 
-**This Implementation**: Not implemented (velocity 0 would display as inactive, but state machine doesn't recognize it).
+**This Implementation**: The state machine has no special case for it, and none is needed. A `$9n note 0` message goes through state 2, which stores `MidiVelocity[note] := 0` (2625) and redraws. `MIDI_DrawKey` colors a key only while `MidiVelocity[i] > 0` (2673), so the key is drawn off. The visible result is the same as a note-off.
 
-**Implication**: Devices using velocity-0 note-off may not render correctly.
-
-**Workaround**: Use proper Note-Off messages ($8n).
+**Implication**: Devices that send velocity-0 note-ons as note-offs render correctly. The stored value is 0 rather than the negated release velocity a real `$8n` stores, and nothing reads that difference.
 
 ---
 
@@ -1454,7 +1442,7 @@ Canvas.RoundRect(left, top, right, bottom, rX, rY);
 - Corner radius = 6 pixels
 - Creates quarter-circle corners with 6-pixel radius
 
-**Visual Effect**: Smooth, rounded piano key edges (realistic appearance).
+**Visual Effect**: Rounded key edges.
 
 ### 16.3 Coordinate Offset System
 
@@ -1494,7 +1482,7 @@ Velocity 64:  fill = 138 × 64/127 ≈ 69 pixels (50%)
 Velocity 127: fill = 138 × 127/127 = 138 pixels (100%)
 ```
 
-**Visual Dynamic Range**: ~1:138 (easily perceivable from pianissimo to fortissimo)
+**Resolution**: 138 distinct fill heights for a white key at MidiKeySize 24, shared among 127 velocity values.
 
 ### 16.5 Text Rotation
 
@@ -1507,18 +1495,16 @@ AngleTextOut(x, y, text, style, angle);
 
 **Text Direction**: Vertical, reading upward from bottom
 
-**Font Size**: `vTextSize := MidiKeySize div 3` (2528 — Pascal `div`, truncating toward zero)
+**Font Size**: `vTextSize := MidiKeySize div 3` (2528 - Pascal `div`, truncating toward zero)
 
 **Example** (MidiKeySize = 24):
-- Font size = 8 points
-- Character height ≈ 11 pixels
-- Fits comfortably within key width
+- `vTextSize` = 24 div 3 = 8 (what `SetTextMetrics` then does with it is shared code, not traced here)
 
 ---
 
 ## 17. Element Array Protocol Specification
 
-The **MIDI** display window receives its parameters and data through the same element-stream parser as every other window. The parser is the family of `Next*` helpers (`NextKey`, `NextNum`, `NextStr`, `NextEnd`) that walk the decoded element list; the value of the current element is exposed in the global `val`. There are **no** MIDI-specific element-type constants such as `TYPE_CHANNEL` or `TYPE_MIDI_BYTE` — the same `key_*` keyword ids and numeric elements used by all windows apply.
+The **MIDI** display window receives its parameters and data through the same element-stream parser as every other window. The parser is the family of `Next*` helpers (`NextKey`, `NextNum`, `NextStr`, `NextEnd`) that walk the decoded element list; the value of the current element is exposed in the global `val`. There are **no** MIDI-specific element-type constants such as `TYPE_CHANNEL` or `TYPE_MIDI_BYTE` - the same `key_*` keyword ids and numeric elements used by all windows apply.
 
 ### 17.1 Configuration Elements
 
@@ -1542,16 +1528,16 @@ end;
 ```
 
 **Real configuration state** (2497–2503, defaults set before the loop):
-- **MidiSize** — key-size scalar 1..50, default 4.
-- **MidiKeyFirst / MidiKeyLast** — display range 0..127, default 21..108.
-- **MidiChannel** — exact channel filter 0..15, default 0. There is **no "all channels" value**; channel 0 means literally channel 0.
-- **vColor[0] / vColor[1]** — white-key and black-key velocity colors, defaults `clCyan` / `clMagenta`.
+- **MidiSize** - key-size scalar 1..50, default 4.
+- **MidiKeyFirst / MidiKeyLast** - display range 0..127, default 21..108.
+- **MidiChannel** - exact channel filter 0..15, default 0. There is **no "all channels" value**; channel 0 means literally channel 0.
+- **vColor[0] / vColor[1]** - white-key and black-key velocity colors, defaults `clCyan` / `clMagenta`.
 
 `UPDATE`, `KEYLUT`, and a custom-layout pointer do **not** exist in MIDI; there is no update-mode flag and no per-key lookup table.
 
 ### 17.2 MIDI Data Elements
 
-Data is consumed by `MIDI_Update` (2590–2643). Inside the per-message loop, `MIDI_Update` first tries `NextKey` (handling `key_clear`, `key_save`, `key_pc_key`, `key_pc_mouse`); when the next element is numeric it falls into `while NextNum do` (2607) and feeds each value to the inline state machine. Every MIDI byte is just an ordinary numeric element — there is no dedicated `TYPE_MIDI_BYTE`.
+Data is consumed by `MIDI_Update` (2590–2643). Inside the per-message loop, `MIDI_Update` first tries `NextKey` (handling `key_clear`, `key_save`, `key_pc_key`, `key_pc_mouse`); when the next element is numeric it falls into `while NextNum do` (2607) and feeds each value to the inline state machine. Every MIDI byte is just an ordinary numeric element - there is no dedicated `TYPE_MIDI_BYTE`.
 
 Each numeric value is masked to 8 bits, and **any** byte with bit 7 set (a status byte, $80–$FF) resets `MidiState` to 0 (2610–2611):
 
@@ -1560,7 +1546,7 @@ val := val and $FF;
 if val and $80 <> 0 then MidiState := 0;
 ```
 
-**Message types actually recognized** — only note-on and note-off, and only on the configured channel (2615–2616):
+**Message types actually recognized** - only note-on and note-off, and only on the configured channel (2615–2616):
 - **$9n** (`val and $F0 = $90`) with `val and $0F = MidiChannel` → note-on (MidiState := 1).
 - **$8n** (`val and $F0 = $80`) with `val and $0F = MidiChannel` → note-off (MidiState := 3).
 
@@ -1568,7 +1554,7 @@ All other status bytes ($An–$Fn: aftertouch, control change, program change, p
 
 ### 17.3 Multi-Note Transmission (Running Status)
 
-There is no buffered "bulk" element format — multiple notes are sent simply as consecutive numeric elements consumed by the same `while NextNum` loop. After a `$9n` status byte the machine stays in the note-on pair-cycle (state 1→2→1→2…), so additional `note, velocity` pairs need no repeated status byte (2618–2628). The same applies to `$8n` note-off (states 3↔4, 2629–2639). A redraw (`MIDI_Draw(False)`) fires once per completed pair (2627, 2638).
+There is no buffered "bulk" element format - multiple notes are sent simply as consecutive numeric elements consumed by the same `while NextNum` loop. After a `$9n` status byte the machine stays in the note-on pair-cycle (state 1→2→1→2…), so additional `note, velocity` pairs need no repeated status byte (2618–2628). The same applies to `$8n` note-off (states 3↔4, 2629–2639). A redraw (`MIDI_Draw(False)`) fires once per completed pair (2627, 2638).
 
 ---
 
@@ -1585,8 +1571,8 @@ var
 ```
 
 One signed integer per MIDI note encodes both activity and velocity:
-- **MidiVelocity[note] > 0** — note is on; the value is the note-on velocity (1..127).
-- **MidiVelocity[note] ≤ 0** — note is off; note-off stores the negated release velocity (2636), so the value is 0 or negative.
+- **MidiVelocity[note] > 0** - note is on; the value is the note-on velocity (1..127).
+- **MidiVelocity[note] ≤ 0** - note is off; note-off stores the negated release velocity (2636), so the value is 0 or negative.
 
 `MIDI_DrawKey` keys its colored fill solely on `MidiVelocity[i] > 0` (2673). No `Active`/`Channel`/`Timestamp` fields exist; channel was already enforced at parse time (see §18.3), so it is not re-stored per note.
 
@@ -1612,15 +1598,15 @@ There is **no** `TMidiParserState` enum and no control-change handling. The pars
 
 | State | Meaning | On next byte | → |
 |---|---|---|---|
-| 0 | idle — waiting for note-on/off status | `$9x` & chan match → 1; `$8x` & chan match → 3 (2615–2616) | 1 or 3 |
+| 0 | idle - waiting for note-on/off status | `$9x` & chan match → 1; `$8x` & chan match → 3 (2615–2616) | 1 or 3 |
 | 1 | note-on: expecting note number | `MidiNote := val` (2620) | 2 |
 | 2 | note-on: expecting velocity | `MidiVelocity[MidiNote] := val`; draw (2625–2627) | 1 (running status) |
 | 3 | note-off: expecting note number | `MidiNote := val` (2631) | 4 |
 | 4 | note-off: expecting velocity | `MidiVelocity[MidiNote] := -val`; draw (2636–2638) | 3 (running status) |
 
-Before the case, every byte with bit 7 set forces `MidiState := 0` (2611), so any new status byte (including an unsupported one) re-synchronizes the machine. After a completed pair the machine returns to its on/off state (1 or 3), not to 0 — this is the running-status behavior.
+Before the case, every byte with bit 7 set forces `MidiState := 0` (2611), so any new status byte (including an unsupported one) re-synchronizes the machine. After a completed pair the machine returns to its on/off state (1 or 3), not to 0 - this is the running-status behavior.
 
-### 18.3 Channel Filtering — Exact Match Only
+### 18.3 Channel Filtering - Exact Match Only
 
 The window processes a note **only** when the status byte's low nibble equals the configured `MidiChannel`; there is no "all channels" mode (2615–2616):
 
@@ -1641,7 +1627,7 @@ A full redraw (`MIDI_Draw(False)`) fires once per completed note-on or note-off 
 
 ## 19. Bitmap System and Double-Buffering
 
-The **MIDI** window renders into a single off-screen bitmap, `Bitmap[0]`, then blits it to the visible canvas with `BitmapToCanvas(0)` (2664). There is **no** front/back buffer pair, no `SwapBuffers`, and no `vUpdate` mode — MIDI does not accept `UPDATE`, so every note event paints immediately.
+The **MIDI** window renders into a single off-screen bitmap, `Bitmap[0]`, then blits it to the visible canvas with `BitmapToCanvas(0)` (2664). There is **no** front/back buffer pair, no `SwapBuffers`, and no `vUpdate` mode - MIDI does not accept `UPDATE`, so every note event paints immediately.
 
 ### 19.1 Draw Pass (MIDI_Draw)
 
@@ -1649,18 +1635,18 @@ The **MIDI** window renders into a single off-screen bitmap, `Bitmap[0]`, then b
 1. If `Clear`, zero all 128 `MidiVelocity[]` entries (2649).
 2. Fill the bitmap with `clInactiveCaption`, pen `clGray2` width 1 (2650–2653).
 3. Compute corner radius `r := MidiKeySize div 4` (2654).
-4. **Pass 1** — draw white keys (`not MidiBlack[i]`) with font color `clGray3` (2656–2658).
-5. **Pass 2** — draw black keys (`MidiBlack[i]`) with font color `clGray2`, on top (2660–2662).
+4. **Pass 1** - draw white keys (`not MidiBlack[i]`) with font color `clGray3` (2656–2658).
+5. **Pass 2** - draw black keys (`MidiBlack[i]`) with font color `clGray2`, on top (2660–2662).
 6. `BitmapToCanvas(0)` (2664).
 
 The two-pass order is the painter's algorithm so black keys overlap white ones; there is no per-key invalidation list.
 
 ### 19.2 Key Rendering (MIDI_DrawKey)
 
-Both passes call the one helper `MIDI_DrawKey(i, OffColor, OnColor, r)` (2667–2682): white keys with `(clWhite, vColor[0])`, black keys with `(clBlack, vColor[1])` (2658, 2662). Keys are drawn with **`RoundRect`**, not `Rectangle`, using the pre-computed geometry arrays `MidiLeft/MidiRight/MidiBottom` (shifted by `MidiOffset`) — they are **not** recomputed from note number at draw time:
+Both passes call the one helper `MIDI_DrawKey(i, OffColor, OnColor, r)` (2667–2682): white keys with `(clWhite, vColor[0])`, black keys with `(clBlack, vColor[1])` (2658, 2662). Keys are drawn with **`RoundRect`**, not `Rectangle`, using the pre-computed geometry arrays `MidiLeft/MidiRight/MidiBottom` (shifted by `MidiOffset`) - they are **not** recomputed from note number at draw time:
 
 ```pascal
-// plain (off) key — full key in OffColor
+// plain (off) key - full key in OffColor
 Bitmap[0].Canvas.Brush.Color := WinRGB(OffColor);
 Bitmap[0].Canvas.RoundRect(MidiLeft[i] - MidiOffset, -r,
                            MidiRight[i] - MidiOffset, MidiBottom[i], r, r);
@@ -1692,7 +1678,7 @@ The **MIDI** window uses the same shared canvas helpers as the other windows, bu
 
 ### 20.1 Color System
 
-MIDI stores its two velocity colors in the shared `vColor[]` array — `vColor[0]` (white-key on, default `clCyan`) and `vColor[1]` (black-key on, default `clMagenta`), set at 2502–2503 and overridable by `COLOR` (2522–2524). At draw time the brush color is resolved through the shared `WinRGB(...)` helper (2670, 2675); fixed colors used directly are `clInactiveCaption` (background), `clGray2`/`clGray3` (pen and label colors), `clWhite`, and `clBlack`. There is no `TranslateColor`/`GetSysColor` indirection in this path.
+MIDI stores its two velocity colors in the shared `vColor[]` array - `vColor[0]` (white-key on, default `clCyan`) and `vColor[1]` (black-key on, default `clMagenta`), set at 2502–2503 and overridable by `COLOR` (2522–2524). At draw time the brush color is resolved through the shared `WinRGB(...)` helper (2670, 2675); fixed colors used directly are `clInactiveCaption` (background), `clGray2`/`clGray3` (pen and label colors), `clWhite`, and `clBlack`. There is no `TranslateColor`/`GetSysColor` indirection in this path.
 
 ### 20.2 Rotated Number Labels
 
@@ -1707,7 +1693,7 @@ Label font size derives from `vTextSize := MidiKeySize div 3`, applied via `SetT
 
 ### 20.3 Keyboard Geometry (precomputed in Configure)
 
-Key positions are **not** derived at draw time from `note mod 12`. `MIDI_Configure` walks all 128 notes once (2534–2572), filling four arrays — `MidiLeft[i]`, `MidiRight[i]`, `MidiBottom[i]`, `MidiNumX[i]` — plus `MidiBlack[i]`. White keys advance the running `x` by `MidiKeySize`; black keys are placed relative to that `x` using the per-pitch `tweak` table (2536–2549):
+Key positions are **not** derived at draw time from `note mod 12`. `MIDI_Configure` walks all 128 notes once (2534–2572), filling four arrays - `MidiLeft[i]`, `MidiRight[i]`, `MidiBottom[i]`, `MidiNumX[i]` - plus `MidiBlack[i]`. White keys advance the running `x` by `MidiKeySize`; black keys are placed relative to that `x` using the per-pitch `tweak` table (2536–2549):
 
 ```pascal
 black := note in [1, 3, 6, 8, 10];     // exact black-key test
@@ -1730,7 +1716,7 @@ The whole keyboard is then shifted left by `MidiOffset` at draw time (`MidiLeft[
 
 ### 20.4 Black-Key Detection
 
-Black keys are identified by the set membership test **`note in [1, 3, 6, 8, 10]`** (2550), where `note` is the 0..11 octave position maintained by the `Inc/reset` counter (2570) — *not* by a `$054A` bitmask or any `IsBlackKey` function. The five black pitch-classes are C#(1), D#(3), F#(6), G#(8), A#(10); the seven others are white.
+Black keys are identified by the set membership test **`note in [1, 3, 6, 8, 10]`** (2550), where `note` is the 0..11 octave position maintained by the `Inc/reset` counter (2570) - *not* by a `$054A` bitmask or any `IsBlackKey` function. The five black pitch-classes are C#(1), D#(3), F#(6), G#(8), A#(10); the seven others are white.
 
 ---
 
@@ -1747,7 +1733,7 @@ All MIDI initialization happens inside the single procedure `MIDI_Configure` (24
 4. **Build geometry** (2531–2572): loop over all 128 notes filling `MidiBlack/MidiLeft/MidiRight/MidiBottom/MidiNumX` and counting `whitekeys` within the display range (§20.3).
 5. **Resolve offset & edge padding** (2573–2582): set `MidiOffset`; if first or last displayed key is black, add a white-key slot.
 6. **Set form size** (2583–2586): `vWidth := MidiKeySize * whitekeys + border * 2`, `vHeight := MidiKeySize * 6 + border`, then `SetSize(0, 0, 0, 0)`.
-7. **Initial draw** (2587): `MIDI_Draw(True)` — clears all velocities and paints the empty keyboard.
+7. **Initial draw** (2587): `MIDI_Draw(True)` - clears all velocities and paints the empty keyboard.
 
 ### 21.2 Window Sizing
 
@@ -1759,36 +1745,62 @@ vHeight := MidiKeySize * 6 + border;               // 2585
 SetSize(0, 0, 0, 0);                               // 2586
 ```
 
-`SIZE` is the 1..50 scalar feeding `MidiKeySize` (default 4 ⇒ key width 24); it is clamped by `KeyValWithin(MidiSize, 1, 50)` (2512–2513). There is no separate runtime `ResizeWindow` — changing size means reconfiguring the window.
+`SIZE` is the 1..50 scalar feeding `MidiKeySize` (default 4 ⇒ key width 24); it is clamped by `KeyValWithin(MidiSize, 1, 50)` (2512–2513). There is no separate runtime `ResizeWindow` - changing size means reconfiguring the window.
 
 ### 21.3 No Custom Layout / No Lazy Init
 
-The window always renders the full configured `[MidiKeyFirst..MidiKeyLast]` range with note-number labels. There is no per-key visibility table, custom-color table, or alternate-label (solfège) support — `TKeyLUT`/`LoadCustomKeyLUT` do not exist. The keyboard is fully drawn at the end of `MIDI_Configure` (2587) before any MIDI data arrives; subsequent bytes only update `MidiVelocity[]` and redraw.
+The window always renders the full configured `[MidiKeyFirst..MidiKeyLast]` range with note-number labels. There is no per-key visibility table, custom-color table, or alternate-label (solfège) support - `TKeyLUT`/`LoadCustomKeyLUT` do not exist. The keyboard is fully drawn at the end of `MIDI_Configure` (2587) before any MIDI data arrives; subsequent bytes only update `MidiVelocity[]` and redraw.
 
 ---
 
 ## 22. Conclusion
 
-The **MIDI** display window provides an intuitive, real-time visualization of MIDI note activity through an on-screen piano keyboard. Its velocity-sensitive rendering and realistic key geometry make it ideal for:
+The **MIDI** window draws an on-screen piano keyboard and fills each key in proportion to the velocity of the last note-on it saw.
 
-**Key Strengths**:
-- Immediate visual feedback for note events
-- Velocity-proportional display (dynamic range visualization)
-- Standard MIDI protocol support (Note-On/Off)
-- Channel filtering for multi-instrument setups
-- Scalable display (1× to 50× sizing)
-- Realistic piano keyboard layout
-- Efficient state machine processing
+| Property | Value | Source |
+|---|---|---|
+| Messages decoded | note-on `$9n` and note-off `$8n`, with running status | 2615-2616, 2625-2638 |
+| Channel filter | exact match on one channel, 0..15, default 0 | 2520-2521, 2615-2616 |
+| Key range | 0..127, default 21..108 | 2514-2519 |
+| Key size | `8 + SIZE × 4` pixels, `SIZE` 1..50, default 4 | 2512-2513, 2527 |
+| Redraw | full keyboard on every completed note pair | 2627, 2638 |
+| Not decoded | aftertouch, control change, program change, pitch bend, system messages | 2615-2616 |
 
-**Typical Use Cases**:
-- MIDI device testing and debugging
-- Musical performance visualization
-- Synthesizer monitoring
-- Educational demonstrations
-- Live performance displays
-- MIDI file playback visualization
-- Polyphonic note tracking
+The MIDI window sits beside the TERM, SCOPE, FFT and SPECTRO windows in the matrix of [directives](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md).
 
-**Performance**: Capable of processing thousands of MIDI events per second with sub-20ms latency, making it suitable for real-time musical applications and interactive performances.
+## How to Contribute
 
-The MIDI display complements the terminal (TERM) and graphical analysis displays (SCOPE, FFT, SPECTRO) by providing domain-specific visualization for musical applications, bridging the gap between abstract MIDI data and intuitive visual feedback.
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

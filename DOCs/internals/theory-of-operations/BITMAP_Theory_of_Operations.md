@@ -1,40 +1,65 @@
-# BITMAP Window - Complete Theory of Operations
+# PNut-TS - BITMAP Window Theory of Operations
+A joint project between Chip Gracey and Stephen M Moraco.
 
-**Current as of**: PNut v55 for Propeller 2
-**Document Version**: 1.1
-**Date**: 2026-06-01
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how the PNut DEBUG BITMAP window takes pixel data from a P2, translates it to color, positions it with a trace pattern and draws it. Every claim cites the routine or line of the PNut v55 host source it comes from (`REF-V52A/DebugDisplayUnit.pas`, the reference source this repo carries for v55).
+
+**Current as of**: PNut v55 for Propeller 2, directive coverage re-verified against `DebugDisplayUnit.pas` on 2026-06-01, line citations re-checked on 2026-12-03
+
 **Source Files**: DebugDisplayUnit.pas, DebugUnit.pas, SerialUnit.pas, GlobalUnit.pas
-**Author**: Analysis of P2 PNut Debug Display System
-**Companion**: [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) — cross-window directive reference; directive coverage re-verified against `DebugDisplayUnit.pas` (v55) on 2026-06-01
-
----
 
 ## Executive Summary
 
-The BITMAP window in DebugDisplayUnit.pas is a versatile pixel-based display system that receives pixel data over a serial connection from a Propeller 2 microcontroller and renders it to a scalable bitmap canvas. The window supports 19 different color modes, 8 trace/scan patterns with optional scrolling, packed data formats, sparse pixel rendering, and extensive drawing primitives inherited from the PLOT display. It serves as both a simple bitmap receiver and a sophisticated 2D graphics canvas.
-
----
+The BITMAP window in DebugDisplayUnit.pas is a pixel-based display that receives pixel data over a serial connection from a Propeller 2 and renders it to a scalable bitmap canvas. It has 19 color modes, 8 trace/scan patterns with optional scrolling, packed data formats and a sparse pixel rendering mode. It shares its rendering helpers (`SmoothShape`, `SmoothLine`, the sprite arrays) with the PLOT window, but BITMAP itself does not accept PLOT's drawing directives (see section 11).
 
 ## Table of Contents
 
-1. [Architecture Overview](#1-architecture-overview)
-2. [Data Structures](#2-data-structures)
-3. [Window Creation and Initialization](#3-window-creation-and-initialization)
-4. [Serial Communication and Data Flow](#4-serial-communication-and-data-flow)
-5. [BITMAP_Update Method - Data Processing](#5-bitmap_update-method---data-processing)
-6. [Color Modes and Translation](#6-color-modes-and-translation)
-7. [Trace Modes and Pixel Positioning](#7-trace-modes-and-pixel-positioning)
-8. [Pixel Rendering Modes](#8-pixel-rendering-modes)
-9. [Scrolling System](#9-scrolling-system)
-10. [Display Update Messages and Commands](#10-display-update-messages-and-commands)
-11. [Drawing Primitives (PLOT Integration)](#11-drawing-primitives-plot-integration)
-12. [Sprite System](#12-sprite-system)
-13. [Performance Characteristics](#13-performance-characteristics)
-14. [Key Behaviors and Edge Cases](#14-key-behaviors-and-edge-cases)
-15. [Integration Points](#15-integration-points)
-16. [Advanced Features](#16-advanced-features)
-17. [Limitations and Constraints](#17-limitations-and-constraints)
-18. [Comparison to Related Display Types](#18-comparison-to-related-display-types)
+On this Page:
+
+- [Architecture Overview](#1-architecture-overview) - display type, constants, use cases
+- [Data Structures](#2-data-structures) - variables, bitmaps, packing state
+- [Directive Reference](#directive-reference-v55-verified) - every configuration and update directive, keyboard and mouse
+- [Window Creation and Initialization](#3-window-creation-and-initialization) - FormCreate, BITMAP_Configure, trace encoding
+- [Serial Communication and Data Flow](#4-serial-communication-and-data-flow) - how a message reaches the window
+- [BITMAP_Update](#5-bitmap_update-method---data-processing) - command and pixel processing
+- [Color Modes and Translation](#6-color-modes-and-translation) - the 19 modes and `TranslateColor`
+- [Trace Modes and Pixel Positioning](#7-trace-modes-and-pixel-positioning) - scan patterns and `StepTrace`
+- [Pixel Rendering Modes](#8-pixel-rendering-modes) - normal and sparse
+- [Scrolling System](#9-scrolling-system) - `ScrollBitmap`
+- [Display Update Messages and Commands](#10-display-update-messages-and-commands) - message examples
+- [Drawing Primitives](#11-drawing-primitives-plot-integration) - what BITMAP shares with PLOT
+- [Sprite System](#12-sprite-system) - the shared sprite arrays
+- [Performance Characteristics](#13-performance-characteristics) - memory and bandwidth arithmetic
+- [Key Behaviors and Edge Cases](#14-key-behaviors-and-edge-cases)
+- [Integration Points](#15-integration-points)
+- [Advanced Features](#16-advanced-features)
+- [Limitations and Constraints](#17-limitations-and-constraints)
+- [Comparison to Related Display Types](#18-comparison-to-related-display-types)
+- [Element Array Protocol Specification](#19-element-array-protocol-specification)
+- [Buffer Management and Timing](#20-buffer-management-and-timing)
+- [Bitmap System and Double-Buffering](#21-bitmap-system-and-double-buffering)
+- [Shared Infrastructure](#22-shared-infrastructure)
+- [Initialization Lifecycle](#23-initialization-lifecycle)
+- [Receiving types and numeric parity](#24-receiving-types--numeric-parity-ts-port-contract) - what a TypeScript port must reproduce
+- [Conclusion](#conclusion)
+- [References](#references)
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) - cross-window directive reference
+- [FFT Theory of Operations](FFT_Theory_of_Operations.md) - the FFT window; section 4 of this page defers to it
+- [LOGIC Theory of Operations](LOGIC_Theory_of_Operations.md) - the LOGIC window
+- [PLOT Theory of Operations](PLOT_Theory_of_Operations.md) - the window whose drawing primitives BITMAP's rendering shares
+- [SPECTRO Theory of Operations](SPECTRO_Theory_of_Operations.md) - shares the color modes
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ---
 
@@ -153,23 +178,25 @@ Parsed in `BITMAP_Configure` (lines 2372–2414) during window creation.
 | `POS` | `left top` | int, int; window screen position | `KeyPos` |
 | `SIZE` | `w h` | int **1..2048** each; default 256 × 256 (`bitmap_wmin/wmax`, `bitmap_hmin/hmax`) | `2386` |
 | `DOTSIZE` | `x {y}` | int **1..256** each; default 1 × 1; if `y` omitted it copies `x` | `2388–2392` |
-| `SPARSE` | `color` | named color or RGB24; enables sparse mode (default −1 = off / normal) | `2393–2394` |
-| color-mode | `LUT1` `LUT2` `LUT4` `LUT8` `LUMA8` `LUMA8W` `LUMA8X` `HSV8` `HSV8W` `HSV8X` `RGBI8` `RGBI8W` `RGBI8X` `RGB8` `HSV16` `HSV16W` `HSV16X` `RGB16` `RGB24` | 19 modes; default `RGB24`. `KeyColorMode` consumes a tint token **only** for `LUMA8/8W/8X` (a `key_orange..key_gray` color keyword **or** a number) and for `HSV8/8W/8X`, `HSV16/16W/16X` (a **number only**). **`RGBI8/8W/8X`, `LUT1/2/4/8`, `RGB8/16/24` consume NO tint token** — RGBI derives its color selector from the pixel's own upper 3 bits (`p shr 5 and 7`), not a tint. For LUMA, a non-color keyword is pushed back (`Dec(ptr)`, 2794) and re-parsed as the next directive | `KeyColorMode`; `2785–2804`; `2395–2396` |
+| `SPARSE` | `color` | named color or RGB24; enables sparse mode only if both dot sizes are at least 4, otherwise `SetSize` resets it to −1 (default −1 = off / normal) | `2393–2394` |
+| color-mode | `LUT1` `LUT2` `LUT4` `LUT8` `LUMA8` `LUMA8W` `LUMA8X` `HSV8` `HSV8W` `HSV8X` `RGBI8` `RGBI8W` `RGBI8X` `RGB8` `HSV16` `HSV16W` `HSV16X` `RGB16` `RGB24` | 19 modes; default `RGB24`. `KeyColorMode` consumes a tint token **only** for `LUMA8/8W/8X` (a `key_orange..key_gray` color keyword **or** a number) and for `HSV8/8W/8X`, `HSV16/16W/16X` (a **number only**). **`RGBI8/8W/8X`, `LUT1/2/4/8`, `RGB8/16/24` consume NO tint token** - RGBI derives its color selector from the pixel's own upper 3 bits (`p shr 5 and 7`), not a tint. For LUMA, a non-color keyword is pushed back (`Dec(ptr)`, 2794) and re-parsed as the next directive | `KeyColorMode`; `2785–2804`; `2395–2396` |
 | `LUTCOLORS` | `rgb24…` | Up to 256 RGB24 palette entries; only meaningful with LUT1/2/4/8 mode | `2397–2398` |
 | `TRACE` | `n` | int **0..15** (bits 0–2 = scan pattern 0–7, bit 3 = scroll enable); default 0 | `2399–2400`; see §3.2 |
 | `RATE` | `n` | int; pixels per screen update; −1 ⇒ auto-set to `vWidth × vHeight` after configure; 0 ⇒ `SetTrace` sets it to `vWidth` (h-scan) or `vHeight` (v-scan); default 0 | `2401–2402`, `2412–2413` |
 | packed | `LONGS_1BIT` … `BYTES_4BIT` | 12 keywords; optional `ALT` and/or `SIGNED` modifiers | `KeyPack`; `2403–2404` |
-| `UPDATE` | — | Flag; enables manual-refresh mode; display only updates on explicit `UPDATE` command | `2405–2406` |
-| `HIDEXY` | — | Flag; suppresses on-screen measurement-cursor readout; does **not** disable `PC_MOUSE` | `2407–2408` |
+| `UPDATE` | - | Flag; enables manual-refresh mode; display only updates on explicit `UPDATE` command | `2405–2406` |
+| `HIDEXY` | - | Flag; suppresses on-screen measurement-cursor readout; does **not** disable `PC_MOUSE` | `2407–2408` |
 
 > After `BITMAP_Configure` completes: `SetSize(0,0,0,0)` (zero margins), `SetTrace(vTrace, vRate=0)` (initialise pixel position), then `if vRate = -1 then vRate := vWidth * vHeight` (`2411–2413`).
 
 > **Default window size:** `vWidth × vHeight = 256 × 256` (from global `SetDefaults`,
 > `2880–2884`; overridable by `SIZE`, range 1..2048 each). With `vDotSize = vDotSizeY = 1`
-> the client area is `256 × 256` px; sparse mode multiplies by dot size (`vWidth·vDotSize ×
-> vHeight·vDotSizeY`).
+> the client area is `256 × 256` px. `SetSize` (2926-2971) always makes the client area
+> `vWidth·vDotSize × vHeight·vDotSizeY`. The bitmaps match that size only when sparse mode is
+> on, which needs a `SPARSE` color **and** `vDotSize >= 4` **and** `vDotSizeY >= 4` (2938);
+> otherwise `vSparse` is reset to −1 and the `vWidth × vHeight` bitmap is stretched to the client area.
 >
-> **Font size:** BITMAP draws **no text** — `BITMAP_Configure` does not touch `vTextSize`,
+> **Font size:** BITMAP draws **no text** - `BITMAP_Configure` does not touch `vTextSize`,
 > so it remains at `DefaultTextSize = 10` (`SetDefaults`, 2894), and BITMAP exposes **no
 > `TEXTSIZE` directive**. The value is effectively unused.
 
@@ -182,17 +209,17 @@ Parsed in `BITMAP_Update` (lines 2416–2485) on every subsequent debug message.
 | *numeric pixel stream* | integer values | Each number → one pixel (or multiple if packed); color-translated via `vColorMode` and plotted at current trace position; `BitmapToCanvas` called every `vRate` pixels (via `RateCycle`) | `2459–2483` |
 | color-mode | (same 19 modes as config) | Change active color mode mid-stream; affects all subsequent pixels | `2425–2426` |
 | `LUTCOLORS` | `rgb24…` | Replace LUT palette entries at runtime | `2427–2428` |
-| `TRACE` | `n` | int **0..15**; **only acts `if NextNum`** (no-op if no number follows); change scan pattern mid-stream; resets pixel position; `SetTrace(val,True)` — `ModifyRate=True` here, so it also recomputes `vRate` | `2429–2430` |
+| `TRACE` | `n` | int **0..15**; **only acts `if NextNum`** (no-op if no number follows); change scan pattern mid-stream; resets pixel position; `SetTrace(val,True)` - `ModifyRate=True` here, so it also recomputes `vRate` | `2429–2430` |
 | `RATE` | `n` | int; change pixels-per-update rate at runtime | `2431–2432` |
 | `SET` | `x y` | x: int **0..w−1**; y: int **0..h−1**; jump cursor and **cancel scroll** (clears bit 3 of `vTrace`) | `2433–2438` |
 | `SCROLL` | `x y` | x: int **−w..w**; y: int **−h..h**; positive x = right, positive y = down; fills vacated area with background | `2439–2442` |
-| `CLEAR` | — | Fill bitmap with background, reset pixel position to trace start, refresh display (unless `UPDATE` mode) | `2443–2448` |
-| `UPDATE` | — | Force screen refresh (`BitmapToCanvas(0)`); required when manual-refresh mode active | `2449–2450` |
-| `SAVE` | `{filename}` | Write window bitmap to `.bmp` file; `SAVE WINDOW` or `SAVE l t w h` for desktop region | `KeySave`; `2451–2452` |
+| `CLEAR` | - | Fill bitmap with background, reset pixel position to trace start, refresh display (unless `UPDATE` mode) | `2443–2448` |
+| `UPDATE` | - | Force screen refresh (`BitmapToCanvas(0)`); required when manual-refresh mode active | `2449–2450` |
+| `SAVE` | `'filename'` | Write window bitmap to `<filename>.bmp` (the code appends the extension; a bare `SAVE` with no name or coordinates writes nothing); `SAVE WINDOW` or `SAVE l t w h` for desktop region | `KeySave`; `2451–2452` |
 
 ### Keyboard & mouse
 
-Implemented via the **shared input model** — identical form-level handlers for all nine debug display windows (§4 of the Directive Matrix).
+Implemented via the **shared input model** - identical form-level handlers for all nine debug display windows (§4 of the Directive Matrix).
 
 | Handler | Lines | Notes |
 |---|---|---|
@@ -207,8 +234,8 @@ Implemented via the **shared input model** — identical form-level handlers for
 - LONG 1: `x` bits 0–12, `y` bits 13–25, `vMouseWheel` bits 26–27, L/M/R buttons bits 28–30. Sentinel `$03FFFFFF` / `$FFFFFFFF` when cursor is outside the client area.
 - LONG 2: RGB color of pixel under cursor.
 
-**BITMAP coordinate mapping** — ⚠️ **on-screen readout and `PC_MOUSE` wire value differ in Y origin** (same situation as SPECTRO):
-- **On-screen readout** (`FormMouseMove`, 733–734): `x = X ÷ DOTSIZE`, `y = Y ÷ DOTSIZEY` — top-origin, **no** direction flip.
+**BITMAP coordinate mapping** - **WARNING:** **on-screen readout and `PC_MOUSE` wire value differ in Y origin** (same situation as SPECTRO):
+- **On-screen readout** (`FormMouseMove`, 733–734): `x = X ÷ DOTSIZE`, `y = Y ÷ DOTSIZEY` - top-origin, **no** direction flip.
 - **`PC_MOUSE` wire value** (`SendMousePos`, 3556–3562, shared `dis_spectro, dis_plot, dis_bitmap` branch): applies `if not vDirY then y := ClientHeight − y` before dividing. `vDirY` is always `False` for BITMAP (only PLOT's `CARTESIAN` sets it), so the wire value is **Y-inverted** (bottom-origin): `y = (ClientHeight − Y) ÷ DOTSIZEY`.
 
 `HIDEXY` suppresses the on-screen readout but does **not** disable `PC_MOUSE` reporting.
@@ -321,29 +348,26 @@ begin
 end;
 ```
 
-**Window Sizing** (SetSize method, lines 2926-2963):
+**Window Sizing** (SetSize method, lines 2926-2971):
 
 For BITMAP (and SPECTRO/PLOT):
 ```pascal
-if vDotSize > 1 or vDotSizeY > 1 then
+// The client area is always logical size x dot size, sparse or not
+ClientWidth  := vWidth * vDotSize;
+ClientHeight := vHeight * vDotSizeY;
+if (vSparse <> -1) and (vDotSize >= 4) and (vDotSizeY >= 4) then
 begin
-  // Sparse mode: client size = logical size × dot scale
-  ClientWidth  := vWidth * vDotSize;
-  ClientHeight := vHeight * vDotSizeY;
-  vSparse := (sparse color specified);
+  // Sparse mode: the bitmaps are as big as the client area
+  Bitmap[1].Width := ClientWidth;   Bitmap[1].Height := ClientHeight;
+  Bitmap[0].Width := ClientWidth;   Bitmap[0].Height := ClientHeight;
 end
 else
 begin
-  // Normal mode: 1:1 pixel mapping
+  // Not sparse (including a SPARSE color with a dot size under 4): sparse is switched off
   vSparse := -1;
-  ClientWidth := vWidth;
-  ClientHeight := vHeight;
+  Bitmap[1].Width := vWidth;        Bitmap[1].Height := vHeight;
+  Bitmap[0].Width := vWidth;        Bitmap[0].Height := vHeight;
 end
-
-Bitmap[0].Width := vWidth;
-Bitmap[0].Height := vHeight;
-Bitmap[1].Width := vWidth;
-Bitmap[1].Height := vHeight;
 
 // Setup scanline pointers for fast pixel access
 for i := 0 to vBitmapHeight - 1 do
@@ -603,7 +627,7 @@ key_lut8:  p := vLut[p and $FF];        // 8 bits → 256 colors
 ```
 - Simple lookup table indexing
 - `vLut[]` contains 256 RGB24 values
-- **Default contents are undefined**: `SetDefaults` (2880–2917) does **not** initialize `vLut[]`, so until a `LUTCOLORS` directive populates it, LUT-mode pixels translate to garbage (see §17.4)
+- **Default contents are all zero**: `SetDefaults` (2880–2917) does **not** initialize `vLut[]` (declared at line 312), so it keeps Delphi's zero fill and LUT-mode pixels translate to black ($000000) until a `LUTCOLORS` directive populates it (see §17.4)
 
 #### LUMA8/RGBI8 Modes (lines 3105-3142)
 
@@ -734,16 +758,17 @@ begin
 end;
 ```
 
-**Hue Wheel** (tuning = -7.2 for red at 0):
+**Hue Wheel** (`tuning = -7.2`, so the pure red point is at index 7.2 and the wheel advances 256/6 = 42.67 indices per sector; values computed from the code above, rounded):
 ```
-0:    Red
-42:   Yellow
-85:   Green
-128:  Cyan
-170:  Blue
-213:  Magenta
-255:  Red (wrap)
+7:    Red
+50:   Yellow
+93:   Green
+135:  Cyan
+178:  Blue
+221:  Magenta
+263 (= 7 after the wrap): Red
 ```
+Indices 0 to 6 are already red (red at 255, green and blue at 0), so the first sector is flat there.
 
 ---
 
@@ -861,11 +886,12 @@ begin
 end;
 ```
 
-**Performance**: ~10 million pixels/second (direct memory write)
+**Performance**: three byte stores per pixel into a scanline pointer, with no canvas call. We have not timed it.
 
 ### 8.2 Sparse Mode (vSparse ≠ -1)
 
 **Characteristics**:
+- Only active when `SPARSE` is given **and** both dot sizes are at least 4 (`SetSize`, 2938); otherwise it is silently switched off
 - Magnified pixel display (logical pixel = vDotSize × vDotSizeY physical pixels)
 - Grid borders between pixels
 - Client window size = bitmap size × scale
@@ -1024,10 +1050,10 @@ end;
 ```pascal
 if Scroll then ScrollBitmap(dx, dy)    // dx, dy = -1, 0, or 1
 ```
-- Mode 0/1 (top line): ScrollBitmap(0, 1) — scroll down
-- Mode 2/3 (bottom line): ScrollBitmap(0, -1) — scroll up
-- Mode 4/5 (left line): ScrollBitmap(1, 0) — scroll right
-- Mode 6/7 (right line): ScrollBitmap(-1, 0) — scroll left
+- Mode 0/1 (top line): ScrollBitmap(0, 1) - scroll down
+- Mode 2/3 (bottom line): ScrollBitmap(0, -1) - scroll up
+- Mode 4/5 (left line): ScrollBitmap(1, 0) - scroll right
+- Mode 6/7 (right line): ScrollBitmap(-1, 0) - scroll left
 
 **Manual Scrolling** (from BITMAP_Update):
 ```pascal
@@ -1046,9 +1072,11 @@ key_scroll:
 
 ### 10.2 BITMAP Command Examples
 
+**NOTE:** *On the wire each message is a backtick (`$60`), the message text, then a carriage return (`$0D`); `DebugUnit.pas` 202-232 does that framing, see section 4. The text and the parsed element lists below are illustrative. Tokenizing is done by `P2ParseDebugString`, which is external to the Pascal sources (it lives in `p2com.asm`), and this page did not re-derive the element values.*
+
 #### Create BITMAP Window
 ```
-Serial: 0xFF 0x00 "BITMAP `My Display size 320 240 luma8 orange" 0x0D
+Message: "BITMAP `My Display size 320 240 luma8 orange" 0x0D
 
 Parsed:
 [0] type=ele_dis, value=1                (1 = create new)
@@ -1064,7 +1092,7 @@ Parsed:
 
 #### Update with Pixel Data
 ```
-Serial: 0xFF 0x00 "BITMAP `0 100,120,140,160,180,200" 0x0D
+Message: "BITMAP `0 100,120,140,160,180,200" 0x0D
 
 Parsed:
 [0] type=ele_dis, value=2                (2 = update existing)
@@ -1080,14 +1108,14 @@ Parsed:
 
 #### Change Trace Mode Mid-Stream
 ```
-Serial: 0xFF 0x00 "BITMAP `0 trace 8 clear" 0x0D
+Message: "BITMAP `0 trace 8 clear" 0x0D
 
 Effect: Switch to mode 8 (top-left, L→R, scroll down), then clear
 ```
 
 #### Sparse Pixel Display
 ```
-Serial: 0xFF 0x00 "BITMAP `LED Matrix size 8 8 dotsize 16 sparse $202020 lut4" 0x0D
+Message: "BITMAP `LED Matrix size 8 8 dotsize 16 sparse $202020 lut4" 0x0D
 
 Creates:
 - 8×8 logical display
@@ -1099,7 +1127,7 @@ Creates:
 
 #### Packed Data Example
 ```
-Serial: 0xFF 0x00 "BITMAP `0 longs_8bit rgb8 100,200,300,400" 0x0D
+Message: "BITMAP `0 longs_8bit rgb8 100,200,300,400" 0x0D
 
 Processing:
 - longs_8bit: 4 samples per long
@@ -1130,38 +1158,38 @@ BITMAP can use these primitives indirectly via:
 
 **LINE** (lines 1980-2011):
 ```pascal
-key_line:  // LINE x y {linesize {opacity}}
-  SmoothLine(x1, y1, x2, y2, linesize, color, opacity);
+key_line:  // LINE x_rho y_theta {linesize {opacity}}
+  SmoothLine(t5, t6, t7, t8, t3 shl vPrecise shr 1, vPlotColor, t4);   // from the previous point to the new one
 ```
 
 **DOT** (lines 1965-1979):
 ```pascal
 key_dot:   // DOT {linesize {opacity}}
-  SmoothDot(x, y, radius, color, opacity);
+  SmoothDot(t3, t4, t1 shl vPrecise shr 1, vPlotColor, t2);   // t1 = linesize, used as the diameter
 ```
 
 **CIRCLE** (lines 2012-2035):
 ```pascal
-key_circle:  // CIRCLE radius {linesize {opacity}}
-  SmoothShape(x, y, radius*2, radius*2, radius, radius, linesize, color, opacity);
+key_circle:  // CIRCLE width {linesize {opacity}}   (the operand is the diameter)
+  SmoothShape(t1, t2, t3, t3, t3 shr 1, t3 shr 1, t7, vPlotColor, t8);
 ```
 
 **OVAL** (lines 2012-2035):
 ```pascal
 key_oval:  // OVAL width height {linesize {opacity}}
-  SmoothShape(x, y, width, height, width/2, height/2, linesize, color, opacity);
+  SmoothShape(t1, t2, t3, t4, t3 shr 1, t4 shr 1, t7, vPlotColor, t8);
 ```
 
 **BOX** (lines 2012-2035):
 ```pascal
 key_box:   // BOX width height {linesize {opacity}}
-  SmoothShape(x, y, width, height, 0, 0, linesize, color, opacity);
+  SmoothShape(t1, t2, t3, t4, 0, 0, t7, vPlotColor, t8);
 ```
 
 **OBOX** (rounded box, lines 2012-2035):
 ```pascal
 key_obox:  // OBOX width height xradius yradius {linesize {opacity}}
-  SmoothShape(x, y, width, height, xradius, yradius, linesize, color, opacity);
+  SmoothShape(t1, t2, t3, t4, t5, t6, t7, vPlotColor, t8);
 ```
 
 #### Text Rendering (DebugDisplayUnit.pas:2043-2055)
@@ -1172,25 +1200,24 @@ key_text:  // TEXT {size {style {angle}}} 'string'
   AngleTextOut(x, y, string, style, angle);
 ```
 
-**Styles** (bitwise encoding):
+**Styles** (bitwise encoding, from `AngleTextOut`, `DebugDisplayUnit.pas:3483-3521`):
 ```
-Bits 0-3: Font style
-  0: Normal
-  1: Bold
-  2: Italic
-  4: Underline
-  8: Strikeout
+Bits 0-1: Font weight index into (100, 400, 700, 900)   (3489, 3498)
+Bit 2:    Italic                                          (3499)
+Bit 3:    Underline                                       (3500)
+          There is no strikeout bit.
 
-Bits 4-5: Horizontal alignment
+Bits 4-5: Horizontal alignment (3507-3511)
   0/1: Center
-  2:   Left
-  3:   Right
+  2:   text starts at the point
+  3:   text ends at the point
 
-Bits 6-7: Vertical alignment
+Bits 6-7: Vertical alignment (3512-3516)
   0/1: Center
-  2:   Top
-  3:   Bottom
+  2:   TextOut is placed at y minus the text height (text sits above the point)
+  3:   TextOut is placed at y (text sits below the point)
 ```
+The Top/Bottom naming of values 2 and 3 was not checked against the screen coordinate flip, so the placement is described rather than named.
 
 #### Bitmap Layers (DebugDisplayUnit.pas:2056-2089)
 
@@ -1199,7 +1226,8 @@ Bits 6-7: Vertical alignment
 key_layer:  // LAYER layer 'filename.bmp'
   PlotBitmap[layer - 1].LoadFromFile(filename);
 ```
-- Loads BMP file into layer 1-8
+- Loads a BMP file into layer 1-8 (`plot_layermax = 8`, line 222)
+- The file must exist and end in `.bmp`, otherwise the directive stops processing (2060)
 - Layers persist across updates
 
 **CROP** (lines 2063-2089):
@@ -1211,7 +1239,7 @@ key_crop:   // CROP layer {left top width height {x y}}
 - Copies rectangular region from layer to main bitmap
 - AUTO mode: copies entire layer
 
-### 11.3 SmoothShape Method (DebugDisplayUnit.pas:3582-3735)
+### 11.3 SmoothShape Method (DebugDisplayUnit.pas:3590-3744)
 
 **Purpose**: Draw anti-aliased rectangle/oval with optional frame
 
@@ -1235,12 +1263,12 @@ procedure TDebugDisplayForm.SmoothShape(xc, yc,           // Center position
 
 **Rendering Algorithm**:
 
-1. **Setup** (lines 3597-3606):
+1. **Setup**:
    - Validate parameters
    - Call `SmoothFillSetup(xs, color)` to prepare color buffer
    - Determine if solid or frame, rectangle or oval
 
-2. **Rectangle Fast Path** (lines 3611-3628):
+2. **Rectangle Fast Path** (the pseudocode below is a sketch, not a transcription):
    ```pascal
    if rectangle then
    begin
@@ -1256,7 +1284,7 @@ procedure TDebugDisplayForm.SmoothShape(xc, yc,           // Center position
    end;
    ```
 
-3. **Oval Rendering** (lines 3629-3735):
+3. **Oval Rendering**:
    - Compute lookup tables for rounded corners (using sin/arccos)
    - Draw flat sections (top/bottom/left/right strips)
    - Draw 4 rounded corners with anti-aliasing
@@ -1313,7 +1341,7 @@ SPRITEDEF id xsize ysize pixels... colors...
 - `xsize`: Width (1-32)
 - `ysize`: Height (1-32)
 - `pixels`: xsize×ysize pixel values (0-255)
-- `colors`: 256 RGB24 palette entries
+- `colors`: 256 palette entries read raw with `KeyVal`; bits 24-31 are the alpha (see "Color Alpha" below), so they are ARGB32 values, not RGB24
 
 **Processing**:
 ```pascal
@@ -1355,7 +1383,7 @@ SPRITE id {orientation {scale {opacity}}}
 - `id`: Sprite index (0-255)
 - `orientation`: Rotation/flip (0-7, default 0)
 - `scale`: Size multiplier (1-64, default 1)
-- `opacity`: Alpha (0-255, default 255)
+- `opacity`: Alpha (0-255, default is the current `OPACITY` value, which starts at 255 - lines 1879, 2108)
 
 **Orientation Modes**:
 ```
@@ -1405,22 +1433,17 @@ color = $00RRGGBB    // Alpha = 0x00 (invisible)
 
 ### 13.1 Pixel Throughput
 
+**NOTE:** *We have not measured pixel throughput for either mode, so this page gives no pixels-per-second or frame-time figures. The structure below is what the source shows.*
+
 **Normal Mode (PlotPixel)**:
-- **Direct scanline write**: ~10 million pixels/second
-- Memory bandwidth limited (3 bytes/pixel write)
-- No overhead (no function calls after TranslateColor)
+- `TranslateColor`, then three byte stores through the cached scanline pointer (`PlotPixel`, 3433-3444)
+- No canvas call per pixel
 
 **Sparse Mode (SmoothShape)**:
-- **Anti-aliased rendering**: ~100,000 pixels/second
-- Each logical pixel → 2 SmoothShape calls + blending
-- CPU-intensive (floating-point, alpha blending)
+- Each logical pixel makes two `SmoothShape` calls (the grid cell, then the 75 percent data fill; `BITMAP_Update`, 2472-2478)
+- Each call goes through the anti-aliased fill path, so cost grows with `DOTSIZE` squared
 
-**Comparison**:
-```
-320×240 bitmap (76,800 pixels):
-  Normal mode:  ~7.7 ms per frame  (130 FPS max)
-  Sparse mode:  ~768 ms per frame  (1.3 FPS max)
-```
+Both modes call `RateCycle` per pixel and repaint the screen only when it fires (2480).
 
 ### 13.2 Memory Usage
 
@@ -1453,33 +1476,17 @@ BitmapLine: 2048 pointers × 4/8 bytes = 8-16 KB
 
 ### 13.3 Serial Bandwidth
 
-**Uncompressed** (RGB24):
-```
-320×240 × 3 bytes × 30 FPS = 6.9 MB/sec
-Serial port (2 Mbaud): ~200 KB/sec
-Conclusion: Cannot stream full-color video
-```
+The host's default baud rate is 2,000,000 (`DefaultBaud`, `SerialUnit.pas:49`). At 10 bits on the wire per byte (8N1) that is at most 200,000 bytes per second, before any message overhead.
 
-**Compressed** (LUT4):
-```
-320×240 × 0.5 bytes × 30 FPS = 1.15 MB/sec
-Still exceeds serial bandwidth
-```
+**Pixel counts per frame** (arithmetic only):
 
-**Practical Frame Rates**:
-```
-RGB24 (3 bytes/pixel):
-  64×64:   3 KB/frame  → 66 FPS
-  128×128: 49 KB/frame → 4 FPS
-  320×240: 225 KB/frame → 0.9 FPS
+| Frame | Pixels | Packed `LONGS_8BIT` (1 byte of payload per pixel) | Packed `LONGS_4BIT` (0.5 byte per pixel) |
+|---|---|---|---|
+| 64×64 | 4,096 | 4,096 bytes | 2,048 bytes |
+| 128×128 | 16,384 | 16,384 bytes | 8,192 bytes |
+| 320×240 | 76,800 | 76,800 bytes | 38,400 bytes |
 
-LUT4 (0.5 bytes/pixel):
-  64×64:   2 KB/frame  → 100 FPS (achievable)
-  128×128: 8 KB/frame  → 25 FPS
-  320×240: 38 KB/frame → 5 FPS
-```
-
-**Recommendation**: Use LUT/LUMA modes for higher frame rates
+**NOTE:** *Pixel values reach the host as decimal numbers inside the DEBUG message text, so the bytes on the wire per pixel are larger than the payload figures above. We have not measured achievable frame rates. The packed modes exist to send fewer numbers per pixel.*
 
 ---
 
@@ -1503,7 +1510,7 @@ key_lut1..key_rgb24:
 BITMAP `0 rgb24 $FF0000,$00FF00,$0000FF lut4 0,1,2,3
 ```
 - First 3 pixels: RGB24 (red, green, blue)
-- Next 4 pixels: LUT4 (indices 0,1,2,3 → undefined colors!)
+- Next 4 pixels: LUT4 (indices 0,1,2,3 → all black unless `LUTCOLORS` was given, since `vLut[]` starts zeroed)
 
 ### 14.2 Trace Mode Switching
 
@@ -1580,10 +1587,10 @@ key_dotsize:
 ClientWidth  := vWidth * vDotSize;
 ClientHeight := vHeight * vDotSizeY;
 ```
-- Can create very large windows (256×256 × 256 = 65,536 pixels wide!)
+- Can create very large windows (`vWidth` 256 × `DOTSIZE` 256 = 65,536 pixels wide)
 - May exceed screen dimensions
 
-**Recommendation**: Keep `vDotSize × max(vWidth, vHeight) < 2048`
+**Recommendation**: Keep `vHeight × vDotSizeY` at or below 2048 in sparse mode. `BitmapLine` has `SmoothFillMax` = 2048 entries (line 258), and `SetSize` fills one entry per bitmap row, which is `vHeight × vDotSizeY` rows when sparse is active (2967).
 
 ---
 
@@ -1603,7 +1610,7 @@ ClientHeight := vHeight * vDotSizeY;
 **With SPECTRO** (dis_spectro = 4):
 - Same scaling system (`vDotSize`, `vDotSizeY`)
 - Same color modes
-- Different trace behavior (SPECTRO always scrolls)
+- Different trace default: SPECTRO starts with `vTrace := $F` (scrolling) and a luma8x color mode (`SPECTRO_Configure`, 1724-1725); its `TRACE` directive can still change it. SPECTRO limits `DOTSIZE` to 1..16 where BITMAP allows 1..256.
 
 **With PLOT** (dis_plot = 5):
 - Shared sprite system
@@ -1636,7 +1643,7 @@ BITMAP `0 set 50 75 $FF0000 set 100 150 $00FF00
 ```
 - Pixel at (50,75) = red
 - Pixel at (100,150) = green
-- No trace advancement
+- `SET` only moves the cursor and cancels scrolling. After each pixel `StepTrace` still advances the cursor as usual (2481), so the next `SET` repositions it again.
 
 **Use Case**: Random-access pixel writes (not streaming)
 
@@ -1671,14 +1678,13 @@ BITMAP `0 lutcolors $000000,$001100,...,$00FF00         // Change to green gradi
 ```
 
 **Effect**:
-- Image pixels unchanged
-- Colors reinterpreted via new palette
-- Instant color shift (no redraw needed)
+- Pixels already drawn do **not** change: `PlotPixel` translates each pixel to RGB24 through `vLut[]` when it is plotted (3438) and stores the result in the bitmap (3441-3443)
+- Only pixels drawn after the `LUTCOLORS` directive use the new palette
+- Changing the palette does not recolor the existing image; the image must be drawn again
 
 **Use Cases**:
-- Palette cycling effects
-- False-color mapping
-- Night mode toggle
+- Switching the palette between frames
+- False-color mapping of the next frame
 
 ### 16.4 Multi-Resolution Display
 
@@ -1714,7 +1720,7 @@ bitmap_hmax = SmoothFillMax = 2048
 
 **Maximum**: 2048×2048 = 4,194,304 pixels = 12 MB (×2 for double buffer = 24 MB)
 
-**Practical Limit**: Memory allocation fails above ~1024×1024 on some systems
+**NOTE:** *An earlier draft claimed allocation fails above about 1024×1024 on some systems. We have no source or measurement behind that, so it is removed.*
 
 ### 17.2 Sparse Mode Limits
 
@@ -1745,7 +1751,7 @@ SpriteMaxY  = 32      // 32 pixels tall
 
 **LUT Modes**: Require palette definition
 ```
-BITMAP `0 lut4        // LUT undefined! Colors = garbage
+BITMAP `0 lut4        // no LUTCOLORS yet: vLut[] is all zero, so every pixel is black
 BITMAP `0 lut4 lutcolors $000000,$111111,...,$FFFFFF    // Correct
 ```
 
@@ -1802,11 +1808,11 @@ BITMAP `0 lut4 0,1,2,3 rgb24 $FF0000,$00FF00,$0000FF
 - Direct pixel data
 
 **Shared**:
-- Same color modes
-- Same sparse pixel system
-- Same scaling (vDotSize, vDotSizeY)
+- `TranslateColor`, but SPECTRO accepts only `LUMA8`/`LUMA8W`/`LUMA8X` and `HSV16`/`HSV16W`/`HSV16X` (`SPECTRO_Configure`, 1767); BITMAP accepts all 19
+- Scaling variables `vDotSize`, `vDotSizeY` (SPECTRO limits them to 1..16)
+- `SetTrace`, `StepTrace` and `ScrollBitmap`
 
-**Code Overlap**: ~60% (color translation, scaling, trace)
+**Not shared**: SPECTRO has no `SPARSE` directive, so the sparse pixel system is BITMAP's alone among the two.
 
 ### 18.2 vs. PLOT (dis_plot = 5)
 
@@ -1827,7 +1833,7 @@ BITMAP `0 lut4 0,1,2,3 rgb24 $FF0000,$00FF00,$0000FF
 - Same sprite arrays
 - Same rendering (SmoothShape, SmoothLine)
 
-**Code Overlap**: ~40% (rendering primitives)
+**Shared code**: `SmoothShape`, `SmoothLine` and `TranslateColor` (we have not counted the overlap).
 
 ### 18.3 vs. TERM (dis_term = 6)
 
@@ -1835,7 +1841,7 @@ BITMAP `0 lut4 0,1,2,3 rgb24 $FF0000,$00FF00,$0000FF
 - Text-only display
 - Character grid
 - ASCII rendering
-- ANSI color codes
+- No ANSI escape handling (none appears in `DebugDisplayUnit.pas`)
 
 **BITMAP**:
 - Pixel-based display
@@ -1887,6 +1893,8 @@ DebugDisplayLimit = 1100;  // 1k data elements + commands
 ```pascal
 const
   ele_end   = 0;    // End of message
+  ele_dis   = 1;    // (DebugDisplayUnit.pas:15-20; ele_dis and ele_nam are not used by the window code)
+  ele_nam   = 2;
   ele_key   = 3;    // Keyword/command
   ele_num   = 4;    // Numeric value
   ele_str   = 5;    // String (PChar pointer)
@@ -1896,8 +1904,10 @@ const
 
 **Propeller 2 Command**:
 ```spin2
-debug(`BITMAP SIZE 320 240 TRACE 8 LUT8 LONGS_1BIT DOTSIZE 2)
+debug(`BITMAP MyBitmap SIZE 320 240 TRACE 8 LUT8 LONGS_1BIT DOTSIZE 2)
 ```
+
+**NOTE:** *The window reads its first two elements (type and name) before `BITMAP_Configure` starts (`ptr := 2`), so a name is required. The Spin2 statement syntax is shown for illustration. `P2ParseDebugString` is external and the element lists below are not re-derived.*
 
 **Parsed as**:
 ```
@@ -1917,7 +1927,7 @@ debug(`BITMAP SIZE 320 240 TRACE 8 LUT8 LONGS_1BIT DOTSIZE 2)
 ```spin2
 ' Send 32 1-bit pixels packed into one long
 packed := %11110000_10101010_11001100_00001111
-debug(`BITMAP `UDEC_(packed))
+debug(`MyBitmap `UDEC_(packed))
 ```
 
 **Parsed as**:
@@ -2018,7 +2028,7 @@ Total: 450 KB for both bitmaps
 
 ### 21.2 Canvas Display Scaling
 
-`BitmapToCanvas` always uses `StretchDraw` for BITMAP (and also for SPECTRO and PLOT), regardless of sparse mode. Normal mode: `vClientWidth = vWidth`, `vClientHeight = vHeight`, so the stretch is 1:1. Sparse mode: `vClientWidth = vWidth * vDotSize`, `vClientHeight = vHeight * vDotSizeY`, so the bitmap is scaled up (lines 3522–3530):
+`BitmapToCanvas` always uses `StretchDraw` for BITMAP (and also for SPECTRO and PLOT), regardless of sparse mode. `vClientWidth` is always `vWidth * vDotSize` and `vClientHeight` is `vHeight * vDotSizeY` (`SetSize`, 2936-2937). With the default dot size of 1 the stretch is 1:1. With `DOTSIZE` above 1 and no active sparse mode, the small `vWidth × vHeight` bitmap is stretched up to the client area. In active sparse mode the bitmap is already client-sized, so the stretch is 1:1 again (lines 3522–3530):
 
 ```pascal
 procedure TDebugDisplayForm.BitmapToCanvas(Level: integer);
@@ -2032,7 +2042,7 @@ begin
 end;
 ```
 
-**Effect in sparse mode**: 64×64 logical bitmap stretched to `64*vDotSize × 64*vDotSizeY` physical pixels. The `SmoothShape` grid is drawn directly into `Bitmap[0]` at physical coordinates before the copy, so the grid lines are part of the bitmap data, not overlaid by the stretch.
+**Effect in sparse mode**: a 64×64 logical window with `DOTSIZE 8` has a 512×512 bitmap. The `SmoothShape` grid is drawn directly into `Bitmap[0]` at physical coordinates, so the grid lines are part of the bitmap data, not something the stretch adds.
 
 ### 21.3 BitmapToCanvas Operation
 
@@ -2076,10 +2086,10 @@ end;
 
 **BITMAP-Specific Modes** (grouped by whether `KeyColorMode` consumes a tint token, 2785–2804):
 - **Consume a tint token:**
-  - **LUMA8/8W/8X**: Luminance with color tint — tint is a `key_orange..key_gray` color keyword **or** a number (a non-color keyword is pushed back via `Dec(ptr)` and re-parsed as the next directive).
-  - **HSV8/8W/8X, HSV16/16W/16X**: Hue-saturation-value — tint is a **number only** (`vColorTune` hue shift).
+  - **LUMA8/8W/8X**: Luminance with color tint - tint is a `key_orange..key_gray` color keyword **or** a number (a non-color keyword is pushed back via `Dec(ptr)` and re-parsed as the next directive).
+  - **HSV8/8W/8X, HSV16/16W/16X**: Hue-saturation-value - tint is a **number only** (`vColorTune` hue shift).
 - **Consume NO tint token:**
-  - **RGBI8/8W/8X**: RGB + intensity — the color selector comes from the pixel's own upper 3 bits (`p shr 5 and 7`), not a tint.
+  - **RGBI8/8W/8X**: RGB + intensity - the color selector comes from the pixel's own upper 3 bits (`p shr 5 and 7`), not a tint.
   - **LUT1/2/4/8**: Palette lookup (2–256 colors).
   - **RGB8/16/24**: Direct RGB.
 
@@ -2089,7 +2099,7 @@ p := vLut[p and $FF];    // Index into 256-color palette
 ```
 
 **Color constants**: BITMAP has **no fixed channel/trace palette** (the
-`DefaultScopeColors` table does not apply) — every pixel color is produced by
+`DefaultScopeColors` table does not apply) - every pixel color is produced by
 `TranslateColor` from the active color mode/LUT. The only fixed color constants are
 the **background** values returned by `GetBackground` (`DebugDisplayUnit.pas`
 3180–3205), selected by color mode:
@@ -2114,15 +2124,15 @@ BYTES_4BIT:  2 pixels/byte (4-bit per pixel)
 
 **SetPack/UnPack**: Same as FFT (shared code).
 
-**Bandwidth Savings**: 32× reduction with LONGS_1BIT.
+**Packing effect**: with `LONGS_1BIT` one transmitted number carries 32 pixels, so 32 times fewer numbers are sent for the same pixel count.
 
 ### 22.3 Trace System
 
 **StepTrace Function**: Advances (vPixelX, vPixelY) based on vTrace mode.
 
-**8 Directions**: Left/right-to-right, top/bottom-to-top, with/without scrolling.
+**8 Patterns**: four start corners with the fast axis horizontal or vertical (section 7), each with or without scrolling.
 
-**Shared**: Used by BITMAP, SPECTRO, PLOT (not SCOPE/FFT/LOGIC).
+**Shared**: `StepTrace` is called only by BITMAP (line 2481) and SPECTRO (line 1855).
 
 ### 22.4 ScrollBitmap Function
 
@@ -2132,7 +2142,7 @@ Canvas.CopyRect(dst, Canvas, src);    // Shift pixels
 Canvas.FillRect(exposed_area);        // Clear new area
 ```
 
-**Shared**: BITMAP, SPECTRO (for waterfall effect).
+**Shared**: BITMAP (`SCROLL`, 2442) and, through `StepTrace`, BITMAP and SPECTRO.
 
 ---
 
@@ -2176,16 +2186,14 @@ while NextKey do
   end;
 ```
 
-**5. Bitmap Sizing**:
+**5. Bitmap Sizing** (the bitmap widths and heights are set inside `SetSize`, section 3.2):
 ```pascal
-Bitmap[0].Width := vWidth;
-Bitmap[0].Height := vHeight;
 SetSize(0, 0, 0, 0);
 SetTrace(vTrace, vRate = 0);    // ModifyRate = (no RATE given); see §3.2
 if vRate = -1 then vRate := vWidth * vHeight;
 ```
 
-> **Note:** in the configure path `ModifyRate` is the boolean `vRate = 0` (line 2412) — true only when no `RATE` directive was supplied — **not** the literal `True`. (The mid-stream `TRACE` handler does pass `True`, line 2430.)
+> **Note:** in the configure path `ModifyRate` is the boolean `vRate = 0` (line 2412) - true only when no `RATE` directive was supplied - **not** the literal `True`. (The mid-stream `TRACE` handler does pass `True`, line 2430.)
 
 **6. Ready**: Window displayed, trace at initial position, waiting for pixels.
 
@@ -2210,41 +2218,41 @@ This section pins the exact numeric semantics a TypeScript port must reproduce. 
 
 ### 24.1 Receiving field types and bounding
 
-- Every receiving field is a **signed 32-bit Delphi `integer`** (`val`, all `v*` state — see field declarations, e.g. `val` at line 358). Arithmetic **wraps** modulo 2³² with two's-complement sign; a port must mask/sign-extend to 32 bits, not use JS doubles.
-- **`vTrace` / `vRate` are stored raw via `KeyVal` (unclamped)** — `KeyVal` (2694–2698) just copies `val`, with no `Within` clamp (contrast `KeyValWithin`, 2706–2710, which applies `Within`). The raw value is bounded only later:
+- Every receiving field is a **signed 32-bit Delphi `integer`** (`val`, all `v*` state - see field declarations, e.g. `val` at line 358). Arithmetic **wraps** modulo 2³² with two's-complement sign; a port must mask/sign-extend to 32 bits, not use JS doubles.
+- **`vTrace` / `vRate` are stored raw via `KeyVal` (unclamped)** - `KeyVal` (2694–2698) just copies `val`, with no `Within` clamp (contrast `KeyValWithin`, 2706–2710, which applies `Within`). The raw value is bounded only later:
   - `vTrace` is masked at use: `SetTrace` does `vTrace := Path and $F` (2979), so only the low 4 bits matter.
   - `vRate` is special-cased: `−1 ⇒ vWidth × vHeight` after configure (2413); otherwise used as-is by `RateCycle`.
-- **`SCROLL` bounds are signed**: `KeyValWithin(x, −vWidth, vWidth)` and `(y, −vHeight, vHeight)` (2440–2441) — negative values are legal and meaningful (scroll left/up).
+- **`SCROLL` bounds are signed**: `KeyValWithin(x, −vWidth, vWidth)` and `(y, −vHeight, vHeight)` (2440–2441) - negative values are legal and meaningful (scroll left/up).
 - **`SET` bounds** are `0..vWidth−1` / `0..vHeight−1` (2436–2437), unsigned.
 
 ### 24.2 Parity notes (exact arithmetic to mirror)
 
 - **`shr` is a *logical* shift** in the sparse-center math: `vDotSize shr 1`, `vDotSizeY shr 1` (center), `vDotSize shr 2`, `vDotSizeY shr 2` (inner-fill inset), lines 2470–2476. Port with `>>>`, not `>>`.
-- **`UnPack` (4166–4171)**: `v shr vPackShift` is **logical** (`>>>`), but sign-extension is **signed** — when `vPackSignx` and the top extracted bit (bit `vPackShift−1`) is set, it does `Result := Result or ($FFFFFFFF xor vPackMask)` (4170). A port must reproduce the sign-extend-from-`vPackShift−1` behavior, then keep the result as a signed 32-bit value.
+- **`UnPack` (4166–4171)**: `v shr vPackShift` is **logical** (`>>>`), but sign-extension is **signed** - when `vPackSignx` and the top extracted bit (bit `vPackShift−1`) is set, it does `Result := Result or ($FFFFFFFF xor vPackMask)` (4170). A port must reproduce the sign-extend-from-`vPackShift−1` behavior, then keep the result as a signed 32-bit value.
 - **`NewPack` ALT swizzle (4158–4164)**: the bit-pair/nibble swap uses **logical** shifts (`shr`/`shl` with `$55555555`/`$AAAAAAAA`, etc.). Logical-shift in the port.
-- **`PolarColors` table build (3215–3227)** uses Delphi **`Round` (banker's rounding — round-half-to-even)**, not `Math.round` (round-half-up). The two differ on exact `.5` cases; use a banker's-round implementation to match the generated hue→RGB table.
-- **`RateCycle` (3079–3088)** uses an exact equality test `vRateCount = vRate`. If `vRate` is negative or zero, the counter (incremented by 1 each pixel) never equals it until the counter **wraps** through 2³¹/2³² — i.e. the auto-refresh effectively never fires for a non-positive rate until 32-bit wrap. Port the comparison as exact `===` on wrapped 32-bit values, not `>=`.
+- **`PolarColors` table build (3215–3227)** uses Delphi **`Round` (banker's rounding - round-half-to-even)**, not `Math.round` (round-half-up). The two differ on exact `.5` cases; use a banker's-round implementation to match the generated hue→RGB table.
+- **`RateCycle` (3079–3088)** uses an exact equality test `vRateCount = vRate`. If `vRate` is negative or zero, the counter (incremented by 1 each pixel) never equals it until the counter **wraps** through 2³¹/2³² - i.e. the auto-refresh effectively never fires for a non-positive rate until 32-bit wrap. Port the comparison as exact `===` on wrapped 32-bit values, not `>=`.
 
 ### 24.3 Control-flow / edge facts (silent drops)
 
-- **Stray `STRING` aborts the whole update message.** `BITMAP_Update`'s loop begins `if NextStr then Break;` (2422). `Break` exits the entire `while not NextEnd` loop, so a string mid-stream **silently drops all remaining commands and pixels** in that message — not just the string.
-- **`KeyPack` loses a trailing non-modifier key.** `KeyPack` (2817–2832) peeks the next element with `NextKey`; if it is **not** `key_alt`/`key_signed`, that key is **consumed and lost** — there is **no `Dec(ptr)` push-back** (unlike `KeyColorMode`'s LUMA path at 2794 and the `KeyIs`-style handlers). A keyword directly following a pack keyword is silently swallowed.
+- **Stray `STRING` aborts the whole update message.** `BITMAP_Update`'s loop begins `if NextStr then Break;` (2422). `Break` exits the entire `while not NextEnd` loop, so a string mid-stream **silently drops all remaining commands and pixels** in that message - not just the string.
+- **`KeyPack` loses a trailing non-modifier key.** `KeyPack` (2817–2832) peeks the next element with `NextKey`; if it is **not** `key_alt`/`key_signed`, that key is **consumed and lost** - there is **no `Dec(ptr)` push-back** (unlike `KeyColorMode`'s LUMA path at 2794 and the `KeyIs`-style handlers). A keyword directly following a pack keyword is silently swallowed.
 - **Mid-stream `TRACE` only acts `if NextNum`** (2430): `key_trace: if NextNum then SetTrace(val, True);`. With no following number the directive is a no-op (and `SetTrace` here passes `ModifyRate = True`, so it *does* recompute `vRate`).
-- **`SET` cancels scroll via `and 7`** (2435): `vTrace := vTrace and 7` clears **bit 3** (scroll-enable) while keeping the scan pattern — distinct from the configure path's `SetTrace`, which preserves the scroll bit via `vTrace := Path and $F` (2979).
+- **`SET` cancels scroll via `and 7`** (2435): `vTrace := vTrace and 7` clears **bit 3** (scroll-enable) while keeping the scan pattern - distinct from the configure path's `SetTrace`, which preserves the scroll bit via `vTrace := Path and $F` (2979).
 
 ---
 
 ## Conclusion
 
-The BITMAP window implementation in DebugDisplayUnit.pas represents a highly versatile pixel-based visualization system with the following characteristics:
+The BITMAP window implementation in DebugDisplayUnit.pas is a pixel-based display with the following characteristics:
 
 ### Strengths:
-1. **19 Color Modes**: Comprehensive palette/color format support (LUT, LUMA, HSV, RGB)
+1. **19 Color Modes**: palette and color format support (LUT, LUMA, RGBI, HSV, RGB)
 2. **8 Trace Patterns**: Flexible scan modes with optional scrolling
 3. **Sparse Pixel Mode**: Magnified display with grid (ideal for retro graphics)
 4. **Packed Data**: Bandwidth optimization for low-resolution displays
 5. **Runtime Configuration**: Change modes, palettes, trace patterns mid-stream
-6. **Direct Memory Access**: Fast scanline writes for maximum throughput
+6. **Direct Scanline Writes**: normal-mode pixels are stored through cached scanline pointers
 7. **Double Buffering**: Flicker-free display updates
 8. **Integration**: Shares infrastructure with SPECTRO and PLOT
 
@@ -2255,11 +2263,11 @@ The BITMAP window implementation in DebugDisplayUnit.pas represents a highly ver
 - **Compatibility**: Designed for P2 microcontroller debug/visualization workflows
 
 ### Technical Highlights:
-- **PlotPixel**: ~10M pixels/sec (direct memory write)
+- **PlotPixel**: three byte stores per pixel (3433-3444)
 - **TranslateColor**: Comprehensive color space conversions
 - **StepTrace**: 8 scan patterns with wrap/scroll behavior
 - **SmoothShape**: Anti-aliased rounded rectangles for sparse mode
-- **ScrollBitmap**: Efficient bitmap shifting
+- **ScrollBitmap**: shifts the bitmap with one `CopyRect` and fills the vacated strips (3446-3481)
 
 ### Typical Use Cases:
 1. **Image Display**: Show camera, sensor, or processed image data
@@ -2268,14 +2276,12 @@ The BITMAP window implementation in DebugDisplayUnit.pas represents a highly ver
 4. **False-Color Mapping**: Sensor data with custom color modes
 5. **LED Matrix Simulation**: Sparse pixel display with grid
 
-The implementation demonstrates careful attention to both performance (direct scanline access, packed data) and flexibility (19 color modes, 8 trace patterns, runtime configuration). It serves as a robust tool for embedded systems visualization on the Propeller 2 platform.
-
 ---
 
 ## References
 
 ### Source Files:
-- **DebugDisplayUnit.pas**: Main implementation (6000+ lines)
+- **DebugDisplayUnit.pas**: Main implementation (4263 lines in `REF-V52A`)
 - **DebugUnit.pas**: Display management and command routing
 - **SerialUnit.pas**: Serial communication and buffering
 - **GlobalUnit.pas**: Global types and variables
@@ -2284,7 +2290,7 @@ The implementation demonstrates careful attention to both performance (direct sc
 - **TranslateColor**: Multi-mode color space conversion
 - **StepTrace**: 8 scan patterns with wrap/scroll
 - **SmoothShape**: Anti-aliased rounded rectangle rendering
-- **ScrollBitmap**: Efficient bitmap shifting
+- **ScrollBitmap**: shifts the bitmap with one `CopyRect` and fills the vacated strips (3446-3481)
 
 ### Related Displays:
 - **SPECTRO**: Scrolling waterfall (shares color modes, scaling)
@@ -2292,6 +2298,39 @@ The implementation demonstrates careful attention to both performance (direct sc
 - **SCOPE**: Analog waveforms (shares sample buffer structure)
 - **TERM**: Text display (no overlap)
 
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
+
 ---
 
-**End of Document**
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

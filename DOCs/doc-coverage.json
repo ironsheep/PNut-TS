@@ -554,63 +554,63 @@
       "covers": [
         "debug"
       ],
-      "verified": "1.55.0"
+      "verified": "1.55.13"
     },
     "DOCs/internals/theory-of-operations/FFT_Theory_of_Operations.md": {
       "class": "governed",
       "covers": [
         "debug"
       ],
-      "verified": "1.55.0"
+      "verified": "1.55.13"
     },
     "DOCs/internals/theory-of-operations/LOGIC_Theory_of_Operations.md": {
       "class": "governed",
       "covers": [
         "debug"
       ],
-      "verified": "1.55.0"
+      "verified": "1.55.13"
     },
     "DOCs/internals/theory-of-operations/MIDI_Theory_of_Operations.md": {
       "class": "governed",
       "covers": [
         "debug"
       ],
-      "verified": "1.55.0"
+      "verified": "1.55.13"
     },
     "DOCs/internals/theory-of-operations/PLOT_Theory_of_Operations.md": {
       "class": "governed",
       "covers": [
         "debug"
       ],
-      "verified": "1.55.0"
+      "verified": "1.55.13"
     },
     "DOCs/internals/theory-of-operations/SCOPE_Theory_of_Operations.md": {
       "class": "governed",
       "covers": [
         "debug"
       ],
-      "verified": "1.55.0"
+      "verified": "1.55.13"
     },
     "DOCs/internals/theory-of-operations/SCOPE_XY_Theory_of_Operations.md": {
       "class": "governed",
       "covers": [
         "debug"
       ],
-      "verified": "1.55.0"
+      "verified": "1.55.13"
     },
     "DOCs/internals/theory-of-operations/SPECTRO_Theory_of_Operations.md": {
       "class": "governed",
       "covers": [
         "debug"
       ],
-      "verified": "1.55.0"
+      "verified": "1.55.13"
     },
     "DOCs/internals/theory-of-operations/TERM_Theory_of_Operations.md": {
       "class": "governed",
       "covers": [
         "debug"
       ],
-      "verified": "1.55.0"
+      "verified": "1.55.13"
     },
     "DOCs/Regression-Test-Coverage-Report.md": {
       "class": "process",

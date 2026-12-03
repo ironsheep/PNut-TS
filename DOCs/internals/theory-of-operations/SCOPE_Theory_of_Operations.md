@@ -1,39 +1,59 @@
-# SCOPE Display Window - Theory of Operations
+# PNut-TS - SCOPE Display Window Theory of Operations
+A joint project between Chip Gracey and Stephen M Moraco.
 
-**Current as of**: PNut v55 for Propeller 2
-**Directive coverage verified**: 2026-06-01 against `DebugDisplayUnit.pas` (v55)
-**Companion**: [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) — cross-window config/display/keyboard/mouse reference
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how the DEBUG **SCOPE** window turns packed sample values into traces: the channel definitions, the sample buffer, auto-ranging, the trigger, and the draw. Every claim cites the line in `REF-V52A/DebugDisplayUnit.pas` (v55) it comes from.
+
+**Current as of**: PNut v55 for Propeller 2<br>
+**Directive coverage verified**: 2026-06-01 against `DebugDisplayUnit.pas` (v55); line citations and worked numbers re-checked 2026-12-03
 
 ## Table of Contents
 
-1. [Introduction](#1-introduction)
-2. [Architecture Overview](#2-architecture-overview)
-3. [Display Type and Constants](#3-display-type-and-constants)
-4. [Data Structures](#4-data-structures)
-5. [Configuration and Initialization](#5-configuration-and-initialization)
-6. [Channel Configuration](#6-channel-configuration)
-7. [Auto-Ranging System](#7-auto-ranging-system)
-8. [Sample Processing](#8-sample-processing)
-9. [Trigger System](#9-trigger-system)
-10. [Rendering Pipeline](#10-rendering-pipeline)
-11. [Scaling and Positioning](#11-scaling-and-positioning)
-12. [User Commands](#12-user-commands)
-13. [Performance Characteristics](#13-performance-characteristics)
-14. [Comparison with Other Display Types](#14-comparison-with-other-display-types)
-15. [Usage Examples](#15-usage-examples)
-16. [Implementation Details](#16-implementation-details)
-17. [Element Array Protocol Specification](#17-element-array-protocol-specification)
-18. [Buffer Management and Timing](#18-buffer-management-and-timing)
-19. [Bitmap System and Double-Buffering](#19-bitmap-system-and-double-buffering)
-20. [Shared Infrastructure](#20-shared-infrastructure)
-21. [Initialization Lifecycle](#21-initialization-lifecycle)
-22. [Summary](#22-summary)
+On this Page:
+
+- [Introduction](#1-introduction) - what SCOPE shows, and the key routines
+- [Architecture Overview](#2-architecture-overview) - the data path from the P2 to the canvas
+- [Display Type and Constants](#3-display-type-and-constants) - `dis_scope`, buffer and size constants
+- [Data Structures](#4-data-structures) - sample buffer, channel arrays, trigger state, receiving types
+- [Directive Reference (v55-verified)](#directive-reference-v55-verified) - configuration and update directives, keyboard and mouse
+- [Configuration and Initialization](#5-configuration-and-initialization) - `SCOPE_Configure`
+- [Channel Configuration](#6-channel-configuration) - the channel definition string
+- [Auto-Ranging System](#7-auto-ranging-system) - `SCOPE_Range`
+- [Sample Processing](#8-sample-processing) - set assembly and the circular buffer
+- [Trigger System](#9-trigger-system) - arm, fire, holdoff
+- [Rendering Pipeline](#10-rendering-pipeline) - `SCOPE_Draw`
+- [Scaling and Positioning](#11-scaling-and-positioning) - worked scale examples
+- [User Commands](#12-user-commands) - directive tables
+- [Performance Characteristics](#13-performance-characteristics) - memory, and what is not measured
+- [Comparison with Other Display Types](#14-comparison-with-other-display-types) - LOGIC, SCOPE_XY
+- [Usage Examples](#15-usage-examples) - Spin2 `debug()` examples
+- [Implementation Details](#16-implementation-details) - packing, fixed point
+- [Element Array Protocol Specification](#17-element-array-protocol-specification) - element streams
+- [Buffer Management and Timing](#18-buffer-management-and-timing) - one interleaved buffer
+- [Bitmap System and Double-Buffering](#19-bitmap-system-and-double-buffering) - bitmaps, trace rendering, grid
+- [Shared Infrastructure](#20-shared-infrastructure) - colors, packing, fixed point
+- [Initialization Lifecycle](#21-initialization-lifecycle) - create, configure, destroy
+- [Summary](#22-summary) - capabilities in one table
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) - cross-window config, display, keyboard and mouse reference
+- [Theory of Operations](../Theory-of-Operations.md) - the compile flow
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ---
 
 ## 1. Introduction
 
-The **SCOPE** display window is a multi-channel oscilloscope for the Propeller 2 (P2) microcontroller debug environment. It provides real-time visualization of analog signals with features similar to traditional oscilloscope hardware:
+The **SCOPE** display window is a multi-channel oscilloscope for the Propeller 2 (P2) microcontroller debug environment. It shows analog signals in real time, with features similar to oscilloscope hardware:
 
 - **Up to 8 analog channels** with independent configuration
 - **Automatic range detection** (auto-ranging) for each channel
@@ -45,7 +65,7 @@ The **SCOPE** display window is a multi-channel oscilloscope for the Propeller 2
 - **Anti-aliased trace rendering**
 - **Flexible data packing** (12 packing modes)
 
-The SCOPE window is ideal for monitoring sensor values, ADC readings, analog signals, and any continuous time-domain data.
+You use it for sensor values, ADC readings and other continuous time-domain data.
 
 **File Location**: `DebugDisplayUnit.pas`
 
@@ -77,7 +97,7 @@ The SCOPE window operates as part of the P2 debug display system:
 │            (Background Thread, 16MB RX Buffer)               │
 └────────────────────────┬────────────────────────────────────┘
                          │
-                         │ Element Array Parsing
+                         │ P2ParseDebugString
                          ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                       DebugUnit.pas                          │
@@ -110,6 +130,8 @@ The SCOPE window operates as part of the P2 debug display system:
 │              (Oscilloscope Visualization)                    │
 └─────────────────────────────────────────────────────────────┘
 ```
+
+**What the host source confirms about the diagram**: `SerialUnit.pas` runs a `TSerialThread` (10, 487) that fills a 16 MB ring buffer, `RxBuffSize = $1000000` (52). `DebugUnit.pas` reads bytes from it, collects a backtick display string up to a carriage return (205-221), and calls the external `P2ParseDebugString` (`GlobalUnit.pas:159`) to turn it into the element arrays. When `DebugDisplayType[0] = 1` it creates `TDebugDisplayForm.Create(Application)` (226). When it is 2 it calls `UpdateDisplay` on each target form (236). The serial link carries text, not element arrays. The `Windows VCL Canvas` and "Double-Buffered" boxes describe Windows behavior that was not checked.
 
 ### 2.2 Data Flow
 
@@ -275,7 +297,7 @@ begin
 end;
 ```
 
-**Source Locations**: Lines 304-310
+**Source Locations**: Lines 303-311
 
 ### 4.3 Trigger State Variables
 
@@ -316,10 +338,10 @@ slots back from newest (`t := Y_SampleBuff[(SamplePtr - vTriggerOffset - 1) and 
 line 1296) and so renders at horizontal position `k = vTriggerOffset`. Because the trace runs
 **oldest-at-left → newest-at-right** (`SCOPE_Draw`, lines 1355-1359), the offset maps to the
 edge **opposite** to the naive reading:
-- `0`: Trigger at **right** edge — tests the newest sample; the display shows the samples
+- `0`: Trigger at **right** edge - tests the newest sample; the display shows the samples
   leading **up to** the trigger (pre-trigger history)
 - `vSamples/2`: Trigger at center (default)
-- `vSamples-1`: Trigger at **left** edge — tests the oldest sample; the display shows what
+- `vSamples-1`: Trigger at **left** edge - tests the oldest sample; the display shows what
   happens **after** the trigger (post-trigger)
 
 **Default Initialization** (lines 1198-1203):
@@ -348,11 +370,11 @@ vIndex          : integer;       // Number of active channels
 
 ### 4.5 Receiving types & numeric parity (TS-port contract)
 
-Every value the window receives off the element stream arrives through `val: integer` (line 358) — a **signed 32-bit** quantity that wraps on overflow. A faithful TypeScript port must store these fields full-width and signed; it must not clamp or mask them to a narrower type.
+Every value the window receives off the element stream arrives through `val: integer` (line 358) - a **signed 32-bit** quantity that wraps on overflow. A faithful TypeScript port must store these fields full-width and signed; it must not clamp or mask them to a narrower type.
 
 **Receiving fields are signed 32-bit and stored verbatim:**
 
-- **`vGrid[]` is `int32`, NOT a byte.** It is written through `KeyVal` (`vGrid[vIndex-1]`, line 1230), which copies `val` **unclamped**. Only bits 0–3 are ever tested — and only at render time in `ClearBitmap` (`vGrid[i] and 1/2/4/8`, 3298–3322). A port must store the full 32-bit value, not `& 0xF`; the masking lives at the render test, not at storage.
+- **`vGrid[]` is `int32`, NOT a byte.** It is written through `KeyVal` (`vGrid[vIndex-1]`, line 1230), which copies `val` **unclamped**. Only bits 0–3 are ever tested - and only at render time in `ClearBitmap` (`vGrid[i] and 1/2/4/8`, 3298–3322). A port must store the full 32-bit value, not `& 0xF`; the masking lives at the render test, not at storage.
 - Channel **`vLow`/`vHigh`** default to the signed extremes **−$80000000 / $7FFFFFFF** (1192–1193).
 - **`vTall`/`vBase`/`vGrid`** and the **TRIGGER `arm`/`fire`** levels are all set via `KeyVal` (1228–1230, 1245–1246), i.e. **unclamped signed-32** (`KeyVal` just does `v := val`, 2694–2698).
 - The interleaved sample `val` itself is signed-32 (declared line 358; `Y_SampleBuff` is `array of integer`).
@@ -360,7 +382,7 @@ Every value the window receives off the element stream arrives through `val: int
 **Numeric parity hazards a port must replicate exactly:**
 
 - **Banker's rounding.** `SCOPE_Draw`'s `Round(...)` for the fixed-point `x`/`y` (lines 1358–1359) is Delphi `Round`, which is **round-half-to-even**. A TS port must **not** use `Math.round` (round-half-up); use a banker's-rounding helper.
-- **`div` truncates toward zero.** `vSamples div 2` (1202) and the auto-trigger `(high-low) div 3` / `div 2` (1292–1293) are integer division toward zero, not floor — these differ for negatives.
+- **`div` truncates toward zero.** `vSamples div 2` (1202) and the auto-trigger `(high-low) div 3` / `div 2` (1292–1293) are integer division toward zero, not floor - these differ for negatives.
 - **int64 widening to avoid 32-bit overflow.** The scale denominator `Abs(Int64(vHigh[j]) - Int64(vLow[j]))` (1352) widens both operands to **int64** before subtracting, so the span across the signed extremes (≈ $FFFFFFFF) does not overflow a 32-bit subtract. A port must perform this widening (e.g. `BigInt` or a 64-bit intermediate), not a wrapping 32-bit difference.
 - **UnPack: logical shift + signed sign-extension.** `UnPack` (4169–4170) advances the working value with a **logical** `shr vPackShift`, then, only when the SIGNED modifier is set (`vPackSignx`), sign-extends the extracted field by OR-ing in `$FFFFFFFF xor vPackMask` when its top bit is 1.
 
@@ -376,7 +398,7 @@ Accepted by `SCOPE_Configure` (lines 1151–1207). All directives are optional; 
 
 | Directive | Parameters | Range / default | Pascal lines |
 |---|---|---|---|
-| `TITLE` | `'string'` | — | 1163–1164 |
+| `TITLE` | `'string'` | - | 1163–1164 |
 | `POS` | `left top` | screen coords / cascaded | 1165–1166 |
 | `SIZE` | `width height` (pixels) | each int 32–2048 / 256×256 | 1167–1168 |
 | `SAMPLES` | `n` | int 16–2048 / 256 | 1169–1170 |
@@ -385,7 +407,7 @@ Accepted by `SCOPE_Configure` (lines 1151–1207). All directives are optional; 
 | `LINESIZE` | `n` | int 0–32 / 3¹ | 1175–1176 |
 | `TEXTSIZE` | `n` | int 6–200 / 10 (`FontSize`) | 1177–1178 |
 | `COLOR` | `back grid` | each: named color or RGB24 / black `$000000`, gray `$404040` | 1179–1181 |
-| `HIDEXY` | *(flag)* | — / shown | 1182–1183 |
+| `HIDEXY` | *(flag)* | - / shown | 1182–1183 |
 | `LONGS_1BIT`…`BYTES_4BIT` | *(packing mode)* | 12 modes / LONGS_1BIT | 1184–1185 |
 
 ¹ Post-configure default: if both `DOTSIZE` and `LINESIZE` are 0, `DOTSIZE` is forced to 1 (line 1188).
@@ -396,7 +418,7 @@ Accepted by `SCOPE_Update` (lines 1209–1337) on every subsequent message.
 
 | Directive | Parameters | Range / value-set / default | Pascal lines |
 |---|---|---|---|
-| *string* (channel def) | `'label' (AUTO \| lo hi) {tall} {base} {grid} {color}` | `label`: free string. `AUTO`: keyword flag → vAuto:=True. `lo`/`hi`: int32 (defaults −$80000000 / $7FFFFFFF). `tall`: int / vHeight. `base`: int / 0. `grid`: int / 0 (4-bit flag mask, **rendered** in `ClearBitmap` — see §4.2/§19.3). `color`: named or RGB24 / `DefaultScopeColors[i]`. `vIndex` saturates at 8 (`Channels`); a **9th** def does **not** advance the index, so it overwrites channel 8's slot [7] (label/range/color clobbered) rather than being ignored (1219–1220) | 1217–1231 |
+| *string* (channel def) | `'label' (AUTO \| lo hi) {tall} {base} {grid} {color}` | `label`: free string. `AUTO`: keyword flag → vAuto:=True. `lo`/`hi`: int32 (defaults −$80000000 / $7FFFFFFF). `tall`: int / vHeight. `base`: int / 0. `grid`: int / 0 (4-bit flag mask, **rendered** in `ClearBitmap` - see §4.2/§19.3). `color`: named or RGB24 / `DefaultScopeColors[i]`. `vIndex` saturates at 8 (`Channels`); a **9th** def does **not** advance the index, so it overwrites channel 8's slot [7] (label/range/color clobbered) rather than being ignored (1219–1220) | 1217–1231 |
 | `TRIGGER` | `channel (AUTO \| arm fire) {offset}` | `channel`: int **−1..7** (−1=disabled/free-run). `AUTO`: keyword flag → vTriggerAuto:=True (else `arm`,`fire`: int32). `offset`: int **0…vSamples−1** / vSamples div 2 | 1236–1249 |
 | `HOLDOFF` | `n` | int **2..2048** / vSamples (set in Configure); resets vHoldOffCount:=0 **only when a number is supplied** (`if KeyValWithin(...) then`, 1251) | 1250–1251 |
 | `CLEAR` | *(none)* | Clears bitmap + resets SamplePop and RateCount | 1252–1259 |
@@ -426,7 +448,7 @@ The 100 ms latch means a key/wheel event not polled within that window is silent
 - LONG 1: `x` bits 0–12, `y` bits 13–25, `wheel` bits 26–27, L/M/R buttons bits 28/29/30. If cursor is outside the client area, LONG 1 = `$03FFFFFF`.
 - LONG 2: RGB color of pixel under cursor (`$RRGGBB`). If off-window, `$FFFFFFFF`.
 
-**SCOPE coordinate mapping** — ⚠️ the **on-screen readout** and the **`PC_MOUSE` wire
+**SCOPE coordinate mapping** - the **on-screen readout** and the **`PC_MOUSE` wire
 value use different coordinates**:
 
 - **On-screen readout** (`FormMouseMove` lines 668–675): SCOPE and FFT share this branch.
@@ -437,7 +459,7 @@ value use different coordinates**:
   ```
   Outside the plot rectangle the readout string is empty (no overlay drawn).
 - **`PC_MOUSE` wire value** (`SendMousePos`, 3537–3577): `SendMousePos` has **no `dis_scope`
-  branch** — it only transforms SPECTRO/PLOT/BITMAP (÷dotsize) and TERM (char cells). For
+  branch** - it only transforms SPECTRO/PLOT/BITMAP (÷dotsize) and TERM (char cells). For
   SCOPE it transmits the **raw client-pixel** `x,y` (no margin offset, no Y inversion). The
   P2 therefore receives raw pixels, *not* the inverted plot-origin coordinate shown on screen.
 
@@ -518,8 +540,8 @@ The `KeyValWithin` calls above route through `Within(value, min, max)` (GlobalUn
 
 | Parameter | Command | Default | Range | Purpose |
 |-----------|---------|---------|-------|---------|
-| Title | `TITLE 'string'` | "Scope" | - | Window title |
-| Position | `POS x y` | Cascaded | Screen coords | Window position |
+| Title | `TITLE 'string'` | `<window name> - SCOPE` (`SetCaption`, 626, with `TypeName`) | - | Window title |
+| Position | `POS x y` | `P2.DebugDisplayLeft` / `DebugDisplayTop` (628-629) | Screen coords | Window position |
 | Size | `SIZE width height` | 256 × 256 | 32-2048 | Display dimensions |
 | Samples | `SAMPLES count` | 256 | 16-2048 | Horizontal resolution |
 | Rate | `RATE divisor` | 1 | 1-2048 | Display update rate divisor |
@@ -558,7 +580,7 @@ if (vDotSize = 0) and (vLineSize = 0) then vDotSize := 1;
 - `low high`: Manual range (min/max values)
 - `tall`: Vertical height in pixels (default: vHeight)
 - `base`: Vertical offset in pixels (default: 0)
-- `grid`: Grid flag bitmask (default: 0; bits select baseline/top lines and min/max labels — see §4.2/§19.3)
+- `grid`: Grid flag bitmask (default: 0; bits select baseline/top lines and min/max labels - see §4.2/§19.3)
 - `color`: Trace color (RGB24, default: cycle through DefaultScopeColors)
 
 ### 6.2 Auto-Ranging Mode
@@ -618,16 +640,20 @@ end
 
 **Multiple Channels with Offsets**:
 ```
-'CH1' AUTO 128 0   $00FF00
-'CH2' AUTO 128 128 $FF0000
+'CH1' AUTO 128 0   0 $00FF00
+'CH2' AUTO 128 128 0 $FF0000
 ```
 
-**Result**:
-- CH1: Green, full height (128px), bottom half of display
-- CH2: Red, full height (128px), top half of display
-- Overlaid on same time base
+The operands after `AUTO` are `tall base grid color`, so the `0` before each color is the grid mask. Leaving it out would make the color the grid mask.
+
+**Result** (on a 256-pixel-high display):
+- CH1: Green, 128 pixels tall, bottom half of display
+- CH2: Red, 128 pixels tall, top half of display
+- Both on the same time base
 
 ### 6.5 Configuration Examples
+
+In a `debug()` string the window needs a name right after the display type. The examples below show the text as it follows that name, so `SCOPE 'ADC' 0 1023 256` stands for `debug(`SCOPE MyScope 'ADC' 0 1023 256)`. Channel definitions may sit on the line that creates the window: `SCOPE_Configure` stops at the first string, and `SCOPE_Update` reads the rest.
 
 **Example 1: Single Auto-Ranging Channel**:
 ```
@@ -817,17 +843,15 @@ end;
    - Process trigger
    - Reset channel counter for next set
 
-**Example** (4 channels, LONGS_1BIT):
+**Example** (4 channels, LONGS_1BIT): one `ch` counter runs across the sub-samples of every packed value, so samples fill the channels in turn and wrap at `vIndex`:
 ```
-Packed value 1:  32 samples of channel 0
-Packed value 2:  32 samples of channel 1
-Packed value 3:  32 samples of channel 2
-Packed value 4:  32 samples of channel 3
+Packed value 1:  32 one-bit samples, in the order ch0 ch1 ch2 ch3 ch0 ch1 ...
+                 = 8 complete sample sets
+Packed value 2:  the next 32 samples = 8 more sets (ch continues from 0, since 32 is a multiple of 4)
+4 packed values: 128 samples = 32 sample sets
+```
 
-Each iteration through outer loop:
-  - Processes 32 sample sets
-  - Stores 32 × 4 = 128 samples total
-```
+With a channel count that does not divide the sub-samples per value (3 channels and 32 one-bit samples, say), `ch` carries over into the next packed value, so a set can straddle two values.
 
 ### 8.3 Buffer Management
 
@@ -894,7 +918,7 @@ end;
 **Examples**:
 ```
 TRIGGER 0 AUTO             // Auto-trigger on channel 0
-TRIGGER 1 500 600 256      // Trigger on channel 1, arm=500, fire=600, offset=256
+TRIGGER 1 500 600 200      // Trigger on channel 1, arm=500, fire=600, offset=200 (offsets above vSamples-1 are clamped)
 TRIGGER -1                 // Disable trigger (free-running)
 ```
 
@@ -1153,9 +1177,9 @@ vLow = 0, vHigh = 1023, vTall = 256
 
 fScale = (256 - 1) / |1023 - 0| × 256
        = 255 / 1023 × 256
-       = 63.87
+       = 63.81
 
-Value 512: y_offset = 512 × 63.87 = 32,702 (fixed-point) ≈ 128 pixels
+Value 512: y_offset = 512 × 63.81 = 32,672 (fixed-point) ≈ 127.6 pixels
 ```
 
 ### 10.4 Coordinate Calculation
@@ -1213,11 +1237,11 @@ vHigh = 1023
 vTall = 256
 vBase = 0
 
-fScale = 255 / 1023 × 256 = 63.87
+fScale = 255 / 1023 × 256 = 63.81
 
-Value 0:    y = (top + 255) × 256 - (0 - 0) × 63.87 = bottom
-Value 512:  y = (top + 255) × 256 - 512 × 63.87 = middle
-Value 1023: y = (top + 255) × 256 - 1023 × 63.87 = top
+Value 0:    y = (top + 255) × 256 - (0 - 0) × 63.81 = bottom
+Value 512:  y = (top + 255) × 256 - 512 × 63.81 = middle
+Value 1023: y = (top + 255) × 256 - 1023 × 63.81 = top
 ```
 
 **Example 2: Signed Temperature (-40 to +85 °C)**:
@@ -1264,17 +1288,15 @@ vLow = 100
 vHigh = -100
 ```
 
-**Effect**:
-- High values at bottom
-- Low values at top
-- Inverted display
+**Effect**: none. The display is identical to `vLow = -100`, `vHigh = 100`. `SCOPE_Draw` takes the offset from the smaller of the two and the scale from the absolute span, so larger values are still drawn higher on screen.
 
-**Code** (line 1353):
+**Code** (lines 1352-1353):
 ```pascal
+fScale := (vTall[j] - 1) / (Abs(Int64(vHigh[j]) - Int64(vLow[j]))) * $100;
 if vHigh[j] > vLow[j] then offset := vLow[j] else offset := vHigh[j];
 ```
 
-Handles inverted ranges correctly.
+A swapped range therefore cannot flip the trace. To draw a trace upside down, negate the sample values you send.
 
 ---
 
@@ -1332,12 +1354,14 @@ Labels: 8 × ~20 bytes = 160 bytes
 Total: ~400 bytes
 ```
 
-**Display Bitmaps**:
+**Display Bitmaps** (both are `pf24bit`, 3 bytes per pixel, sized to the client area including the margins):
 ```
-Typical: 512×256 × 4 bytes × 2 = 1 MB
+512×256 × 3 bytes × 2 = 786,432 bytes (margins add a little)
 ```
 
-**Total**: ~1.1 MB (typical)
+**Total**: about 0.85 MB for that window.
+
+**NOTE:** *Nobody has timed the SCOPE window, so no speed figures are given. The cost remarks below say what the code does.*
 
 ### 13.2 Rendering Performance
 
@@ -1404,71 +1428,53 @@ Example: 4 channels × 512 samples = 2048 calls
 
 ### 15.1 Basic Single-Channel Scope
 
-**Configuration**:
-```
-SCOPE 'ADC' AUTO
-```
-
-**P2 Code**:
+**P2 Code** (`adc_read()` stands for whatever produces your value):
 ```spin2
+debug(`SCOPE MyScope 'ADC' AUTO)    ' create the window and define the channel
 repeat
   value := adc_read()
-  debug(`scope `value)
+  debug(`MyScope `(value))
 ```
 
 **Result**: Auto-ranging oscilloscope display of ADC values.
 
 ### 15.2 Multi-Channel with Fixed Ranges
 
-**Configuration**:
-```
-SCOPE SIZE 512 256 SAMPLES 256
-      'X' -100 100 128 0 0 $FF0000
-      'Y' -100 100 128 128 0 $00FF00
-```
-
 **P2 Code**:
 ```spin2
+debug(`SCOPE MyScope SIZE 512 256 SAMPLES 256 'X' -100 100 128 0 0 $FF0000 'Y' -100 100 128 128 0 $00FF00)
 repeat
   x := accelerometer_x()
   y := accelerometer_y()
-  debug(`scope `x `y)
+  debug(`MyScope `(x, y))
 ```
 
 **Result**: Two channels (X/Y) with fixed ±100 range, stacked display.
 
 ### 15.3 Triggered Capture
 
-**Configuration**:
-```
-SCOPE SAMPLES 512 'SIGNAL' 0 1023 TRIGGER 0 500 600 256
-```
-
 **P2 Code**:
 ```spin2
+debug(`SCOPE MyScope SAMPLES 512 'SIGNAL' 0 1023 TRIGGER 0 500 600 256)
 repeat
   value := read_signal()
-  debug(`scope `value)
+  debug(`MyScope `(value))
 ```
 
-**Result**: Display updates when signal rises from <500 to >600, showing 256 samples before and after.
+**Result**: The display redraws when the signal falls to 500 or below and then rises to 600 or above. Offset 256 is `vSamples div 2`, so the trigger sample sits at the center of the 512-sample trace.
 
 ### 15.4 High-Speed with Rate Limiting
 
-**Configuration**:
-```
-SCOPE SAMPLES 1024 RATE 100 'DATA' AUTO
-```
-
 **P2 Code**:
 ```spin2
+debug(`SCOPE MyScope SAMPLES 1024 RATE 100 'DATA' AUTO)
 repeat
   value := fast_sample()
-  debug(`scope `value)
-  waitx(10)
+  debug(`MyScope `(value))
+  waitus(10)
 ```
 
-**Result**: Fast sampling, display updates every 100th sample (reduces PC CPU load).
+**Result**: The display redraws on every 100th completed sample set (`RateCycle`, 3079-3088), which reduces PC CPU load.
 
 ---
 
@@ -1497,13 +1503,13 @@ x = 100 pixels → x_fixed = 100 << 8 = 25600
 
 **Element Stream**:
 ```
-ele_num: packed_value_1 (contains samples for all channels)
+ele_num: packed_value_1 (vPackCount sub-samples, each for the next channel in turn)
 ele_num: packed_value_2
 ...
 ele_end
 ```
 
-**Unpacking**: Assembles complete sample sets before storing in buffer.
+**Unpacking**: `UnPack` hands out the sub-samples of each value in order, and a set is stored when `ch` reaches `vIndex` (8.2).
 
 ---
 
@@ -1515,7 +1521,7 @@ The SCOPE display receives configuration and sample data through an **element ar
 
 **Element Storage** (GlobalUnit.pas:126-127):
 ```pascal
-DebugDisplayType:  array[0..DebugDisplayLimit - 1] of integer;
+DebugDisplayType:  array[0..DebugDisplayLimit - 1] of byte;
 DebugDisplayValue: array[0..DebugDisplayLimit - 1] of integer;
 ```
 
@@ -1525,24 +1531,33 @@ DebugDisplayValue: array[0..DebugDisplayLimit - 1] of integer;
 
 ```
 Element Array:
-[0] type=ele_key   value=key_samples     → SAMPLES
-[1] type=ele_num   value=512             → horizontal resolution
-[2] type=ele_key   value=key_longs_16bit → LONGS_16BIT
-[3] type=ele_str   value=<ptr>           → 'Signal1'
-[4] type=ele_num   value=$FF0000         → red color
-[5] type=ele_str   value=<ptr>           → 'Signal2'
-[6] type=ele_num   value=$00FF00         → green color
-[7] type=ele_end   value=0
+[0]  type=ele_key   value=key_samples     → SAMPLES
+[1]  type=ele_num   value=512             → horizontal resolution
+[2]  type=ele_key   value=key_longs_16bit → LONGS_16BIT
+[3]  type=ele_key   value=key_signed      → SIGNED (KeyPack takes up to two modifiers)
+[4]  type=ele_str   value=<ptr>           → 'Signal1'
+[5]  type=ele_key   value=key_auto        → AUTO
+[6]  type=ele_num   value=256             → tall
+[7]  type=ele_num   value=0               → base
+[8]  type=ele_num   value=0               → grid
+[9]  type=ele_num   value=$FF0000         → red color
+[10] type=ele_str   value=<ptr>           → 'Signal2'
+[11] type=ele_key   value=key_auto        → AUTO
+[12] type=ele_end   value=0
 ```
+
+`SCOPE_Configure` consumes elements [0] to [3] (the loop ends at the first string). `SCOPE_Update` reads the rest. A channel definition that stops early (as 'Signal2' does, after AUTO) keeps the defaults for the operands it omits, because each `KeyVal` that finds no number ends the definition with `Continue`.
 
 ### 17.3 SCOPE Sample Data Message Example
 
 ```
 Element Array:
-[0] type=ele_num   value=$00640032       → packed: ch0=100, ch0=50
-[1] type=ele_num   value=$FF9CFF38       → packed: ch1=-100, ch1=-200
+[0] type=ele_num   value=$00640032       → low half first: ch0=$0032 (50), ch1=$0064 (100)
+[1] type=ele_num   value=$FF9CFF38       → ch0=$FF38 (-200), ch1=$FF9C (-100), sign-extended because SIGNED is set
 [2] type=ele_end   value=0
 ```
+
+Each 16-bit half is the next channel's sample (2 channels, so every long completes one set). Without `SIGNED`, `$FF38` would be 65,336.
 
 ---
 
@@ -1550,7 +1565,7 @@ Element Array:
 
 ### 18.1 Single Interleaved Circular Buffer (not per-channel)
 
-SCOPE uses **one** shared circular buffer holding interleaved sample sets — there is no per-channel array. The buffer and its pointers are declared once:
+SCOPE uses **one** shared circular buffer holding interleaved sample sets - there is no per-channel array. The buffer and its pointers are declared once:
 
 ```pascal
 Y_SampleBuff : array[0..Y_Sets * Y_SetSize - 1] of integer;   // line 361
@@ -1600,7 +1615,7 @@ fScale := (vTall[j] - 1) / Abs(Int64(vHigh[j]) - Int64(vLow[j])) * $100;
 
 ### 18.4 Trigger Detection
 
-SCOPE triggering is **level-based** (arm/fire), not a single-level edge crossing, and is evaluated inline in `SCOPE_Update` (lines 1286-1332) immediately after each set is stored — never from a separate `prev_value`/`vTriggerLevel` comparison. The sample tested is read at the configured offset from the buffer:
+SCOPE triggering is **level-based** (arm/fire), not a single-level edge crossing, and is evaluated inline in `SCOPE_Update` (lines 1286-1332) immediately after each set is stored - never from a separate `prev_value`/`vTriggerLevel` comparison. The sample tested is read at the configured offset from the buffer:
 
 ```pascal
 t := Y_SampleBuff[((SamplePtr - vTriggerOffset - 1) and Y_PtrMask) * Y_SetSize + vTriggerChannel];
@@ -1628,7 +1643,7 @@ Bitmap[1].PixelFormat := pf24bit;  // present buffer
 
 ### 19.2 Trace Rendering
 
-The real render loop is in `SCOPE_Draw` (lines 1355-1361). It walks the **single interleaved** buffer newest-to-oldest (`k` from `SamplePop-1` downto 0) and plots each point through `DrawLineDot` — there is no `SampleBuff[ch][idx]`, no `vCenter`/`vScale`, and no direct `SmoothLine`/`SmoothDot` calls here:
+The real render loop is in `SCOPE_Draw` (lines 1355-1361). It walks the **single interleaved** buffer newest-to-oldest (`k` from `SamplePop-1` downto 0) and plots each point through `DrawLineDot` - there is no `SampleBuff[ch][idx]`, no `vCenter`/`vScale`, and no direct `SmoothLine`/`SmoothDot` calls here:
 
 ```pascal
 for k := SamplePop - 1 downto 0 do
@@ -1640,7 +1655,7 @@ begin
 end;
 ```
 
-`DrawLineDot` (lines 3423-3431) is the only line/dot API and decides between the two primitives by configured size — it connects to the previous point with `SmoothLine` when `vLineSize > 0` (and not the first point), and overlays `SmoothDot` when `vDotSize > 0`. The boolean argument is `k = SamplePop - 1` (the oldest point, drawn first), which suppresses the connecting line on the first plotted point:
+`DrawLineDot` (lines 3423-3431) is the only line/dot API and decides between the two primitives by configured size - it connects to the previous point with `SmoothLine` when `vLineSize > 0` (and not the first point), and overlays `SmoothDot` when `vDotSize > 0`. The boolean argument is `k = SamplePop - 1` (the oldest point, drawn first), which suppresses the connecting line on the first plotted point:
 
 ```pascal
 if (vLineSize > 0) and not first then SmoothLine(vPixelX, vPixelY, x, y, vLineSize shl 6, color, $FF);
@@ -1654,7 +1669,7 @@ There is no `vLineStyle` boolean in SCOPE; line-vs-dot is purely a function of `
 
 `vTall[j]` is a **per-channel pixel span**, not a divisor of `vHeight/vIndex`. `vBase[j]` is a **per-channel pixel offset** subtracted from the baseline, not a percentage. Both feed the fixed-point `y` formula above directly (line 1359): the bottom of channel `j`'s band sits at `vMarginTop + vHeight - 1 - vBase[j]`, and `fScale = (vTall[j]-1)/|vHigh[j]-vLow[j]| × $100` maps value units to sub-pixels.
 
-`vGrid[j]` **is** rendered — in `ClearBitmap` for the `dis_scope` case (lines 3290-3333), it is a 4-bit flag mask drawn as dotted grid lines / value labels in a channel-tinted color (`AlphaBlend(vColor[i], vBackColor, $40)`):
+`vGrid[j]` **is** rendered - in `ClearBitmap` for the `dis_scope` case (lines 3290-3333), it is a 4-bit flag mask drawn as dotted grid lines / value labels in a channel-tinted color (`AlphaBlend(vColor[i], vBackColor, $40)`):
 
 | Bit | Value | Drawn |
 |---|---|---|
@@ -1673,14 +1688,14 @@ There is no `vLineStyle` boolean in SCOPE; line-vs-dot is purely a function of `
 
 ```pascal
 DefaultScopeColors: array[0..7] of integer = (
-  clLime,     // $00FF00 — Lime green
-  clRed,      // $FF0000 — Red
-  clCyan,     // $00FFFF — Cyan
-  clYellow,   // $FFFF00 — Yellow
-  clMagenta,  // $FF00FF — Magenta
-  clBlue,     // $7F7FFF — Blue
-  clOrange,   // $FF7F00 — Orange
-  clOlive     // $7F7F00 — Olive
+  clLime,     // $00FF00 - Lime green
+  clRed,      // $FF0000 - Red
+  clCyan,     // $00FFFF - Cyan
+  clYellow,   // $FFFF00 - Yellow
+  clMagenta,  // $FF00FF - Magenta
+  clBlue,     // $7F7FFF - Blue
+  clOrange,   // $FF7F00 - Orange
+  clOlive     // $7F7F00 - Olive
 );
 ```
 
@@ -1813,32 +1828,51 @@ Bitmap[1].Free;   // FormDestroy, 876
 
 ## 22. Summary
 
-The **SCOPE** display window is a comprehensive multi-channel oscilloscope for the Propeller 2 debug environment, providing real-time analog signal visualization with automatic and manual scaling, level-based triggering, and flexible display control.
+The **SCOPE** window draws up to 8 channels against time, from one interleaved circular buffer.
 
-**Key Capabilities**:
-- Up to 8 analog channels with independent configuration
-- Auto-ranging or manual range specification per channel
-- Level-based triggering with rising/falling edge detection
-- Vertical scaling (vTall) and offset (vBase) for channel overlay
-- Single 2048-set interleaved circular buffer (shared `SamplePtr`/`SamplePop`)
-- Rate limiting and holdoff for display control
-- Anti-aliased trace rendering with lines and/or dots
+| Property | Value | Source |
+|---|---|---|
+| Channels | up to 8 (`Channels`), one definition string each; a 9th overwrites slot 8 | 157, 1219-1220 |
+| Buffer | 2048 sets × 8 × 4 bytes = 64 KB, shared `SamplePtr` and `SamplePop` | 167-169, 361 |
+| Range | manual (`lo hi`, default full signed 32-bit) or `AUTO` per channel | 1221-1227, 1346 |
+| Trigger | level-based, arm then fire, channel -1 to 7, offset 0 to `vSamples` - 1 | 1236-1249, 1286-1332 |
+| Redraw | every `vRate`-th set, or on each trigger after holdoff | 1329, 3079-3088 |
+| Rendering | lines (`vLineSize shl 6`) and dots (`vDotSize shl 7`) through `DrawLineDot` | 3423-3431 |
+| Cost | `SCOPE_Range` is O(`SamplePop`) per auto channel per draw; drawing is channels × samples `DrawLineDot` calls | 1366-1379, 1349-1362 |
 
-**Performance Profile**:
-- 64 KB sample buffer
-- Auto-ranging: O(n) per channel per draw
-- Rendering: O(channels × samples)
-- Efficient for 4-8 channels at 256-512 samples
+## How to Contribute
 
-**Common Use Cases**:
-- ADC monitoring and visualization
-- Sensor data logging (temperature, pressure, etc.)
-- Signal waveform analysis
-- Multi-channel comparison
-- Triggered event capture
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
 
-The SCOPE window integrates seamlessly with the P2 debug ecosystem, providing oscilloscope-grade visualization for analog signal debugging and analysis.
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
 
 ---
 
-**End of SCOPE Theory of Operations**
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

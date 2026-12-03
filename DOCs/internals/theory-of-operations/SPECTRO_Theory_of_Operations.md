@@ -1,34 +1,50 @@
-# SPECTRO Display Window - Theory of Operations
+# PNut-TS - SPECTRO Display Window Theory of Operations
+A joint project between Chip Gracey and Stephen M Moraco.
 
-**Current as of**: PNut v55 for Propeller 2
-**Directive coverage verified**: 2026-06-01 against `DebugDisplayUnit.pas` (v55)
-**Companion**: [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) — cross-window config/display/keyboard/mouse reference
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how the SPECTRO (spectrogram) debug display window works in PNut v55: how it is configured, how samples are buffered and run through the FFT, how bins become colored pixels, and how the trace scrolls. Every claim cites the Pascal routine it comes from (`REF-V52A/DebugDisplayUnit.pas`, which is identical to v55), so you can read the source alongside. Directive coverage was last verified against `DebugDisplayUnit.pas` (v55) on 2026-06-01, and the line citations and worked examples were re-checked on 2026-12-03.
 
 ## Table of Contents
 
-1. [Overview](#1-overview)
-2. [Display Type and Constants](#2-display-type-and-constants)
-3. [Data Structures](#3-data-structures)
-4. [Configuration and Initialization](#4-configuration-and-initialization)
-5. [Update Processing](#5-update-processing)
-6. [FFT Processing Pipeline](#6-fft-processing-pipeline)
-7. [Color Mapping System](#7-color-mapping-system)
-8. [Rendering Pipeline](#8-rendering-pipeline)
-9. [Trace System and Scrolling](#9-trace-system-and-scrolling)
-10. [Rate Control System](#10-rate-control-system)
-11. [Data Packing System](#11-data-packing-system)
-12. [Window Management](#12-window-management)
-13. [Command Protocol](#13-command-protocol)
-14. [Usage Examples](#14-usage-examples)
-15. [Performance Characteristics](#15-performance-characteristics)
-16. [Comparison with FFT Display](#16-comparison-with-fft-display)
-17. [Implementation Details](#17-implementation-details)
-18. [Element Array Protocol Specification](#18-element-array-protocol-specification)
-19. [Buffer Management and Timing](#19-buffer-management-and-timing)
-20. [Bitmap System and Double-Buffering](#20-bitmap-system-and-double-buffering)
-21. [Shared Infrastructure](#21-shared-infrastructure)
-22. [Initialization Lifecycle](#22-initialization-lifecycle)
-23. [Summary](#23-summary)
+On this Page:
+
+- [1. Overview](#1-overview) - purpose, features, applications
+- [2. Display Type and Constants](#2-display-type-and-constants) - display id, FFT constants, color-mode keys
+- [3. Data Structures](#3-data-structures) - sample buffer, FFT arrays, color table
+- [Directive Reference](#directive-reference-v55-verified) - every directive with its clamp and source lines, keyboard and mouse
+- [4. Configuration and Initialization](#4-configuration-and-initialization) - `SPECTRO_Configure`, dimensions
+- [5. Update Processing](#5-update-processing) - `SPECTRO_Update`
+- [6. FFT Processing Pipeline](#6-fft-processing-pipeline) - `PrepareFFT`, `PerformFFT`, `Rev32`
+- [7. Color Mapping System](#7-color-mapping-system) - `TranslateColor`, luma and HSV
+- [8. Rendering Pipeline](#8-rendering-pipeline) - `SPECTRO_Draw`, `PlotPixel`
+- [9. Trace System and Scrolling](#9-trace-system-and-scrolling) - `SetTrace`, `StepTrace`, `ScrollBitmap`
+- [10. Rate Control System](#10-rate-control-system) - `RateCycle`
+- [11. Data Packing System](#11-data-packing-system) - the 12 packing modes
+- [12. Window Management](#12-window-management) - bitmaps and window size
+- [13. Command Protocol](#13-command-protocol) - configuration, update and control elements
+- [14. Usage Examples](#14-usage-examples) - directive sets and a Spin2 snippet
+- [15. Performance Characteristics](#15-performance-characteristics) - FFT cost, bandwidth
+- [16. Comparison with FFT Display](#16-comparison-with-fft-display) - differences and shared parts
+- [17. Implementation Details](#17-implementation-details) - fixed point, window, numeric parity for a port
+- [18. Element Array Protocol Specification](#18-element-array-protocol-specification) - element types
+- [19. Buffer Management and Timing](#19-buffer-management-and-timing) - circular buffer, scrolling mechanics
+- [20. Bitmap System and Double-Buffering](#20-bitmap-system-and-double-buffering) - waterfall rendering
+- [21. Shared Infrastructure](#21-shared-infrastructure) - FFT engine, colors, packing
+- [22. Initialization Lifecycle](#22-initialization-lifecycle) - configure to runtime state
+- [23. Summary](#23-summary) - capabilities
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) - cross-window config, display, keyboard and mouse reference
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ---
 
@@ -42,7 +58,7 @@ The **SPECTRO** (Spectrogram) display window is a real-time frequency spectrum a
 - **Vertical axis**: Represents time (scrolling history)
 - **Color intensity**: Represents signal magnitude at each frequency
 
-This creates a scrolling "heat map" visualization perfect for analyzing time-varying frequency content, identifying harmonics, tracking frequency shifts, and visualizing spectral evolution.
+This creates a scrolling "heat map" visualization for analyzing time-varying frequency content, identifying harmonics, tracking frequency shifts, and watching spectral evolution.
 
 ### 1.2 Key Features
 
@@ -84,7 +100,7 @@ The SPECTRO display is identified by `dis_spectro = 4` in the display type enume
 
 ### 2.2 FFT-Related Constants
 
-**DebugDisplayUnit.pas:154-177**
+**DebugDisplayUnit.pas:154-177** (`fft_default` is declared separately, at line 206)
 ```pascal
 const
   DataSetsExp           = 11;
@@ -96,7 +112,7 @@ const
   SPECTRO_Samples       = DataSets;           // 2048
   SPECTRO_PtrMask       = SPECTRO_Samples - 1; // 2047
 
-  fft_default           = 512;
+  fft_default           = 512;                // line 206
 ```
 
 **Key Constants**:
@@ -202,7 +218,7 @@ var
 
 ### 3.4 Configuration Variables
 
-**DebugDisplayUnit.pas:284-313**
+**DebugDisplayUnit.pas** (declared in the form's variable block: `vSamples` line 283, `vColorTune` 313, `vTrace` 332)
 ```pascal
 var
   vSamples              : integer;  // FFT size (power-of-2)
@@ -234,10 +250,10 @@ Accepted in `SPECTRO_Configure` (lines 1719–1790). All are optional; defaults 
 
 | Directive | Parameter(s) | Range / notes | Default | Pascal lines |
 |---|---|---|---|---|
-| `TITLE 'str'` | string | window title | `"SPECTRO"` | 1737-1738 |
+| `TITLE 'str'` | string | window title | `<name> - SPECTRO` (see the TITLE note below) | 1737-1738 |
 | `POS left top` | two integers | window position | auto | 1739-1740 |
-| `SAMPLES n {first last}` | n = FFT size; optional first/last bin | n clamped to nearest power-of-2 in 4..2048; first ∈ [0, n/2−2], last ∈ [first+1, n/2−1]. `if not NextNum then Continue` (1743) — a bare `SAMPLES` with no number **skips the directive entirely** (no reset of first/last). The `last` bin is read **only if** the `first` value was consumed (`if KeyValWithin(FFTfirst,…) then KeyValWithin(FFTlast,…)`, 1748-1749). | 512 (bins 0..255) | 1741-1750 |
-| `DEPTH n` | integer | 1..2048 (time-history lines) | 256 (writes `vWidth`; fixed default from `SetDefaults`, 2884 — the W/H swap at 1782-1787 is a separate transform) | 1751-1752 |
+| `SAMPLES n {first last}` | n = FFT size; optional first/last bin | n clamped to 4..2048, then **rounded down** to a power of 2 (`Trunc(Log2(...))`, 1744); first in [0, n/2-2], last in [first+1, n/2-1]. `if not NextNum then Continue` (1743): a bare `SAMPLES` with no number **skips the directive entirely** (no reset of first/last). The `last` bin is read **only if** the `first` value was consumed (`if KeyValWithin(FFTfirst,...) then KeyValWithin(FFTlast,...)`, 1748-1749). | 512 (bins 0..255) | 1741-1750 |
+| `DEPTH n` | integer | 1..2048 (time-history lines) | 256 (writes `vWidth`; fixed default from `SetDefaults`, 2884; the W/H swap at 1782-1787 is a separate transform) | 1751-1752 |
 | `MAG n` | integer | 0..11 (2^n magnitude multiplier) | 0 | 1753-1754 |
 | `RANGE n` | integer | 1..$7FFFFFFF | $7FFFFFFF | 1755-1756 |
 | `RATE n` | integer | 1..2048 samples per display update | samples÷8 | 1757-1758 |
@@ -249,7 +265,7 @@ Accepted in `SPECTRO_Configure` (lines 1719–1790). All are optional; defaults 
 | packed `LONGS_1BIT..BYTES_4BIT` | none | select data packing mode | none | 1773-1774 |
 
 **Color-mode restriction** (line 1767): SPECTRO accepts only the luminance and
-16-bit HSV families — `key_luma8..key_luma8x` and `key_hsv16..key_hsv16x`.
+16-bit HSV families: `key_luma8..key_luma8x` and `key_hsv16..key_hsv16x`.
 The broader LUT, RGBI, RGB8, HSV8, RGB16, RGB24 families present in other
 windows are **not** accepted here.
 
@@ -257,13 +273,15 @@ windows are **not** accepted here.
 take an optional `vColorTune` sub-argument, but the accepted form differs by family:
 
 - **LUMA8 family** (`key_luma8..key_luma8x`): the sub-arg may be either a **color
-  keyword** (`key_orange..key_gray`, stored as `val − key_orange`) **or** a **number**
+  keyword** (`key_orange..key_gray`, stored as `val - key_orange`, so ORANGE=0 up to GRAY=7) **or** a **number**
   (`KeyVal(vColorTune)`). A following key that is not a color keyword is pushed back
   (`Dec(ptr)`) and not consumed.
 - **HSV16 family** (`key_hsv16..key_hsv16x`): the sub-arg is a **number only**
   (`KeyVal(vColorTune)`); no keyword form.
 
 If no sub-argument is present, `vColorTune` keeps its prior value.
+
+**TITLE note.** `SPECTRO_Configure` does not set a caption. The form-create code (line 626) sets it to `PChar(P2.DebugDisplayValue[1]) + ' - ' + TypeName[DisplayType]`, where element 1 of the creation array is the display name the program gave (``debug(`SPECTRO MySpec ...)``) and `TypeName[dis_spectro]` is `'SPECTRO'` (line 134). With no `TITLE` the caption is `MySpec - SPECTRO`; `TITLE` replaces the whole caption (`KeyTitle`, line 2689).
 
 ### Display / data directives
 
@@ -273,7 +291,7 @@ Accepted in `SPECTRO_Update` (lines 1792–1834).
 |---|---|---|
 | numeric sample stream | bare `ele_num` values; unpacked through current packing mode; triggers FFT+draw when buffer full and rate cycles | 1818-1831 |
 | `CLEAR` | clears bitmap, resets sample-pop counter and rate counter, resets trace position | 1801-1808 |
-| `SAVE` | saves current bitmap to file | 1809-1810 |
+| `SAVE 'name'` | saves the display bitmap to `name.bmp` (`KeySave`, 2839) | 1809-1810 |
 | `PC_KEY` | polls latched keypress; triggers `SendKeyPress` | 1811-1812 |
 | `PC_MOUSE` | polls cursor position + buttons + wheel; triggers `SendMousePos` | 1813-1814 |
 
@@ -282,14 +300,14 @@ immediate loop break; unrecognised keys are silently skipped).
 
 ### Keyboard & mouse
 
-SPECTRO uses the **shared input model** — there is no per-window keyboard or
+SPECTRO uses the **shared input model**: there is no per-window keyboard or
 mouse handling logic beyond coordinate mapping.
 
 | Handler | Lines | Behaviour |
 |---|---|---|
 | `WMGetDlgCode` | 585-589 | Captures Tab key (`DLGC_WANTTAB`); Tab does not change focus. |
 | `FormMouseMove` | 647-809 | Draws live measurement cursor showing `x,y` coordinates. For SPECTRO: `x = pixel ÷ vDotSize`, `y = pixel ÷ vDotSizeY` (line 733-734). Suppressed when `HIDEXY` set (line 737). |
-| `FormMouseWheel` | 811-823 | Latches wheel direction (+1/−1) into `vMouseWheel` for 100 ms, then auto-clears. |
+| `FormMouseWheel` | 811-823 | Latches wheel direction (+1/-1) into `vMouseWheel` for 100 ms, then auto-clears. |
 | `FormKeyPress` | 825-831 | Latches key byte into `vKeyPress` for 100 ms, then auto-clears. |
 | `FormKeyDown` | 833-851 | Maps non-printable keys: Left=1, Right=2, Up=3, Down=4, Home=5, End=6, Delete=7, Insert=10, PageUp=11, PageDown=12. |
 
@@ -299,13 +317,13 @@ mouse handling logic beyond coordinate mapping.
 - LONG 1: bits 0-12 = x, bits 13-25 = y, bits 26-27 = wheel, bits 28-30 = L/M/R buttons. `$03FFFFFF`/`$FFFFFFFF` sentinel when cursor is outside the window.
 - LONG 2: RGB color of pixel under cursor (byte-swapped to `$RRGGBB`).
 
-⚠️ SPECTRO's **on-screen readout** and **`PC_MOUSE` wire value differ in Y origin**:
+**NOTE:** *SPECTRO's on-screen readout and `PC_MOUSE` wire value differ in Y origin.*
 - **On-screen readout** (`FormMouseMove`, lines 733-734): `x = X ÷ vDotSize`, `y = Y ÷
-  vDotSizeY` — top-origin, no direction flip.
+  vDotSizeY`, top-origin, no direction flip.
 - **`PC_MOUSE` wire value** (`SendMousePos`, in the shared `dis_spectro, dis_plot,
-  dis_bitmap` branch): applies `if not vDirY then y := ClientHeight − y` *before* dividing.
-  Since `vDirY` is always `False` for SPECTRO (only PLOT's `CARTESIAN` sets it), the wire
-  value is **Y-inverted** (bottom-origin): `x = X ÷ vDotSize`, `y = (ClientHeight − Y) ÷
+  dis_bitmap` branch): applies `if not vDirY then p.y := ClientHeight - p.y` *before* dividing.
+  Since `vDirY` is never set for SPECTRO (PLOT's `CARTESIAN` is the only thing that touches it), the wire
+  value is **Y-inverted** (bottom-origin): `x = X ÷ vDotSize`, `y = (ClientHeight - Y) ÷
   vDotSizeY`. So the P2 receives a bottom-origin Y, opposite the on-screen readout.
 
 `HIDEXY` suppresses the on-screen readout only; `PC_MOUSE` still reports to the P2.
@@ -399,8 +417,8 @@ end;
 
 | Parameter | Key | Type | Range | Default | Description |
 |-----------|-----|------|-------|---------|-------------|
-| **title** | key_title | string | - | "SPECTRO" | Window title text |
-| **pos** | key_pos | left, top | - | auto | Window position (two integers: left, top — offsets from DebugDisplayLeft/Top). `KeyPos` (2712-2716) reads exactly two values; no width/height. |
+| **title** | key_title | string | - | `<name> - SPECTRO` | Window title text (see the TITLE note in the Directive Reference) |
+| **pos** | key_pos | left, top | - | auto | Window position (two integers: left, top, offsets from DebugDisplayLeft/Top). `KeyPos` (2712-2716) reads exactly two values; no width/height. |
 | **samples** | key_samples | integer | 4-2048 (power-of-2) | 512 | FFT size (also accepts bin range) |
 | **depth** | key_depth | integer | 1-2048 | 256 | Time history depth. Writes `vWidth` (1751-1752); default is the fixed **256** inherited from `SetDefaults` (2884). The width/height swap (`vTrace and $4`, 1782-1787) is a separate post-loop transform, not a default. |
 | **mag** | key_mag | integer | 0-11 | 0 | Magnitude bit-shift (2^mag multiplier) |
@@ -410,7 +428,7 @@ end;
 | **dotsize** | key_dotsize | integer(s) | 1-16 | 1 | Pixel scaling (X, optional Y) |
 | **colormode** | key_luma8..key_luma8x, key_hsv16..key_hsv16x | enum | restricted set (line 1767) | key_luma8x | Color encoding mode |
 | **logscale** | key_logscale | boolean | - | false | Logarithmic magnitude scaling |
-| **hidexy** | key_hidexy | boolean | - | false | Hide axis labels |
+| **hidexy** | key_hidexy | boolean | - | false | Suppress the on-screen measurement cursor readout |
 | **packing** | key_longs_1bit..key_bytes_4bit | enum | - | none | Data packing mode |
 
 ### 4.3 Dimension Calculation
@@ -428,7 +446,7 @@ end;
 
 **Trace Mode and Dimensions**:
 
-The swap predicate is `vTrace and $4 = 0` — it tests **bit 2 only**, so the scroll
+The swap predicate is `vTrace and $4 = 0`, which tests **bit 2 only**, so the scroll
 bit (bit 3) is irrelevant. Swap occurs for `vTrace` values 0-3 **and** 8-11; no swap
 for 4-7 **and** 12-15.
 
@@ -543,7 +561,7 @@ end;
 | Command | Key | Action |
 |---------|-----|--------|
 | **CLEAR** | key_clear | Clear display, reset sample buffer, reset trace position |
-| **SAVE** | key_save | Save current display to image file |
+| **SAVE** | key_save | Save current display to `<name>.bmp` (the name is a following string element) |
 | **PC_KEY** | key_pc_key | Send keyboard input to connected system |
 | **PC_MOUSE** | key_pc_mouse | Send mouse position to connected system |
 
@@ -562,7 +580,7 @@ SetTrace(vTrace, False);        // Reset trace position
 
 ### 6.1 PrepareFFT Method
 
-**DebugDisplayUnit.pas:4170-4183**
+**DebugDisplayUnit.pas:4178-4191**
 ```pascal
 procedure TDebugDisplayForm.PrepareFFT;
 var
@@ -592,7 +610,7 @@ w[n] = 0.5 × (1 - cos(2πn / N))
 
 ### 6.2 PerformFFT Method
 
-**DebugDisplayUnit.pas:4185-4243**
+**DebugDisplayUnit.pas:4193-4251**
 ```pascal
 procedure TDebugDisplayForm.PerformFFT;
 var
@@ -659,11 +677,11 @@ end;
 
 ### 6.3 FFT Algorithm
 
-**Algorithm**: Radix-2 decimation-in-time FFT (Cooley-Tukey)
+**Algorithm**: radix-2 butterfly network in fixed point. The input is read in natural order, the span `i1` halves on every stage (starting at N/2), and the output comes out in bit-reversed order, which the final loop un-reverses.
 
 **Stages**:
 1. **Windowing**: Apply Hanning window to input samples
-2. **Bit-reversal**: Implicitly handled by Rev32 indexing
+2. **Bit-reversal**: Applied to the output index by Rev32, in the final power/angle loop (line 4245)
 3. **Butterfly operations**: Nested loops with twiddle factor multiplication
 4. **Magnitude calculation**: Convert complex to polar (magnitude + phase)
 
@@ -675,7 +693,7 @@ For each pair (a, b):
   b' = a - r
 ```
 
-**Magnitude Formula** (line 4240):
+**Magnitude Formula** (line 4248):
 ```pascal
 magnitude = √(real² + imag²) / (scaling_factor)
 scaling_factor = $800 << FFTexp >> FFTmag
@@ -690,7 +708,7 @@ scaling_factor = $800 << FFTexp >> FFTmag
 
 ### 6.4 Bit-Reversal Function
 
-**DebugDisplayUnit.pas:4245-4252**
+**DebugDisplayUnit.pas:4253-4260**
 ```pascal
 function TDebugDisplayForm.Rev32(i: integer): int64;
 const
@@ -702,7 +720,7 @@ begin
 end;
 ```
 
-**Purpose**: Reverse the bit pattern of a 32-bit integer (used for FFT bit-reversal indexing).
+**Purpose**: Reverse the low 12 bits of `i` into the top 12 bits of the result (`and $FFF00000`), which covers indexes up to 4095 and so the 2048-point maximum. Used for FFT bit-reversal indexing.
 
 **Example**: Rev32(1) = $80000000, Rev32(2) = $40000000
 
@@ -712,9 +730,9 @@ end;
 
 ### 7.1 TranslateColor Method
 
-**DebugDisplayUnit.pas:3082-3165**
+**DebugDisplayUnit.pas:3090-3173**
 
-The `TranslateColor` method converts pixel values from various color encodings to 24-bit RGB format for display.
+The `TranslateColor` method converts pixel values from various color encodings to 24-bit RGB format for display. The table below covers the shared routine; SPECTRO itself only accepts the LUMA8 and HSV16 families (see the Directive Reference), and the routine also handles the LUT1/2/4/8 and RGBI8 modes used by other windows.
 
 **Supported Color Modes**:
 
@@ -733,21 +751,21 @@ The `TranslateColor` method converts pixel values from various color encodings t
 
 ### 7.2 Luminance Modes (LUMA8, LUMA8W, LUMA8X)
 
-**DebugDisplayUnit.pas:3097-3134**
+**DebugDisplayUnit.pas:3105-3142** (condensed to the luma branch; the source shares this branch with the RGBI8 modes)
 ```pascal
 key_luma8, key_luma8w, key_luma8x:
 begin
   v := vColorTune and 7;         // Color selection (0-7)
   p := p and $FF;                // 8-bit luminance value
 
+  // White variant decision uses p BEFORE the extended-range scaling below
+  w := (mode = key_luma8w) or
+       (mode = key_luma8x) and (v <> 7) and (p >= $80);
+
   // Extended range scaling
   if (mode = key_luma8x) and (v <> 7) then
     if (p >= $80) then p := not p and $7F shl 1
     else p := p shl 1;
-
-  // White variant inversion
-  w := (mode = key_luma8w) or
-       (mode = key_luma8x) and (v <> 7) and (p >= $80);
 
   if w then
   begin   // from white to color
@@ -784,11 +802,13 @@ end;
 | 4 | Red | R only |
 | 5 | Magenta | R+B |
 | 6 | Yellow | R+G |
-| 7 | White | R+G+B |
+| 7 | White (the `GRAY` keyword) | R+G+B |
+
+The tune keywords map by order: ORANGE=0, BLUE=1, GREEN=2, CYAN=3, RED=4, MAGENTA=5, YELLOW=6, GRAY=7.
 
 ### 7.3 HSV Modes (HSV8, HSV16)
 
-**DebugDisplayUnit.pas:3135-3152**
+**DebugDisplayUnit.pas:3143-3160**
 ```pascal
 key_hsv8, key_hsv8w, key_hsv8x,
 key_hsv16, key_hsv16w, key_hsv16x:
@@ -801,14 +821,14 @@ begin
   v := PolarColors[(p shr 8 + vColorTune) and $FF];
   p := p and $FF;  // Saturation/value
 
+  // White variant decision uses p BEFORE the extended-range scaling below
+  w := (mode in [key_hsv8w, key_hsv16w]) or
+       (mode in [key_hsv8x, key_hsv16x]) and (p >= $80);
+
   // Extended range scaling
   if mode in [key_hsv8x, key_hsv16x] then
     if (p >= $80) then p := p and $7F shl 1 xor $FE
     else p := p shl 1;
-
-  // White variant
-  w := (mode in [key_hsv8w, key_hsv16w]) or
-       (mode in [key_hsv8x, key_hsv16x]) and (p >= $80);
 
   if w then v := v xor $FFFFFF;
 
@@ -823,7 +843,7 @@ end;
 
 ### 7.4 PolarColors Table
 
-**DebugDisplayUnit.pas:3199-3220**
+**DebugDisplayUnit.pas:3207-3228**
 ```pascal
 procedure TDebugDisplayForm.SetPolarColors;
 const
@@ -984,15 +1004,15 @@ v_scaled = log₂(v + 1) / log₂(range + 1) × range
 
 **Example** (vRange = 1000):
 - Linear v=1 → p=0.255 (barely visible)
-- Log v=1 → p=1.02 (enhanced)
+- Log v=1 → v becomes about 100, so p is about 25.6
 - Linear v=100 → p=25.5 (dim)
-- Log v=100 → p=67.1 (brighter)
+- Log v=100 → v becomes about 668, so p is about 170
 - Linear v=1000 → p=255 (max)
 - Log v=1000 → p=255 (max)
 
 ### 8.4 PlotPixel Method
 
-**DebugDisplayUnit.pas:3425-3436**
+**DebugDisplayUnit.pas:3433-3444**
 ```pascal
 procedure TDebugDisplayForm.PlotPixel(p: integer);
 var
@@ -1043,7 +1063,7 @@ The **vTrace** parameter controls both trace direction and scrolling behavior:
 
 ### 9.2 SetTrace Method
 
-**DebugDisplayUnit.pas:2965-2972**
+**DebugDisplayUnit.pas:2973-2980**
 ```pascal
 procedure TDebugDisplayForm.SetTrace(Path: integer; ModifyRate: boolean);
 begin
@@ -1063,7 +1083,7 @@ end;
 
 ### 9.3 StepTrace Method
 
-**DebugDisplayUnit.pas:2974-3034** (excerpt for mode 0)
+**DebugDisplayUnit.pas:2982-3061** (excerpt for mode 0)
 ```pascal
 procedure TDebugDisplayForm.StepTrace;
 var
@@ -1099,7 +1119,7 @@ end;
 
 ### 9.4 ScrollBitmap Method
 
-**DebugDisplayUnit.pas:3438-3473**
+**DebugDisplayUnit.pas:3446-3481**
 ```pascal
 procedure TDebugDisplayForm.ScrollBitmap(x, y: integer);
 var
@@ -1159,7 +1179,7 @@ end;
 
 ### 10.1 RateCycle Function
 
-**DebugDisplayUnit.pas:3071-3080**
+**DebugDisplayUnit.pas:3079-3087**
 ```pascal
 function TDebugDisplayForm.RateCycle: boolean;
 begin
@@ -1192,7 +1212,7 @@ if vRate = 0 then vRate := vSamples div 8;  // samples/8
 
 ### 10.2 Rate Control in Update Loop
 
-**DebugDisplayUnit.pas:1829**
+**DebugDisplayUnit.pas:1829** (inside `SPECTRO_Update`)
 ```pascal
 if RateCycle then SPECTRO_Draw;
 ```
@@ -1230,44 +1250,48 @@ The SPECTRO display uses the same 12-mode data packing system as other displays 
 
 ### 11.1 Packing Modes
 
-**DebugDisplayUnit.pas:139-152**
+**DebugDisplayUnit.pas:140-152**
 ```pascal
 const
-  PackTable: array [key_longs_1bit..key_bytes_4bit] of integer =
-    (1 shl 16 +  1 shl 8 + 32,   // key_longs_1bit:  sign=1, shift=1,  count=32
-     1 shl 16 +  2 shl 8 + 16,   // key_longs_2bit:  sign=1, shift=2,  count=16
-     1 shl 16 +  4 shl 8 + 8,    // key_longs_4bit:  sign=1, shift=4,  count=8
-     1 shl 16 +  8 shl 8 + 4,    // key_longs_8bit:  sign=1, shift=8,  count=4
-     1 shl 16 + 16 shl 8 + 2,    // key_longs_16bit: sign=1, shift=16, count=2
-     0 shl 16 +  1 shl 8 + 16,   // key_words_1bit:  sign=0, shift=1,  count=16
-     0 shl 16 +  2 shl 8 + 8,    // key_words_2bit:  sign=0, shift=2,  count=8
-     0 shl 16 +  4 shl 8 + 4,    // key_words_4bit:  sign=0, shift=4,  count=4
-     0 shl 16 +  8 shl 8 + 2,    // key_words_8bit:  sign=0, shift=8,  count=2
-     0 shl 16 +  1 shl 8 + 8,    // key_bytes_1bit:  sign=0, shift=1,  count=8
-     0 shl 16 +  2 shl 8 + 4,    // key_bytes_2bit:  sign=0, shift=2,  count=4
-     0 shl 16 +  4 shl 8 + 2);   // key_bytes_4bit:  sign=0, shift=4,  count=2
+  PackDef: array [key_longs_1bit..key_bytes_4bit] of integer =
+    (0 shl 16 +  1 shl 8 + 32,   // key_longs_1bit:  shift=1,  count=32
+     0 shl 16 +  2 shl 8 + 16,   // key_longs_2bit:  shift=2,  count=16
+     0 shl 16 +  4 shl 8 + 8,    // key_longs_4bit:  shift=4,  count=8
+     0 shl 16 +  8 shl 8 + 4,    // key_longs_8bit:  shift=8,  count=4
+     0 shl 16 + 16 shl 8 + 2,    // key_longs_16bit: shift=16, count=2
+     0 shl 16 +  1 shl 8 + 16,   // key_words_1bit:  shift=1,  count=16
+     0 shl 16 +  2 shl 8 + 8,    // key_words_2bit:  shift=2,  count=8
+     0 shl 16 +  4 shl 8 + 4,    // key_words_4bit:  shift=4,  count=4
+     0 shl 16 +  8 shl 8 + 2,    // key_words_8bit:  shift=8,  count=2
+     0 shl 16 +  1 shl 8 + 8,    // key_bytes_1bit:  shift=1,  count=8
+     0 shl 16 +  2 shl 8 + 4,    // key_bytes_2bit:  shift=2,  count=4
+     0 shl 16 +  4 shl 8 + 2);   // key_bytes_4bit:  shift=4,  count=2
 ```
+
+Bits 16 and up of every entry are zero. `SetPack` reads only the shift (`i shr 8 and $FF`) and the count (`i and $FF`), so no mode is signed by default: sign extension comes from the optional `SIGNED` keyword on the packing directive (`KeyPack`, line 2817).
 
 ### 11.2 Packing Table
 
-| Mode | Sign Extend | Bits/Sample | Samples/Long | Bandwidth Multiplier |
-|------|-------------|-------------|--------------|----------------------|
-| **LONGS_1BIT** | Yes | 1 | 32 | 32× |
-| **LONGS_2BIT** | Yes | 2 | 16 | 16× |
-| **LONGS_4BIT** | Yes | 4 | 8 | 8× |
-| **LONGS_8BIT** | Yes | 8 | 4 | 4× |
-| **LONGS_16BIT** | Yes | 16 | 2 | 2× |
-| **WORDS_1BIT** | No | 1 | 16 | 16× |
-| **WORDS_2BIT** | No | 2 | 8 | 8× |
-| **WORDS_4BIT** | No | 4 | 4 | 4× |
-| **WORDS_8BIT** | No | 8 | 2 | 2× |
-| **BYTES_1BIT** | No | 1 | 8 | 8× |
-| **BYTES_2BIT** | No | 2 | 4 | 4× |
-| **BYTES_4BIT** | No | 4 | 2 | 2× |
+| Mode | Bits/Sample | Samples per 32-bit element | Bandwidth Multiplier |
+|------|-------------|----------------------------|----------------------|
+| **LONGS_1BIT** | 1 | 32 | 32× |
+| **LONGS_2BIT** | 2 | 16 | 16× |
+| **LONGS_4BIT** | 4 | 8 | 8× |
+| **LONGS_8BIT** | 8 | 4 | 4× |
+| **LONGS_16BIT** | 16 | 2 | 2× |
+| **WORDS_1BIT** | 1 | 16 | 16× |
+| **WORDS_2BIT** | 2 | 8 | 8× |
+| **WORDS_4BIT** | 4 | 4 | 4× |
+| **WORDS_8BIT** | 8 | 2 | 2× |
+| **BYTES_1BIT** | 1 | 8 | 8× |
+| **BYTES_2BIT** | 2 | 4 | 4× |
+| **BYTES_4BIT** | 4 | 2 | 2× |
+
+The count column is the `i and $FF` byte of each `PackDef` entry, so a WORDS or BYTES mode carries fewer samples per element than the matching LONGS mode.
 
 ### 11.3 UnPack Method
 
-**DebugDisplayUnit.pas:4158-4163**
+**DebugDisplayUnit.pas:4166-4171**
 ```pascal
 function TDebugDisplayForm.UnPack(var v: integer): integer;
 begin
@@ -1283,9 +1307,9 @@ end;
 2. Shift packed value right
 3. Sign-extend if enabled and MSB=1
 
-**Example** (LONGS_4BIT, signed):
+**Example** (`LONGS_4BIT SIGNED`; the low nibble unpacks first):
 - Packed: $87654321
-- Sample 1: $1 → sign-extend → $FFFFFFF1 (-15)
+- Sample 1: $1 → MSB of the nibble is 0 → $00000001 (+1)
 - Sample 2: $2 → $00000002 (+2)
 - Sample 3: $3 → $00000003 (+3)
 - Sample 4: $4 → $00000004 (+4)
@@ -1330,12 +1354,12 @@ SetSize(0, 0, 0, 0);
 ```
 
 **Default window size**: with all defaults (depth `vWidth = 256` from `SetDefaults`,
-FFT 512 → bins `vHeight = FFTlast − FFTfirst + 1 = 256`, `vTrace = $F` so bit 2 is set
-→ **no** width/height swap, `vDotSize = vDotSizeY = 1`), the client area is **256 × 256
-px**. (The §4 example uses `depth=300, trace=0`, which *does* swap — that is an example,
+FFT 512 gives bins `vHeight = FFTlast - FFTfirst + 1 = 256`, `vTrace = $F` so bit 2 is set
+and there is **no** width/height swap, `vDotSize = vDotSizeY = 1`), the client area is **256 × 256
+px**. (The §4 example uses `depth=300, trace=0`, which *does* swap. That is an example,
 not the default.)
 
-**Font size**: SPECTRO renders **no text labels** — `SPECTRO_Configure` does not set
+**Font size**: SPECTRO renders **no text labels**. `SPECTRO_Configure` does not set
 `vTextSize`, so it stays at `DefaultTextSize = 10` (`SetDefaults`, 2894), and SPECTRO
 exposes **no `TEXTSIZE` directive**. The value is effectively unused.
 
@@ -1362,10 +1386,10 @@ PixelHeight = vHeight × vDotSizeY
 
 ### 13.1 Configuration Command
 
-**Format** (element array):
+**Format** (element array). Elements 0 and 1 of the creation array hold the display type and the display name (`DebugDisplayValue[0]` and `[1]`, read at form-create, lines 625-626). The directive elements that `SPECTRO_Configure` consumes follow, in any order, with a single `ele_end` at the end:
 ```
-ele_key, dis_spectro,
-ele_key, key_title, ele_str, "title text", ele_end,
+(display type = dis_spectro), (display name string),
+ele_key, key_title, ele_str, "title text",
 ele_key, key_samples, ele_num, fft_size,
 ele_key, key_depth, ele_num, time_depth,
 ele_key, key_mag, ele_num, magnification,
@@ -1400,23 +1424,25 @@ ele_num, packed_value2,
 ele_key, key_clear, ele_end
 ```
 
-**Save Image**:
+**Save Image** (a bare `SAVE` with no name does nothing; `KeySave` needs the string, line 2843):
 ```
-ele_key, key_save, ele_end
+ele_key, key_save, ele_str, "name", ele_end
 ```
 
 ---
 
 ## 14. Usage Examples
 
+In each example the directive list is what follows the display type and name in a `debug(` statement, for instance ``debug(`SPECTRO MySpec SAMPLES 1024 DEPTH 400 ...)``. Later `debug(` statements send samples by that name.
+
 ### 14.1 Basic Audio Spectrogram
 
 **Goal**: Display audio frequency spectrum over time.
 
-**Configuration**:
+**Configuration** (the `'` notes are annotations for this page, not part of the directive list):
 ```
 SPECTRO
-  SAMPLES 1024       ' 1024-point FFT (0-512 bins)
+  SAMPLES 1024       ' 1024-point FFT (bins 0-511)
   DEPTH 400          ' 400 pixels of time history
   RATE 128           ' Update every 128 samples
   TRACE 8            ' Left-to-right, scrolling down
@@ -1507,9 +1533,11 @@ SPECTRO
 
 **Propeller 2 Code**:
 ```spin2
+debug(`SPECTRO MySpec SAMPLES 512 LONGS_8BIT)
+
 ' Pack 4 8-bit samples into one long
 packed := (sample1 << 0) | (sample2 << 8) | (sample3 << 16) | (sample4 << 24)
-debug(`SPECTRO `UDEC_(packed))
+debug(`MySpec `(packed))
 ```
 
 **Bandwidth**: 4× reduction vs. sending individual samples.
@@ -1522,14 +1550,10 @@ debug(`SPECTRO `UDEC_(packed))
 
 **FFT Complexity**: O(N log N)
 
-**Operation Counts** (512-point FFT):
-- **Butterfly operations**: 512 × log₂(512) = 512 × 9 = 4,608
-- **Complex multiplications**: ~2,304
-- **Per update**: ~10,000-15,000 operations
-
-**Windowing**: O(N) = 512 operations
-
-**Total per FFT**: ~15,000 operations
+**Operation Counts** (512-point FFT, from the loop structure in `PerformFFT`):
+- **Butterflies**: (N / 2) × log₂(N) = 256 × 9 = 2,304, each with one complex multiply (four int64 multiplies and two `div $1000`)
+- **Windowing**: 512 multiplies
+- **Output conversion**: 256 `Hypot` and 256 `ArcTan2` calls (the angle is computed for every bin, but only the HSV16 modes use it)
 
 ### 15.2 Update Rate Analysis
 
@@ -1577,7 +1601,7 @@ Time between updates = R / fs (seconds)
 
 **At 125 Hz with 1-pixel scroll per update**: 230 KB × 125 = 28.75 MB/sec
 
-**Optimization**: Scrolling handled by GPU (CopyRect), not CPU-intensive.
+**Note**: the scroll is a single Windows GDI `CopyRect` call (`ScrollBitmap`), not a per-pixel loop in the host code. Its real cost was not measured.
 
 ---
 
@@ -1595,7 +1619,7 @@ Time between updates = R / fs (seconds)
 | **Scrolling** | No | Yes (8 directions) |
 | **Update behavior** | Redraw entire display | Add one line, scroll |
 | **Multi-channel** | Yes (8 overlaid traces) | No (single channel) |
-| **Phase display** | Optional overlay | HSV16 color encoding |
+| **Phase display** | None (`FFTangle` is only read by SPECTRO, line 1852) | HSV16 color encoding |
 | **Typical use** | Real-time spectrum analyzer | Time-frequency analysis |
 
 ### 16.2 Shared Components
@@ -1615,7 +1639,6 @@ Both displays share:
 - Real-time spectrum monitoring needed
 - Multiple channels compared simultaneously
 - Precise magnitude measurement required
-- Cursor readout needed
 - Static spectrum analysis
 
 **Use SPECTRO Display When**:
@@ -1632,14 +1655,14 @@ Both displays share:
 
 ### 17.1 Fixed-Point Arithmetic
 
-**FFT Coefficient Scaling** (line 4179-4181):
+**FFT Coefficient Scaling** (lines 4187-4189):
 ```pascal
 FFTsin[i] := Round(Yf * $1000);    // Scale by 4096
 FFTcos[i] := Round(Xf * $1000);
 FFTwin[i] := Round(w * $1000);
 ```
 
-**Butterfly Computation** (line 4216-4217):
+**Butterfly Computation** (lines 4224-4225):
 ```pascal
 rx := (bx * FFTcos[th] - by * FFTsin[th]) div $1000;
 ry := (bx * FFTsin[th] + by * FFTcos[th]) div $1000;
@@ -1647,13 +1670,13 @@ ry := (bx * FFTsin[th] + by * FFTcos[th]) div $1000;
 
 **Precision**: 12 bits fractional (1/4096 resolution)
 
-**Range**: ±$7FFFFFFF / $1000 ≈ ±524,288
+**Range**: `FFTsin`, `FFTcos`, `FFTwin`, `FFTreal` and `FFTimag` are `int64` (lines 388-392), and the butterfly locals are `int64` (line 4196), so intermediates are not limited to 32 bits.
 
 ### 17.2 Bit-Reversal Indexing
 
-**Purpose**: FFT algorithm requires bit-reversed input order.
+**Purpose**: this FFT reads its input in natural order and leaves its output in bit-reversed order, so the final loop looks each bin up through a bit-reversed index. The same `Rev32` also orders the twiddle table in `PrepareFFT`.
 
-**Implementation**: Rev32 function reverses bits of input index.
+**Implementation**: Rev32 function reverses the low bits of the index (see §6.4).
 
 **Example** (8-point FFT):
 ```
@@ -1661,7 +1684,7 @@ Normal:  0 1 2 3 4 5 6 7
 Reversed: 0 4 2 6 1 5 3 7
 ```
 
-**Application** (line 4237):
+**Application** (line 4245):
 ```pascal
 i2 := Rev32(i1) shr (32 - FFTexp);
 ```
@@ -1670,7 +1693,7 @@ Reverses only the significant bits (FFTexp bits).
 
 ### 17.3 Hanning Window
 
-**Formula** (line 4181):
+**Formula** (line 4189):
 ```pascal
 FFTwin[i] := Round((1 - Cos((i / (1 shl FFTexp)) * Pi * 2)) * $1000)
 ```
@@ -1691,7 +1714,7 @@ w[n] = 1 - cos(2πn / N)
 
 ### 17.4 Magnitude Calculation
 
-**Hypot Function** (line 4240):
+**Hypot Function** (line 4248):
 ```pascal
 FFTpower[i1] := Round(Hypot(rx, ry) / ($800 shl FFTexp shr FFTmag));
 ```
@@ -1709,12 +1732,11 @@ scale = $800 << FFTexp >> FFTmag
 
 **Example** (512-point, mag=0):
 - scale = 2048 × 512 / 1 = 1,048,576
-- Full-scale input → magnitude ≈ 1,048,576
-- Scaled to 0-$7FFFFFFF range
+- A sine of amplitude A centered on a bin has a windowed peak of about A × N × $1000 / 2 = A × 1,048,576, so after the divide the bin reads about A. That is worked from the code, not measured on a run.
 
 ### 17.5 Phase Calculation
 
-**ArcTan2 Function** (line 4241):
+**ArcTan2 Function** (line 4249):
 ```pascal
 FFTangle[i1] := Round(ArcTan2(rx, ry) / (Pi * 2) * $100000000) and $FFFFFFFF;
 ```
@@ -1743,14 +1765,14 @@ reproduce. Getting any of these wrong produces silently divergent pixels.
 
 - Every receiving configuration field (`vWidth`, `vHeight`, `vRange`, `vRate`,
   `vTrace`, `vDotSize`, `vDotSizeY`, `FFTexp`, `FFTmag`, `FFTfirst`, `FFTlast`,
-  `vColorTune`, …) is a **signed 32-bit `integer`** (`DebugDisplayUnit.pas` 284-313)
+  `vColorTune`, …) is a **signed 32-bit `integer`** (`DebugDisplayUnit.pas` form variable block, for example `vSamples` at 283)
   and therefore **wraps** on overflow.
 - The shared scan cursor `val` is likewise signed 32-bit `integer` (line 358); all
   `Key*` helpers read from it.
 - `vTrace` is stored **raw** by `KeyVal(vTrace)` (1760, unclamped) and only later
   reduced to 0..15 by the `$F` mask in `SetTrace` (2979).
 - `SPECTRO_Draw` uses a local **int64** `v` (1839) and deliberate `Int64()`
-  widening (1849) so the log-scale intermediates do not overflow 32 bits — the
+  widening (1849) so the log-scale intermediates do not overflow 32 bits. The
   receiving fields stay 32-bit, but this one render-loop accumulator is 64-bit by
   design.
 
@@ -1780,13 +1802,15 @@ SPECTRO uses the standard element array protocol for configuration and data tran
 
 **Element Storage**:
 ```pascal
-DebugDisplayType:  array[0..DebugDisplayLimit - 1] of integer;
-DebugDisplayValue: array[0..DebugDisplayLimit - 1] of integer;
+DebugDisplayType:  array[0..DebugDisplayLimit - 1] of byte;      // GlobalUnit.pas:126
+DebugDisplayValue: array[0..DebugDisplayLimit - 1] of integer;   // GlobalUnit.pas:127
 ```
+
+`DebugDisplayLimit` is 1100 (GlobalUnit.pas:35). The element types are `ele_end = 0`, `ele_key = 3`, `ele_num = 4` and `ele_str = 5` (DebugDisplayUnit.pas:15-20).
 
 ### 18.2 SPECTRO Configuration Example
 
-SPECTRO has **no** `SIZE`, `LOGSIZE`, or `LUTCOLORS` directives — those keys are
+SPECTRO has **no** `SIZE`, `LOGSIZE`, or `LUTCOLORS` directives. Those keys are
 not handled by `SPECTRO_Configure` (lines 1735-1775). FFT size is set with
 `SAMPLES`, time depth with `DEPTH`, and color via the restricted color-mode set.
 A representative configuration element array is:
@@ -1874,7 +1898,7 @@ strip with background; the next line of bins is then plotted into that strip.
 
 SPECTRO renders into the shared `Bitmap[0]` (drawing target) and presents via
 `BitmapToCanvas(0)` (line 3522). `PlotPixel` writes directly to scanline
-pointers cached in `BitmapLine[]` as **RGB24** (3 bytes/pixel: blue, green, red —
+pointers cached in `BitmapLine[]` as **RGB24** (3 bytes/pixel: blue, green, red;
 `PlotPixel` lines 3438-3442). There is no separate RGBA buffer.
 
 ### 20.2 Waterfall Rendering
@@ -1904,7 +1928,7 @@ end;
 ### 20.3 Color Mapping
 
 SPECTRO does not use a runtime LUT. Color is produced by `TranslateColor(p, vColorMode)`
-(called inside `PlotPixel`, line 3437), and `vColorMode` is restricted to the
+(called inside `PlotPixel`, line 3438), and `vColorMode` is restricted to the
 luminance and 16-bit HSV families only (`key_luma8..key_luma8x`,
 `key_hsv16..key_hsv16x`; restriction at `SPECTRO_Configure` line 1767). For the
 HSV16 family, `SPECTRO_Draw` packs phase into bits 8-15 of `p` before plotting
@@ -1927,16 +1951,16 @@ SPECTRO shares the same fixed-point FFT engine as FFT display:
 
 ### 21.2 Color System
 
-SPECTRO shares the standard color path: `TranslateColor` (3082-3165) plus the
+SPECTRO shares the standard color path: `TranslateColor` (3090-3173) plus the
 `PolarColors[0..255]` table (declared line 365, built by `SetPolarColors`
-lines 3207-3228). There is no `DefaultSpectrumColors` array in v55 —
+lines 3207-3228). There is no `DefaultSpectrumColors` array in v55.
 `PolarColors` is the only precomputed color table, and it serves the HSV color
 modes (red→yellow→green→cyan→blue→magenta hue wheel). Luminance modes are
 computed arithmetically in `TranslateColor` from `vColorTune` (see §7.2).
 
 Like BITMAP, SPECTRO has **no fixed channel/trace palette** (`DefaultScopeColors`
 does not apply). The only fixed color constants are the **background** values
-returned by `GetBackground` (`DebugDisplayUnit.pas` 3180–3205), selected by color
+returned by `GetBackground` (`DebugDisplayUnit.pas` 3180-3205), selected by color
 mode:
 
 | Color mode | Background | Hex |
@@ -1945,8 +1969,8 @@ mode:
 | LUMA8/8X, HSV16/16X (and other non-"W" modes) | `clBlack` | `$000000` |
 | LUMA8W, HSV16W (white-base "W" modes) | `clWhite` | `$FFFFFF` |
 
-`clBlack`/`clWhite` are literal RGB24 values (`DebugDisplayUnit.pas` 187–188).
-(SPECTRO restricts its config color mode to the LUMA8/HSV16 families — see §17.4.)
+`clBlack`/`clWhite` are literal RGB24 values (`DebugDisplayUnit.pas` 187-188).
+(SPECTRO restricts its config color mode to the LUMA8/HSV16 families, see §20.3.)
 
 ### 21.3 Data Packing
 
@@ -1999,9 +2023,9 @@ to the correct starting corner for the trace direction.
 
 FFT size derives from `vSamples`/`FFTexp` set during step 1-2 above. `FFTexp` is
 `Trunc(Log2(...))` of the clamped `SAMPLES` value (line 1744); `FFTmag` is the
-0..11 magnitude shift from `MAG` (line 1753). `PrepareFFT` (4170-4183) then
+0..11 magnitude shift from `MAG` (line 1753). `PrepareFFT` (4178-4191) then
 fills `FFTsin`/`FFTcos`/`FFTwin` for `1 shl FFTexp` points. There is no separate
-`FFTsize` variable — the size is always `1 shl FFTexp` / `vSamples`.
+`FFTsize` variable; the size is always `1 shl FFTexp` / `vSamples`.
 
 ### 22.3 Runtime State
 
@@ -2021,16 +2045,52 @@ Loop back to Acquiring
 
 ## 23. Summary
 
-The **SPECTRO** display window provides powerful time-frequency analysis capabilities for the Propeller 2 debug system. Its waterfall visualization makes it ideal for analyzing signals with time-varying frequency content, from audio analysis to vibration monitoring to communications signals.
+The **SPECTRO** display window provides time-frequency analysis for the Propeller 2 debug system. Its waterfall visualization suits signals with time-varying frequency content, from audio analysis to vibration monitoring to communications signals.
 
-**Key Strengths**:
-- Real-time FFT processing up to 2048 points
-- Flexible scrolling in 8 directions
-- Rich color mapping for magnitude and phase
-- Efficient data packing (up to 32× compression)
+**Key Capabilities**:
+- FFT processing up to 2048 points
+- Scrolling in 8 directions
+- Color mapping for magnitude (LUMA8 family) and magnitude plus phase (HSV16 family)
+- Data packing (up to 32 samples per 32-bit element)
 - Logarithmic scaling for wide dynamic range
-- Configurable time/frequency resolution trade-off
+- A configurable time/frequency resolution trade-off
 
-**Performance**: Capable of sustained 100+ Hz update rates with efficient fixed-point FFT implementation and hardware-accelerated bitmap scrolling.
+The SPECTRO display complements the FFT display by adding the time dimension, so you can watch spectral evolution instead of a single snapshot.
 
-The SPECTRO display complements the FFT display by adding the critical time dimension, enabling visualization of spectral evolution and pattern recognition tasks that would be impossible with static spectrum analysis alone.
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg
+

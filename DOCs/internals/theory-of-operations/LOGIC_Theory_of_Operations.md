@@ -1,33 +1,54 @@
-# LOGIC Display Window - Theory of Operations
+# PNut-TS - LOGIC Window Theory of Operations
+A joint project between Chip Gracey and Stephen M Moraco.
 
-**Current as of**: PNut v55 for Propeller 2
-**Directive coverage verified**: 2026-06-01 against `DebugDisplayUnit.pas` (v55)
-**Companion**: [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) — cross-window config/display/keyboard/mouse reference
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how the PNut DEBUG LOGIC window unpacks samples from a P2, applies an edge trigger and draws the channels. Every claim cites the routine or line of the PNut v55 host source it comes from (`REF-V52A/DebugDisplayUnit.pas`, the reference source this repo carries for v55).
+
+**Current as of**: PNut v55 for Propeller 2, directive coverage verified 2026-06-01 against `DebugDisplayUnit.pas`, line citations re-checked on 2026-12-03
 
 ## Table of Contents
 
-1. [Introduction](#1-introduction)
-2. [Architecture Overview](#2-architecture-overview)
-3. [Display Type and Constants](#3-display-type-and-constants)
-4. [Data Structures](#4-data-structures)
-5. [Configuration and Initialization](#5-configuration-and-initialization)
-6. [Data Packing System](#6-data-packing-system)
-7. [Channel Configuration](#7-channel-configuration)
-8. [Sample Processing](#8-sample-processing)
-9. [Trigger System](#9-trigger-system)
-10. [Rendering Pipeline](#10-rendering-pipeline)
-11. [Timing and Rate Control](#11-timing-and-rate-control)
-12. [User Commands](#12-user-commands)
-13. [Performance Characteristics](#13-performance-characteristics)
-14. [Comparison with Other Display Types](#14-comparison-with-other-display-types)
-15. [Usage Examples](#15-usage-examples)
-16. [Implementation Details](#16-implementation-details)
-17. [Element Array Protocol Specification](#17-element-array-protocol-specification)
-18. [Buffer Management and Timing](#18-buffer-management-and-timing)
-19. [Bitmap System and Double-Buffering](#19-bitmap-system-and-double-buffering)
-20. [Shared Infrastructure](#20-shared-infrastructure)
-21. [Initialization Lifecycle](#21-initialization-lifecycle)
-22. [Summary](#22-summary)
+On this Page:
+
+- [Introduction](#1-introduction) - what the window does
+- [Architecture Overview](#2-architecture-overview) - system context and data flow
+- [Display Type and Constants](#3-display-type-and-constants) - type id, buffer constants, defaults
+- [Data Structures](#4-data-structures) - buffers, channel arrays, trigger state, numeric parity
+- [Directive Reference](#directive-reference-v55-verified) - every configuration and update directive, keyboard and mouse
+- [Configuration and Initialization](#5-configuration-and-initialization) - `LOGIC_Configure`
+- [Data Packing System](#6-data-packing-system) - `SetPack`, `NewPack`, `UnPack`
+- [Channel Configuration](#7-channel-configuration) - single-bit and RANGE channels
+- [Sample Processing](#8-sample-processing) - `LOGIC_Update`
+- [Trigger System](#9-trigger-system) - mask, match, arming, holdoff, offset
+- [Rendering Pipeline](#10-rendering-pipeline) - `LOGIC_Draw`
+- [Timing and Rate Control](#11-timing-and-rate-control) - `RateCycle`
+- [User Commands](#12-user-commands)
+- [Performance Characteristics](#13-performance-characteristics)
+- [Comparison with Other Display Types](#14-comparison-with-other-display-types)
+- [Usage Examples](#15-usage-examples)
+- [Implementation Details](#16-implementation-details)
+- [Element Array Protocol Specification](#17-element-array-protocol-specification)
+- [Buffer Management and Timing](#18-buffer-management-and-timing)
+- [Bitmap System and Double-Buffering](#19-bitmap-system-and-double-buffering)
+- [Shared Infrastructure](#20-shared-infrastructure)
+- [Initialization Lifecycle](#21-initialization-lifecycle)
+- [Summary](#22-summary)
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) - cross-window directive reference
+- [FFT Theory of Operations](FFT_Theory_of_Operations.md) - the FFT window, which shares the serial and packing path
+- [BITMAP Theory of Operations](BITMAP_Theory_of_Operations.md) - the BITMAP window
+- [SCOPE Theory of Operations](SCOPE_Theory_of_Operations.md) - the SCOPE window, whose trigger this one resembles
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ---
 
@@ -37,7 +58,7 @@ The **LOGIC** display window is a digital logic analyzer for the Propeller 2 (P2
 
 - **Up to 32 digital channels** with individual labeling and coloring
 - **Multi-bit range visualization** (display multi-bit values as analog waveforms)
-- **Flexible data packing** (12 packing modes from 1-bit to 32-bit)
+- **Flexible data packing** (12 packing modes from 1-bit to 16-bit samples, plus the unpacked 32-bit default)
 - **Edge-sensitive triggering** with configurable mask and match
 - **Holdoff control** to avoid trigger spam
 - **Circular sample buffer** (2048 samples)
@@ -266,10 +287,11 @@ vTriggered      : boolean;       // Trigger event occurred
 2. **vTriggerMatch**: Expected value on masked channels
    - Example: `$00000001` = channel 0 high, channel 1 low
 
-3. **vTriggerOffset**: Position of trigger in display
-   - `0`: Trigger at left edge
+3. **vTriggerOffset**: Position of trigger in display, counted in samples back from the right (newest) edge
+   - `1`: the newest sample, at the right edge
    - `vSamples/2`: Trigger at center (default)
-   - `vSamples-1`: Trigger at right edge
+   - `vSamples-1`: one sample in from the left (oldest) edge
+   - `0`: the slot `SamplePtr` points at, which is the next write position and is not drawn (`ClearBitmap` puts the dotted trigger line at `vBitmapWidth - vMarginRight - vTriggerOffset * vSpacing`, line 3278)
 
 4. **vHoldOff**: Minimum samples between triggers
    - Prevents continuous re-triggering on high-frequency signals
@@ -310,38 +332,38 @@ vLogicIndex     : integer;       // Number of active channels
 ### 4.6 Receiving types & numeric parity (TS-port contract)
 
 **Field widths.** Every receiving field above is a **signed 32-bit Pascal
-`integer`** — it wraps on overflow and its bounds surface as `$7FFFFFFF` /
+`integer`** - it wraps on overflow and its bounds surface as `$7FFFFFFF` /
 `−$80000000` (see e.g. `vLow`/`vHigh` at lines 1192–1193). The element value `val`
 the parser hands these directives is likewise a signed 32-bit `integer` (line 358).
 The **one exception** is `vLogicBits[]`, declared as **`byte`** (unsigned, `& $FF`)
-— so a TS port must mask channel bit-widths to 8 bits and never sign-extend them.
+- so a TS port must mask channel bit-widths to 8 bits and never sign-extend them.
 `LOGIC_Draw`'s working locals `mask, v, y` are **`int64`** (line 1111), not 32-bit.
 
 **Parity notes for the TS port of LOGIC's math:**
 
-- **Range value mapping** — `y := v * (top - bot) div mask + bot` (line 1137) is
+- **Range value mapping** - `y := v * (top - bot) div mask + bot` (line 1137) is
   computed in **`int64`** (its operands are the `int64` locals). Pascal `div` is
   **truncation toward zero**, so the TS port must truncate toward zero (e.g.
   `Math.trunc(a / b)`), not floor.
-- **Channel mask** — `mask := Int64(1) shl vLogicBits[j] - 1` (line 1123). Pascal
+- **Channel mask** - `mask := Int64(1) shl vLogicBits[j] - 1` (line 1123). Pascal
   precedence binds `shl` above `-`, so this is `(1 shl bits) - 1`. For a 32-bit
   `vLogicBits[j]` the intermediate `1 shl bits` overflows 32 bits, so the shift
   **must be done in 64-bit** (the `Int64(1)` is load-bearing).
-- **Color dim** — `colordim := color shr 2 and $3F3F3F` (line 1120). Pascal `shr`
+- **Color dim** - `colordim := color shr 2 and $3F3F3F` (line 1120). Pascal `shr`
   on an `integer` is a **logical** shift; the TS port must use **`>>>`**, not `>>`,
   so a high (sign) bit does not propagate.
-- **UnPack** (lines 4169–4170) — `v shr vPackShift` is a **logical** shift
+- **UnPack** (lines 4169–4170) - `v shr vPackShift` is a **logical** shift
   (`>>>`); sign-extension is then applied **explicitly** only when `SIGNED`
   (`Result := Result or ($FFFFFFFF xor vPackMask)` when the sub-sample's MSB is
   set). Do not rely on an arithmetic shift to sign-extend.
-- **NewPack ALT swizzle** (lines 4161–4163) — the `Result shr n and …` /
+- **NewPack ALT swizzle** (lines 4161–4163) - the `Result shr n and …` /
   `Result shl n and …` bit-swap also relies on **logical** shifts (`>>>`); use the
   unsigned-shift form in TS.
-- **Negative circular index** — `(SamplePtr - n) and LogicPtrMask` (e.g. lines 1083,
+- **Negative circular index** - `(SamplePtr - n) and LogicPtrMask` (e.g. lines 1083,
   1136) relies on **two's-complement** wraparound of the negative subtraction before
   the mask. In TS use `& 2047` (which operates on the two's-complement 32-bit value),
   **not** the `%` remainder operator (which would yield a negative result).
-- **RateCycle** (line 3082) fires on `vRateCount = vRate` — **exact equality**, not
+- **RateCycle** (line 3082) fires on `vRateCount = vRate` - **exact equality**, not
   `>=`. A TS port must compare with `===`, or a missed-equality (e.g. if the counter
   were ever set past `vRate`) would never fire.
 
@@ -358,7 +380,7 @@ Accepted in `LOGIC_Configure` (lines 926–1032). All are optional; defaults sho
 
 | Directive | Parameter shape | Default | Range | Pascal lines |
 |---|---|---|---|---|
-| `TITLE` | `'string'` | (window name) | — | 946–947 (`KeyTitle`) |
+| `TITLE` | `'string'` | `<display name> - LOGIC` | - | 946–947 (`KeyTitle`) |
 | `POS` | `left top` | cascaded | screen coords | 948–949 (`KeyPos` 2712–2716) |
 | `SAMPLES` | `n` | 32 | 4 .. 2047 (LogicSets−1) | 950–951 |
 | `SPACING` | `n` | 8 | 1 .. 32 | 952–953 |
@@ -366,15 +388,15 @@ Accepted in `LOGIC_Configure` (lines 926–1032). All are optional; defaults sho
 | `DOTSIZE` | `n` | 0 | 0 .. 32 | 956–957 |
 | `LINESIZE` | `n` | 3 | 1 .. 32 | 958–959 |
 | `TEXTSIZE` | `n` | FontSize (10) | 6 .. 200 (`KeyTextSize` clamp) | 960–961 (`KeyTextSize` body 2834–2837) |
-| `COLOR` | `back grid` | black `$000000` / gray `$404040` | named color (optional trailing brightness nibble `val and 15`, default 8 — 2773) or numeric-through-mode | 962–964 |
+| `COLOR` | `back grid` | black `$000000` / gray `$404040` | named color (optional trailing brightness nibble `val and 15`, default 8 - 2773) or numeric-through-mode | 962–964 |
 | `HIDEXY` | *(flag)* | show | *(flag, no value)* | 965–966 |
-| `LONGS_1BIT` .. `BYTES_4BIT` | *(pack mode, optional `ALT`/`SIGNED`)* | none — unpacked `SetPack(0,…)`: 1 sample/long, 32-bit, mask $FFFFFFFF, shift 32, count 1 (SetDefaults 2915) | 12 modes (`PackDef` 140–152) + `ALT`/`SIGNED` | 967–968 (`KeyPack`) |
+| `LONGS_1BIT` .. `BYTES_4BIT` | *(pack mode, optional `ALT`/`SIGNED`)* | none - unpacked `SetPack(0,…)`: 1 sample/long, 32-bit, mask $FFFFFFFF, shift 32, count 1 (SetDefaults 2915) | 12 modes (`PackDef` 140–152) + `ALT`/`SIGNED` | 967–968 (`KeyPack`) |
 | *channel string* | `'name' {count} {RANGE} {color}` | 32 auto-numbered "0".."31" | count int 1 .. 32 (then clamped to channels remaining); color = named/numeric | 971–1005 |
 
 **Notes:** `SPACING` lower bound is `2-1 = 1` (source line 953: `KeyValWithin(vSpacing, 2-1, 32)`).
 `DOTSIZE` 0 means no dots. `LINESIZE` default 3 (not 0).
 If no channel strings are given, 32 channels labeled "0"–"31" are created (lines 1008–1016).
-`POS` reads its second operand (`top`) **only if the first (`left`) was supplied** —
+`POS` reads its second operand (`top`) **only if the first (`left`) was supplied** -
 `KeyPos` (2712–2716) does `if NextNum then Left := … else Exit` before attempting
 `top`, so a bare `POS` with no numbers leaves both coordinates unchanged.
 
@@ -385,16 +407,16 @@ Accepted in `LOGIC_Update` (lines 1034–1106). These arrive on every subsequent
 | Directive | Parameter shape · ranges | Behavior | Pascal lines |
 |---|---|---|---|
 | *(numeric stream)* | packed long(s) | Unpack samples into circular buffer; trigger or rate-cycle triggers draw | 1068–1103 |
-| `TRIGGER` | `mask match {offset}` — mask int32, match int32, offset int **0..vSamples−1** (default vSamples/2) | (Re)configure trigger: resets `vArmed`; offset clamped 0..vSamples−1 | 1043–1049 |
-| `HOLDOFF` | `n` — int **2..2048** (LogicSets) | If a number is supplied, set holdoff count and reset `vHoldOffCount` to 0; with no arg, `vHoldOff`/`vHoldOffCount` are unchanged (1051) | 1050–1051 |
-| `CLEAR` | — | Reset `vTriggered`, clear bitmap, reset `SamplePop` and `vRateCount` | 1052–1059 |
-| `SAVE` | *{filename}* · or `WINDOW {filename}` · or `l t w h {filename}` | Save current bitmap, or a desktop region given the `WINDOW` keyword (window's own rect) or explicit `l t w h` coords (`KeySave`, 2839–2866) | 1060–1061 |
-| `PC_KEY` | — | Transmit latched keypress LONG to P2 (`SendKeyPress`) | 1062–1063 |
-| `PC_MOUSE` | — | Transmit position+buttons+wheel + pixel color to P2 (`SendMousePos`) | 1064–1065 |
+| `TRIGGER` | `mask match {offset}` - mask int32, match int32, offset int **0..vSamples−1** (default vSamples/2) | (Re)configure trigger: resets `vArmed`; offset clamped 0..vSamples−1 | 1043–1049 |
+| `HOLDOFF` | `n` - int **2..2048** (LogicSets) | If a number is supplied, set holdoff count and reset `vHoldOffCount` to 0; with no arg, `vHoldOff`/`vHoldOffCount` are unchanged (1051) | 1050–1051 |
+| `CLEAR` | - | Reset `vTriggered`, clear bitmap, reset `SamplePop` and `vRateCount` | 1052–1059 |
+| `SAVE` | `'filename'` · or `WINDOW 'filename'` · or `l t w h 'filename'` (the name is required in every form; the code appends `.bmp`) | Save current bitmap, or a desktop region given the `WINDOW` keyword (window's own rect) or explicit `l t w h` coords (`KeySave`, 2839–2866) | 1060–1061 |
+| `PC_KEY` | - | Transmit latched keypress LONG to P2 (`SendKeyPress`) | 1062–1063 |
+| `PC_MOUSE` | - | Transmit position+buttons+wheel + pixel color to P2 (`SendMousePos`) | 1064–1065 |
 
 ### Keyboard & mouse
 
-**The keyboard/mouse input model is shared across all nine debug display windows** — all are instances of `TDebugDisplayForm` and inherit identical form-level handlers. Per-window variation is only in coordinate mapping.
+**The keyboard/mouse input model is shared across all nine debug display windows** - all are instances of `TDebugDisplayForm` and inherit identical form-level handlers. Per-window variation is only in coordinate mapping.
 
 | Handler | Lines | Behavior |
 |---|---|---|
@@ -408,7 +430,7 @@ Accepted in `LOGIC_Update` (lines 1034–1106). These arrive on every subsequent
 
 **`PC_KEY` → `SendKeyPress`** (lines 3579–3583): transmits one LONG = latched `vKeyPress` byte (0 if none), then clears it. Behavior is uniform across all windows.
 
-**`PC_MOUSE` → `SendMousePos`** (lines 3537–3577): transmits two LONGs — (1) `x` bits 0–12, `y` bits 13–25, `vMouseWheel` bits 26–27, L/M/R buttons bits 28/29/30; sentinel `$03FFFFFF`/`$FFFFFFFF` when cursor is off-window; (2) RGB24 pixel color under cursor.
+**`PC_MOUSE` → `SendMousePos`** (lines 3537–3577): transmits two LONGs - (1) `x` bits 0–12, `y` bits 13–25, `vMouseWheel` bits 26–27, L/M/R buttons bits 28/29/30; sentinel `$03FFFFFF`/`$FFFFFFFF` when cursor is off-window; (2) RGB24 pixel color under cursor.
 
 **LOGIC coordinate mapping** (lines 660–667):
 - Cursor X → negative sample index: `-(vMarginLeft + vWidth - 1 - X) div vSpacing`
@@ -502,7 +524,7 @@ end;
 
 | Parameter | Command | Default | Range | Purpose |
 |-----------|---------|---------|-------|---------|
-| Title | `TITLE 'string'` | "Logic" | - | Window title |
+| Title | `TITLE 'string'` | `<display name> - LOGIC` | - | Window title (`FormCreate` sets the default caption from element 1 plus `TypeName`, line 626; `TITLE` replaces it through `KeyTitle` and `SetCaption`, 2689-2692 and 2873-2878) |
 | Position | `POS x y` | Cascaded | Screen coords | Window position |
 | Samples | `SAMPLES count` | 32 | 4-2047 | Horizontal resolution |
 | Spacing | `SPACING pixels` | 8 | 1-32 | Pixel spacing between samples |
@@ -528,7 +550,7 @@ Example: 32 samples × 8 pixels = 256 pixels
 vHeight := vLogicIndex * ChrHeight;
 ```
 
-Example: 8 channels × 18 pixels = 144 pixels
+Example: 8 channels with a `ChrHeight` of 18 pixels (it depends on the font) = 144 pixels
 
 **Left Margin** (for labels):
 ```pascal
@@ -727,28 +749,28 @@ Example (4-bit signed):
 
 **Configuration**:
 ```
-LOGIC LONGS_1BIT 'CLK' 'DATA' 'RDY' 'ACK'
+LOGIC LONGS_4BIT 'CLK' 'DATA' 'RDY' 'ACK'
 ```
 
-**P2 Code** (Spin2):
-```spin2
-' Sample 4 channels (bits 0-3 of OUTA)
-sample := OUTA & $F
+`LONGS_4BIT` is the mode for four channels: every stored word is 4 bits wide, one bit per channel. `LONGS_1BIT` would store 1-bit words and so carry a single channel.
 
-' Send to PC
-DEBUG("`logic sample)
+**P2 Code** (Spin2, illustrative):
+```spin2
+' Sample 4 channels (bits 0-3 of OUTA), 8 samples per long, oldest in the low nibble
+sample := OUTA & $F
+packed |= sample << (4 * i)      ' i = 0..7
 ```
 
 **Serial Transmission**:
-- Each long contains 32 samples of the 4-bit value
+- Each long contains 8 samples of 4 bits
 - Sample 0 in bits 0-3, sample 1 in bits 4-7, etc.
 
 **PC Reception**:
 ```pascal
 v := NewPack;               // Read packed long from stream
-for i := 1 to 32 do         // vPackCount = 32 for LONGS_1BIT
+for i := 1 to 8 do          // vPackCount = 8 for LONGS_4BIT
 begin
-  sample := UnPack(v);      // Extract 1-bit sample
+  sample := UnPack(v);      // Extract one 4-bit sample
   LogicSampleBuff[SamplePtr] := sample;
   SamplePtr := (SamplePtr + 1) and LogicPtrMask;
 end;
@@ -791,7 +813,7 @@ Creates one channel:
 ```
 
 Creates 8 channels:
-- Labels: "DATA 0", "DATA 1", ..., "DATA 7"
+- Labels: "DATA 0", "1", "2", ..., "7" (only the first row carries the name; `LOGIC_Configure` 998-1000)
 - Bits: 1 each
 - Color: All same color
 
@@ -810,7 +832,7 @@ begin
 
     // NOTE: the whole block is gated by `if vLogicIndex < LogicChannels` (line 975).
     // A channel string that arrives once all 32 channels are already allocated is
-    // **silently dropped** — its label/count/color are parsed but no channel is made.
+    // **silently dropped** - its label/count/color are parsed but no channel is made.
     for i := 0 to v - 1 do
     begin
       vLogicColor[vLogicIndex + i] := color;
@@ -910,7 +932,7 @@ LOGIC 'D' 8
 
 Result:
 - 8 single-bit channels
-- Labels: D 0, D 1, D 2, ..., D 7
+- Labels: D 0, 1, 2, ..., 7
 - All same color
 
 **Example 3: 8-Bit Range Value**:
@@ -931,7 +953,7 @@ LOGIC 'CLK' 'COUNTER' 8 RANGE $FF0000 'BUSY'
 Result:
 - Channel 0: CLK (single-bit, lime)
 - Channels 1-8: COUNTER (8-bit range, red)
-- Channel 9: BUSY (single-bit, yellow)
+- Channel 9: BUSY (single-bit, red: no color is given, so `DefaultScopeColors[9 mod 8]` = `DefaultScopeColors[1]` = `clRed`, line 981)
 
 ---
 
@@ -1105,7 +1127,7 @@ TRIGGER $3 $1 16
 
 - Mask: $3 (bits 0-1)
 - Match: $1 (bit 0 high, bit 1 low)
-- Offset: 16 (trigger appears 16 samples from left edge)
+- Offset: 16 (the tested sample is drawn 15 samples in from the right edge, near the center of a 32-sample window)
 
 ### 9.2 Trigger Detection Algorithm
 
@@ -1208,13 +1230,12 @@ This prevents continuous re-triggering on a static signal.
 Mask:  $1 (bit 0 = CLK)
 Match: $1 (CLK high)
 
-Samples:  0 0 0 0 1 1 1 0 0 1 1 0 0
-Armed:    - - - A A - - - A A - - -
-Trigger:  - - - - T - - - - T - - -
-              ↑ ↑               ↑
-              │ └─ Trigger      └─ Trigger
-              └─ Arm
+Samples:        0 0 0 0 1 1 1 0 0 1 1 0 0
+Armed after:    A A A A - - - A A - - A A
+Trigger:        - - - - T - - - - T - - -
 ```
+
+The trigger starts disarmed, so the first non-matching sample arms it (`vArmed` is cleared by a `TRIGGER` directive, line 1045). The next matching sample triggers and disarms. Samples that keep matching after that do not trigger again until a non-matching sample re-arms it. The example ignores the full-buffer wait and the holdoff.
 
 ### 9.4 Holdoff System
 
@@ -1233,7 +1254,7 @@ key_holdoff:
 
 The `vHoldOffCount := 0` reset is **conditional**: it runs only when a number is
 supplied (the `if KeyValWithin(...)` guard, line 1051). A bare `HOLDOFF` with no
-argument leaves both `vHoldOff` and `vHoldOffCount` unchanged — it is **not** an
+argument leaves both `vHoldOff` and `vHoldOffCount` unchanged - it is **not** an
 unconditional reset.
 
 **Processing** (lines 1096-1098):
@@ -1262,9 +1283,12 @@ After a trigger, ignore the next 64 samples before allowing another trigger.
 **Purpose**: Control where the trigger event appears in the display.
 
 **Values**:
-- `0`: Trigger at left edge (show what happens after trigger)
-- `vSamples/2`: Trigger at center (show before and after) - **default**
-- `vSamples-1`: Trigger at right edge (show what led up to trigger)
+The offset counts back from the newest sample, which is drawn at the right edge. The sample tested is the one `vTriggerOffset` slots behind the write pointer, so it is drawn `vTriggerOffset - 1` samples in from the right edge (display index `k = vTriggerOffset - 1` in `LOGIC_Draw`, 1136).
+
+- `1`: the newest sample, at the right edge (shows what led up to the trigger)
+- `vSamples/2`: center (shows before and after) - **default**
+- `vSamples-1`: one sample in from the left edge (shows mostly what happened after the trigger)
+- `0`: tests the slot at the write pointer, which is not displayed
 
 **Sample Selection** (line 1083):
 ```pascal
@@ -1274,16 +1298,11 @@ t := LogicSampleBuff[(SamplePtr - vTriggerOffset) and LogicPtrMask];
 **Visualization** (vSamples = 32, vTriggerOffset = 16):
 
 ```
-Buffer (newest → oldest):
-[31][30][29]...[17][16][15]...[1][0]
-                     ↑
-                  Trigger point
-                  (SamplePtr - 16)
-
-Display:
-[0][1]...[15][16][17]...[30][31]
-             ↑
-          Trigger at center
+Display, oldest at the left edge, newest at the right edge (32 samples):
+[31][30]...[17][16][15]...[1][0]      <- k, the age index used by LOGIC_Draw
+                    ↑
+        tested sample, k = 15
+        (SamplePtr - 16), drawn at the center
 ```
 
 ### 9.6 Trigger Disabled Mode
@@ -1368,11 +1387,11 @@ top := (vMarginTop + vHeight - ChrHeight * (j + vLogicBits[j] - 1) - ChrHeight *
 - `ChrHeight * 3 / 16`: Bottom inset
 - `ChrHeight * 13 / 16`: Top inset
 
-**Example** (3 channels, ChrHeight = 16):
+**Example** (3 single-bit channels, `ChrHeight` = 16, `vMarginTop` = 0, so `vHeight` = 48; pixel rows count down from the top of the plot, before the `shl 8`):
 ```
-Channel 2: top = 32, bot = 48
-Channel 1: top = 16, bot = 32
-Channel 0: top = 0,  bot = 16
+Channel 2: top = 48 - 32 - 13 =  3, bot = 48 - 32 - 3 = 13
+Channel 1: top = 48 - 16 - 13 = 19, bot = 48 - 16 - 3 = 29
+Channel 0: top = 48 -  0 - 13 = 35, bot = 48 -  0 - 3 = 45
 ```
 
 **Horizontal (X) Coordinates**:
@@ -1406,9 +1425,10 @@ y := v * (top - bot) / mask + bot;        // Linear interpolation
 
 **Example** (8-bit range, top = 0, bot = 256):
 ```
-v = 0:   y = 0 * 256 / 255 + 256 = 256 (bottom)
-v = 128: y = 128 * 256 / 255 + 256 = 384 (middle)
-v = 255: y = 255 * 256 / 255 + 256 = 512 (top)
+top - bot = 0 - 256 = -256, so the product is negative and `div` truncates toward zero:
+v = 0:   y = 0 * -256 div 255 + 256 = 256 (bottom)
+v = 128: y = 128 * -256 div 255 + 256 = -128 + 256 = 128 (middle)
+v = 255: y = 255 * -256 div 255 + 256 = 0 (top)
 ```
 
 ### 10.4 Range Channel Boundary Lines
@@ -1426,7 +1446,7 @@ end;
 
 **Color**: Dimmed channel color (`color >> 2 & $3F3F3F`)
 
-**Line Thickness**: $80 (fixed-point) = 128/256 = 0.5 pixels
+**Line Thickness**: the `radius` argument is $80 in 1/256-pixel units = 0.5 pixel
 
 ### 10.5 DrawLineDot Method
 
@@ -1447,10 +1467,10 @@ end;
 **Processing**:
 1. **Draw Line** (if vLineSize > 0 and not first point):
    - Connect previous point (vPixelX, vPixelY) to current point (x, y)
-   - Line thickness: `vLineSize << 6` (convert to fixed-point with scaling)
+   - The `radius` argument is `vLineSize shl 6`, in 1/256-pixel units
 2. **Draw Dot** (if vDotSize > 0):
-   - Render circular dot at current point
-   - Dot diameter: `vDotSize << 7` (convert to fixed-point with scaling)
+   - A zero-length `SmoothLine` at the current point (`SmoothDot`)
+   - The `radius` argument is `vDotSize shl 7`, in 1/256-pixel units, so `vDotSize` acts as the dot's diameter in pixels
 3. **Update State**: Store current point as previous for next iteration
 
 **Line/Dot Modes**:
@@ -1513,27 +1533,22 @@ end;
 Purpose: Create horizontal segments for single-bit waveforms and vertical transitions.
 
 ```
-Example (vSpacing = 8):
+Example (vSpacing = 8; three samples 1, 1, 0 oldest first; x0 is the column of the oldest sample):
 
-Sample 0:  ────────  (value = 1, top)
-Sample 1:  ────────  (value = 1, top)
-Sample 2:        │   (transition)
-               ───   (value = 0, bot)
+Points, in the order drawn (pixels, relative to x0):
+  Sample 0 left:  x0+1,  top   (the first point is moved right by 1)
+  Sample 0 right: x0+8,  top
+  Sample 1 left:  x0+8,  top
+  Sample 1 right: x0+16, top
+  Sample 2 left:  x0+16, bot
+  Sample 2 right: x0+23, bot   (the newest point is pulled in by 1: vSpacing - 1 = 7)
 
-Points:
-  Sample 0 left:  x=0, y=top
-  Sample 0 right: x=7, y=top
-  Sample 1 left:  x=8, y=top
-  Sample 1 right: x=15, y=top
-  Sample 2 left:  x=16, y=bot
-  Sample 2 right: x=23, y=bot
-
-Lines drawn:
-  (0,top) → (7,top)      // Sample 0 horizontal
-  (7,top) → (8,top)      // Connection to sample 1
-  (8,top) → (15,top)     // Sample 1 horizontal
-  (15,top) → (16,bot)    // Vertical transition
-  (16,bot) → (23,bot)    // Sample 2 horizontal
+Lines drawn (each point is joined to the one before it, except the very first):
+  (x0+1,top)  → (x0+8,top)    // Sample 0 horizontal
+  (x0+8,top)  → (x0+8,top)    // zero length, from sample 0 right to sample 1 left
+  (x0+8,top)  → (x0+16,top)   // Sample 1 horizontal
+  (x0+16,top) → (x0+16,bot)   // Vertical transition
+  (x0+16,bot) → (x0+23,bot)   // Sample 2 horizontal
 ```
 
 ### 10.7 Display Update
@@ -1565,10 +1580,9 @@ RATE divisor
 
 **Range**: 1 to 2048
 
-**Behavior**:
+**Behavior**: `RATE` is accepted only by `LOGIC_Configure` (line 954-955); `LOGIC_Update` has no `RATE` case (1041-1066). `SetDefaults` starts `vRateCount` at 0 (line 2903), `LOGIC_Configure` sets the default `vRate := 1` (935), and the `CLEAR` directive resets `vRateCount` to 0 (1058). There is no way to change `RATE` after the window exists.
 ```pascal
-vRateCount := 0;              // Reset counter
-vRate := divisor;             // Set divisor
+vRate := divisor;             // set once, at window creation
 
 // In RateCycle function:
 Inc(vRateCount);
@@ -1581,9 +1595,10 @@ else Result := False;
 ```
 
 **Effect**:
-- `RATE 1`: Update display every sample (no limiting)
-- `RATE 10`: Update display every 10th sample
-- `RATE 100`: Update display every 100th sample
+`RateCycle` is called once per sample when the trigger is disabled, and once per trigger event when it is enabled (lines 1099 and 1102). So:
+- `RATE 1`: every call draws (no limiting)
+- `RATE 10`: every 10th call draws
+- `RATE 100`: every 100th call draws
 
 **Use Cases**:
 - Reduce CPU usage for high-speed sampling
@@ -1661,7 +1676,7 @@ if SamplePop < vSamples then Inc(SamplePop);
 | `TRIGGER` | mask match {offset} | Configure trigger system |
 | `HOLDOFF` | count | Set holdoff count (2-2048) |
 | `CLEAR` | - | Clear display and reset buffer |
-| `SAVE` | {filename} | Save display to BMP file |
+| `SAVE` | 'filename' | Save display to `<filename>.bmp` |
 | `PC_KEY` | - | Request keyboard state |
 | `PC_MOUSE` | - | Request mouse position/color |
 
@@ -1703,7 +1718,7 @@ Total: ~800 bytes
 
 **Display Bitmaps**:
 ```
-Bitmap size = vWidth × vHeight × 4 bytes (RGBA), per bitmap × 2 bitmaps
+Bitmap size = vWidth × vHeight × 3 bytes (pf24bit), per bitmap × 2 bitmaps
   vWidth  = vSamples × vSpacing
   vHeight = vLogicIndex × ChrHeight
 ```
@@ -1722,7 +1737,7 @@ single fixed byte figure. (`SetDefaults` seeds `vWidth`/`vHeight` to 256, but
 1. **Number of Channels**: More channels = more DrawLineDot calls
 2. **Sample Count**: More samples = longer loop
 3. **Line/Dot Rendering**: Anti-aliased rendering is expensive
-4. **Rate Limiting**: Higher rate = more frequent updates
+4. **Rate Limiting**: a higher `RATE` divisor means fewer redraws
 
 **Rendering Cost** (per LOGIC_Draw call):
 ```
@@ -1743,23 +1758,25 @@ Channels × Samples × 2 DrawLineDot calls
 
 ### 13.3 Serial Bandwidth
 
+Samples reach the host as numbers in the message text, so the cost is counted in numbers sent (each number is as many characters as its decimal digits):
+
 **Unpacked Transmission**:
 ```
-1 sample per long = 4 bytes per sample
-256 samples = 1024 bytes
+1 sample per number
+256 samples = 256 numbers
 ```
 
 **Packed Transmission** (LONGS_1BIT):
 ```
-32 samples per long = 0.125 bytes per sample
-256 samples = 32 bytes
+32 samples per number
+256 samples = 8 numbers
 ```
 
-**Bandwidth Savings**:
+**Savings**:
 ```
-Unpacked: 1024 bytes
-Packed (LONGS_1BIT): 32 bytes
-Reduction: 32× (97% savings)
+Unpacked: 256 numbers
+Packed (LONGS_1BIT): 8 numbers
+Reduction: 32× fewer numbers (about 97% fewer)
 ```
 
 **Recommendation**: Always use appropriate packing mode for data width.
@@ -1820,6 +1837,8 @@ All display types share:
 
 ## 15. Usage Examples
 
+**NOTE:** *The Spin2 `debug(...)` statements in this section are illustrative. Their syntax (display name, backtick forms) belongs to the Spin2 language and was not derived from the host source. What was checked is the host behaviour each example describes.*
+
 ### 15.1 Basic Logic Analyzer
 
 **Configuration**:
@@ -1829,12 +1848,13 @@ LOGIC SAMPLES 64 SPACING 4 'CLK' 'DATA' 'CS' 'WR'
 
 **P2 Code** (Spin2):
 ```spin2
-debug(`logic `{OUTA & $F})
+debug(`LOGIC MyLogic SAMPLES 64 SPACING 4 'CLK' 'DATA' 'CS' 'WR')   ' create the window
+debug(`MyLogic `(OUTA & $F))                                        ' one sample
 
 ' Or in a loop:
 repeat
   value := OUTA & $F
-  debug(`logic `value)
+  debug(`MyLogic `(value))
 ```
 
 **Result**:
@@ -1856,8 +1876,8 @@ LOGIC SAMPLES 128 'CS' 'CLK' 'MOSI' 'MISO' TRIGGER $1 $1 64
 - Offset: 64 (trigger at center)
 
 **Behavior**:
-- Display updates when CS goes high
-- Shows 64 samples before and after CS edge
+- Display updates when CS goes high after having been low (the trigger must arm on a non-matching sample first, section 9)
+- The tested sample is drawn 63 samples in from the right edge, so about 63 newer and 64 older samples are shown around it
 - Ideal for capturing SPI transactions
 
 ### 15.3 Multi-Bit Range
@@ -1869,9 +1889,11 @@ LOGIC SAMPLES 256 'ADC' 8 RANGE $FF0000
 
 **P2 Code**:
 ```spin2
+debug(`LOGIC MyLogic SAMPLES 256 'ADC' 8 RANGE $FF0000)   ' create the window
+
 repeat
-  value := adc_read()      ' Read 8-bit ADC
-  debug(`logic `value)
+  value := adc_read()      ' Read 8-bit ADC (your own method)
+  debug(`MyLogic `(value))
 ```
 
 **Result**:
@@ -1891,15 +1913,15 @@ LOGIC SAMPLES 128 SPACING 2
       'CS' 'WR' 'RD'
 ```
 
-**Channels**:
-- 0: CLK (single-bit, lime)
+**Channels** (an 8-bit RANGE channel occupies 8 rows, `Inc(vLogicIndex, v)` at line 1003):
+- 0: CLK (single-bit, lime: no color given, `DefaultScopeColors[0]`)
 - 1-8: ADDR (8 single-bit channels, yellow)
-- 9: DATA (8-bit range, green)
-- 10: CS (single-bit, cyan)
-- 11: WR (single-bit, yellow)
-- 12: RD (single-bit, magenta)
+- 9-16: DATA (one 8-bit range channel over 8 rows, green)
+- 17: CS (single-bit, `DefaultScopeColors[17 mod 8]` = red)
+- 18: WR (single-bit, `DefaultScopeColors[18 mod 8]` = cyan)
+- 19: RD (single-bit, `DefaultScopeColors[19 mod 8]` = yellow)
 
-**Total**: 13 channels
+**Total**: 20 rows (`vLogicIndex` = 20)
 
 ### 15.5 High-Speed Capture with Rate Limiting
 
@@ -1910,41 +1932,47 @@ LOGIC SAMPLES 512 RATE 100 'D0' 'D1' 'D2' 'D3'
 
 **P2 Code** (high-speed loop):
 ```spin2
+debug(`LOGIC MyLogic SAMPLES 512 RATE 100 'D0' 'D1' 'D2' 'D3')   ' create the window
+
 repeat
   value := OUTA & $F
-  debug(`logic `value)
-  waitx(1)               ' Minimal delay
+  debug(`MyLogic `(value))
+  waitus(1)              ' Minimal delay
 ```
 
 **Behavior**:
 - Samples arriving at MHz rate
 - Display updates every 100th sample
 - Reduces CPU load on PC
-- Still captures all samples (buffer is 2048 deep)
+- Every sample still enters the circular buffer (2048 deep; only the newest `vSamples` are drawn)
 
 ### 15.6 Packed Data Transmission
 
 **Configuration**:
 ```
-LOGIC LONGS_1BIT SAMPLES 256 'D' 4
+LOGIC LONGS_4BIT SAMPLES 256 'D' 4
 ```
 
 **P2 Code**:
 ```spin2
-' Pack 32 4-bit samples into one long
+debug(`LOGIC MyLogic LONGS_4BIT SAMPLES 256 'D' 4)   ' create the window
+
+' Pack 8 4-bit samples into one long, oldest sample in the lowest nibble
 samples := 0
-repeat 32
+repeat i from 0 to 7
   value := OUTA & $F
-  samples := (samples << 4) | value
-  waitx(1000)
+  samples |= value << (4 * i)
+  waitus(10)
 
 ' Send packed long
-debug(`logic `samples)
+debug(`MyLogic `(samples))
 ```
 
+`UnPack` takes the lowest bits first (`Result := v and vPackMask`, then `v shr vPackShift`, line 4168-4169), so the oldest sample goes in bits 3:0. `LONGS_1BIT` would be the wrong mode here: it carries 32 samples of one bit each.
+
 **Efficiency**:
-- 32 samples per transmission
-- 128 bytes → 4 bytes (32× reduction)
+- 8 samples per number (`LONGS_4BIT`)
+- 8 numbers → 1 number (8× fewer numbers)
 
 ---
 
@@ -2036,28 +2064,23 @@ colordim := color shr 2 and $3F3F3F;
 **Example**:
 ```
 Original: $FF0000 (red = 255, green = 0, blue = 0)
-  >> 2:   $3F0000
-  & $3F3F3F: $3F0000 (red = 63, green = 0, blue = 0)
+  shr 2:  $3FC000   (the shift moves red's low bits into green's high bits)
+  and $3F3F3F: $3F0000 (red = 63, green = 0, blue = 0)
 
 Result: 25% intensity
 ```
 
 ### 16.5 Anti-Aliased Line/Dot Rendering
 
-**SmoothLine**:
-- Bresenham-style algorithm with sub-pixel accuracy
-- Perpendicular distance calculation
-- Gamma-corrected alpha blending
+**SmoothLine** (`DebugDisplayUnit.pas` 3844-3985):
+- Sub-pixel line with a round brush, drawn from look-up tables (not Bresenham)
+- Coordinates carry 8 fractional bits; the brush radius is capped at 128 pixels
+- Clipped by `SmoothClip`
 
-**SmoothDot**:
-- Distance from center calculation
-- Circular coverage based on radius
-- Gamma-corrected alpha blending
+**SmoothDot** (3839-3842):
+- A zero-length `SmoothLine`: `SmoothLine(x, y, x, y, radius, color, opacity)`
 
-**Performance Impact**:
-- Higher quality than simple pixel drawing
-- ~10-100× slower than non-anti-aliased rendering
-- Acceptable for typical channel/sample counts
+**Performance Impact**: more work per pixel than a plain pixel store. We have not timed it.
 
 ---
 
@@ -2069,7 +2092,7 @@ The LOGIC display receives configuration and sample data through an **element ar
 
 **Element Storage** (GlobalUnit.pas:126-127):
 ```pascal
-DebugDisplayType:  array[0..DebugDisplayLimit - 1] of integer;
+DebugDisplayType:  array[0..DebugDisplayLimit - 1] of byte;
 DebugDisplayValue: array[0..DebugDisplayLimit - 1] of integer;
 ```
 
@@ -2092,101 +2115,81 @@ ele_str = 5;   // String data (pointer to PChar)
 
 ### 17.3 Parser Functions
 
-**NextKey** - Check for and consume keyword element:
+There is no `ElementPtr` or `ElementEnd`; the cursor is the form field `ptr`, and each parser function is a thin wrapper:
+
 ```pascal
-function NextKey: boolean;
+function TDebugDisplayForm.NextKey: boolean;  begin Result := NextElement(ele_key); end;
+function TDebugDisplayForm.NextNum: boolean;  begin Result := NextElement(ele_num); end;
+function TDebugDisplayForm.NextStr: boolean;  begin Result := NextElement(ele_str); end;
+
+function TDebugDisplayForm.NextEnd: boolean;
 begin
-  Result := (ElementPtr < ElementEnd) and (DebugDisplayType[ElementPtr] = ele_key);
-  if Result then
+  Result := P2.DebugDisplayType[ptr] = ele_end;       // does not consume
+end;
+
+function TDebugDisplayForm.NextElement(Element: integer): boolean;
+begin
+  if P2.DebugDisplayType[ptr] = Element then
   begin
-    val := DebugDisplayValue[ElementPtr];
-    Inc(ElementPtr);
-  end;
+    val := P2.DebugDisplayValue[ptr];   // for ele_str this is a pointer to the text
+    Inc(ptr);
+    Result := True;
+  end
+  else
+    Result := False;
 end;
 ```
 
-**NextNum** - Check for and consume numeric element:
-```pascal
-function NextNum: boolean;
-begin
-  Result := (ElementPtr < ElementEnd) and (DebugDisplayType[ElementPtr] = ele_num);
-  if Result then
-  begin
-    val := DebugDisplayValue[ElementPtr];
-    Inc(ElementPtr);
-  end;
-end;
-```
-
-**NextStr** - Check for and consume string element:
-```pascal
-function NextStr: boolean;
-begin
-  Result := (ElementPtr < ElementEnd) and (DebugDisplayType[ElementPtr] = ele_str);
-  if Result then
-  begin
-    val := DebugDisplayValue[ElementPtr];  // Pointer to PChar
-    Inc(ElementPtr);
-  end;
-end;
-```
-
-**NextEnd** - Check if end reached:
-```pascal
-function NextEnd: boolean;
-begin
-  Result := (ElementPtr >= ElementEnd) or (DebugDisplayType[ElementPtr] = ele_end);
-end;
-```
-
-**Source Location**: Lines 4101-4131 in DebugDisplayUnit.pas
+**Source Location**: Lines 4109-4139 in DebugDisplayUnit.pas
 
 ### 17.4 LOGIC Configuration Message Example
 
 **Basic Configuration**:
+A channel name is followed by an optional **count**, then the optional `RANGE` keyword, then the color. A number right after the name is always read as the count (lines 978-981), so a color needs an explicit count in front of it.
+
 ```
-Element Array:
-[0] type=ele_key   value=key_samples     → SAMPLES
-[1] type=ele_num   value=256             → horizontal resolution
-[2] type=ele_key   value=key_spacing     → SPACING
-[3] type=ele_num   value=2               → vertical pixel spacing
-[4] type=ele_key   value=key_longs_1bit  → LONGS_1BIT
-[5] type=ele_str   value=<ptr>           → 'CLK'
-[6] type=ele_num   value=$FF0000         → red color
-[7] type=ele_str   value=<ptr>           → 'DATA'
-[8] type=ele_num   value=$00FF00         → green color
-[9] type=ele_end   value=0               → end marker
+Element Array (parsing starts at element 2; elements 0 and 1 are the display type and name used by FormCreate):
+[2]  type=ele_key   value=key_samples     → SAMPLES
+[3]  type=ele_num   value=256             → horizontal resolution
+[4]  type=ele_key   value=key_spacing     → SPACING
+[5]  type=ele_num   value=2               → horizontal pixel spacing between samples
+[6]  type=ele_key   value=key_longs_4bit  → LONGS_4BIT
+[7]  type=ele_str   value=<ptr>           → 'CLK'
+[8]  type=ele_num   value=1               → count
+[9]  type=ele_num   value=$FF0000         → red color
+[10] type=ele_str   value=<ptr>           → 'DATA'
+[11] type=ele_num   value=1               → count
+[12] type=ele_num   value=$00FF00         → green color
+[13] type=ele_end   value=0               → end marker
 ```
 
 **Parsing Flow**:
 ```pascal
 LOGIC_Configure:
-  NextKey → key_samples → NextNum → 256 → vSamples := 256
-  NextKey → key_spacing → NextNum → 2 → vSpacing := 2
-  NextKey → key_longs_1bit → SetPack(key_longs_1bit)
-  NextStr → 'CLK' → vLabel[0] := 'CLK'
-  NextNum → $FF0000 → vColor[0] := $FF0000
-  NextStr → 'DATA' → vLabel[1] := 'DATA'
-  NextNum → $00FF00 → vColor[1] := $00FF00
-  NextEnd → done, vIndex := 2 (2 channels)
+  NextKey → key_samples → KeyValWithin → 256 → vSamples := 256
+  NextKey → key_spacing → KeyValWithin → 2 → vSpacing := 2
+  NextKey → key_longs_4bit → KeyPack → SetPack
+  NextStr → 'CLK' → vLogicLabel[0] := 'CLK'; count 1; color $FF0000
+  NextStr → 'DATA' → vLogicLabel[1] := 'DATA'; count 1; color $00FF00
+  NextEnd → done, vLogicIndex = 2 (2 channels)
 ```
 
 ### 17.5 LOGIC Sample Data Message Example
 
-**Binary Channels** (4 channels, LONGS_1BIT packing):
+**Binary Channels** (4 channels, `LONGS_4BIT` packing: each stored word is 4 bits wide, bit 0 = channel 0 ... bit 3 = channel 3):
 ```
-Element Array:
-[0] type=ele_num   value=$00000001       → packed: 32 samples for ch0
-[1] type=ele_num   value=$FFFFFFFF       → packed: 32 samples for ch1
-[2] type=ele_num   value=$AAAA5555       → packed: 32 samples for ch2
-[3] type=ele_num   value=$F0F0F0F0       → packed: 32 samples for ch3
-[4] type=ele_end   value=0
+Element Array (the part the update loop reads):
+[0] type=ele_num   value=$76543210       → 8 time steps; the oldest is the low nibble ($0), the newest the high nibble ($7)
+[1] type=ele_num   value=$FEDCBA98       → the next 8 time steps
+[2] type=ele_end   value=0
 ```
+
+`LONGS_1BIT` would be the wrong mode for four channels, because it stores a 1-bit word per time step and so carries one channel.
 
 **Unpacking** (actual v55 `LOGIC_Update`, lines 1068–1077): each transmitted long
 is one packed value. `NewPack` (4158–4164) reads it (applying `ALT` reordering if
 set); `UnPack` (4166–4171) peels off one sub-sample per iteration, and **each
-sub-sample is one full element of the 1-D `LogicSampleBuff`** — the bit layout of
+sub-sample is one full element of the 1-D `LogicSampleBuff`** - the bit layout of
 channels lives *inside* each stored 32-bit word, not across separate buffer slots:
 
 ```pascal
@@ -2194,7 +2197,7 @@ LOGIC_Update (lines 1068-1077):
   while NextNum do
   begin
     v := NewPack;                 // read packed long, apply ALT if enabled
-    for i := 1 to vPackCount do   // vPackCount = 32 for LONGS_1BIT
+    for i := 1 to vPackCount do   // vPackCount = 8 for LONGS_4BIT
     begin
       LogicSampleBuff[SamplePtr] := UnPack(v);          // store one sub-sample word
       SamplePtr := (SamplePtr + 1) and LogicPtrMask;    // advance, wrap at 2047
@@ -2207,7 +2210,7 @@ LOGIC_Update (lines 1068-1077):
 Channel separation happens only at draw time: `LOGIC_Draw` (line 1136) extracts a
 channel with `(LogicSampleBuff[...] shr j) and mask`, where `j` is the channel's
 starting bit and `mask = (1 shl vLogicBits[j]) - 1`. There is **no** `SamplePtr * 32`
-addressing — the buffer is strictly 1-D (`array[0..LogicSets-1]`, `LogicSets`=2048).
+addressing - the buffer is strictly 1-D (`array[0..LogicSets-1]`, `LogicSets`=2048).
 
 ### 17.6 RANGE Mode Configuration Example
 
@@ -2217,7 +2220,7 @@ operands. It is a *channel-name string* (`ele_str`) optionally followed by a cou
 (`ele_num`). The element order is `'label' {count} {RANGE} {color}`, parsed by the
 `NextStr` branch of `LOGIC_Configure` (lines 971–1005).
 
-**Multi-Bit Value Display** — `'Counter' 8 RANGE $FFFF00`:
+**Multi-Bit Value Display** - `'Counter' 8 RANGE $FFFF00`:
 ```
 Element Array:
 [0] type=ele_str   value=<ptr 'Counter'>  → channel name
@@ -2236,7 +2239,7 @@ start/end/min/max parameters in v55.
 
 ### 17.7 Trigger Configuration Example
 
-**Edge Trigger** — v55 `TRIGGER mask match {offset}` takes **at most three**
+**Edge Trigger** - v55 `TRIGGER mask match {offset}` takes **at most three**
 operands (`LOGIC_Update`, lines 1043–1049). There is **no** holdoff operand inside
 `TRIGGER`; holdoff is a separate `HOLDOFF` directive (lines 1050–1051). Offset is
 clamped to `0..vSamples-1`, not to a fixed 512.
@@ -2321,7 +2324,7 @@ no 2-D addressing.
 ### 18.2 Write Operations
 
 **Sample storage** (`LOGIC_Update`, lines 1071–1077). One write per *sub-sample*
-peeled out of each packed long — not a `Move()` of a 32-channel set:
+peeled out of each packed long - not a `Move()` of a 32-channel set:
 
 ```pascal
 v := NewPack;                                       // line 1071
@@ -2357,13 +2360,13 @@ mask  = (1 shl vLogicBits[j]) - 1           // channel bit-field width
 j     = channel start bit (advances by vLogicBits[j] per channel, line 1141)
 ```
 
-No `* 32` stride, no separate channel slots — channels are extracted by shifting
+No `* 32` stride, no separate channel slots - channels are extracted by shifting
 and masking the single stored word.
 
 ### 18.4 Trigger Detection Timing
 
 The trigger check runs **inline inside the per-sample loop** (`LOGIC_Update`, lines
-1078–1099), once per stored sample — not in a separate `if vTrigger` block, and
+1078–1099), once per stored sample - not in a separate `if vTrigger` block, and
 **not** using any XOR-of-consecutive-samples. The sample examined is the one sitting
 at the trigger offset:
 
@@ -2394,7 +2397,7 @@ ending at `SamplePtr`.
 
 ### 18.5 Rate Control
 
-**RateCycle** (`DebugDisplayUnit.pas`, lines 3079–3088) — note the comparison is
+**RateCycle** (`DebugDisplayUnit.pas`, lines 3079–3088) - note the comparison is
 `=`, not `>=`:
 
 ```pascal
@@ -2411,7 +2414,7 @@ end;
 ```
 
 **Configuration:** `RATE divisor`, clamped `1..LogicSets` (=2048); LOGIC default 1
-(line 935). A draw happens only when `RateCycle` returns True — on a trigger event
+(line 935). A draw happens only when `RateCycle` returns True - on a trigger event
 (trigger mode) or every Nth sample (free-run mode).
 
 ### 18.6 Trigger Offset and the Display Window
@@ -2422,10 +2425,13 @@ line 1022; clamped `0..vSamples-1`, line 1048) only chooses *which* buffered sam
 is tested against the match:
 
 ```
-vTriggerOffset = 0            : test the newest sample (trigger toward right edge)
+vTriggerOffset = 1            : test the newest sample (trigger at the right edge)
 vTriggerOffset = vSamples/2   : test the middle sample (trigger centered, default)
-vTriggerOffset = vSamples-1   : test the oldest sample (trigger toward left edge)
+vTriggerOffset = vSamples-1   : test the second-oldest sample (trigger near the left edge)
+vTriggerOffset = 0            : tests the slot at SamplePtr, which is not displayed
 ```
+The test index is `SamplePtr - vTriggerOffset` (1083) and the newest sample is at `SamplePtr - 1`,
+so offset N tests the sample N-1 steps older than the newest.
 
 Because the whole window is already in the circular buffer when a trigger fires,
 both "before" and "after" context are inherently available; no separate pre/post
@@ -2451,8 +2457,9 @@ so the buffer is re-scanned once per channel.
 > `BitmapToCanvas`, a per-channel bit-OR rendering loop, and a LOGIC "trigger
 > marker". The real v55 `BitmapToCanvas` (3522–3530) does a **fixed copy
 > `Bitmap[0]→Bitmap[1]→Canvas`** (no pointer swap), `LOGIC_Draw` plots by
-> shift/mask of single buffer words (not channel OR-ing), and **LOGIC draws no
-> trigger marker.** The text below matches the actual source.
+> shift/mask of single buffer words (not channel OR-ing). **`ClearBitmap` does draw a
+> trigger marker for LOGIC:** a dotted vertical line, drawn when `vTriggered` is true
+> (3262-3282). The text below matches the actual source.
 
 ### 19.1 Bitmap Architecture
 
@@ -2460,35 +2467,34 @@ LOGIC uses the same two-bitmap system as the other display windows.
 
 **Bitmap Array**:
 ```pascal
-Bitmap: array[0..1] of TBitmap;     // both 32-bit
+Bitmap: array[0..1] of TBitmap;     // both pf24bit (FormCreate, 596-599)
 ```
 
 **Bitmap Roles (fixed, not swapped):**
-- **Bitmap[0]**: render target — `ClearBitmap` and all `SmoothLine`/`SmoothDot`
+- **Bitmap[0]**: render target - `ClearBitmap` and all `SmoothLine`/`SmoothDot`
   drawing operate here (e.g. `LOGIC_Draw` lines 1114–1142 draw into Bitmap[0]).
-- **Bitmap[1]**: presentation copy — `BitmapToCanvas(0)` copies Bitmap[0] into it,
+- **Bitmap[1]**: presentation copy - `BitmapToCanvas(0)` copies Bitmap[0] into it,
   then blits Bitmap[1] to the form Canvas.
 
 The roles are **static**; there is no `BitmapPtr` and no XOR page-flip in v55.
 
 ### 19.2 Memory Layout
 
-**Pixel Format**: 32-bit RGBA (4 bytes per pixel)
+**Pixel Format**: 24-bit (`pf24bit`, 3 bytes per pixel, no alpha byte)
 
 **Memory Organization**:
 ```
 Bitmap[0]:
-  Row 0: [B0][G0][R0][A0][B1][G1][R1][A1]...[Bn][Gn][Rn][An]
-  Row 1: [B0][G0][R0][A0][B1][G1][R1][A1]...[Bn][Gn][Rn][An]
+  Row 0: [B0][G0][R0][B1][G1][R1]...[Bn][Gn][Rn]
+  Row 1: [B0][G0][R0][B1][G1][R1]...[Bn][Gn][Rn]
   ...
-  Row N: [B0][G0][R0][A0][B1][G1][R1][A1]...[Bn][Gn][Rn][An]
 ```
 
-**Byte Order**: BGRA (Windows convention)
+**Byte Order**: BGR (Windows convention; `PlotPixel` stores blue, green, red at offsets 0, 1, 2, `DebugDisplayUnit.pas` 3441-3443)
 
-**Memory Size** (typical 512×512 display):
+**Memory Size** (example 512×512 display):
 ```
-512 × 512 × 4 bytes × 2 bitmaps = 2,097,152 bytes = 2 MB
+512 × 512 × 3 bytes × 2 bitmaps = 1,572,864 bytes = 1.5 MB
 ```
 
 ### 19.3 BitmapToCanvas Transfer
@@ -2511,17 +2517,17 @@ end;
 2. LOGIC is **not** in the stretch-draw set, so Bitmap[1] is drawn 1:1 onto the
    form Canvas via `Canvas.Draw(0, 0, Bitmap[1])`.
 
-There is **no buffer swap and no `BitmapPtr`** — Bitmap[0] is always the render
+There is **no buffer swap and no `BitmapPtr`** - Bitmap[0] is always the render
 target and Bitmap[1] is always the copy. `LOGIC_Draw` calls `BitmapToCanvas(0)` at
 its end (line 1143). The `UPDATE`-deferred path (Bitmap[0] kept off-screen until an
-explicit `UPDATE`) applies to PLOT/TERM/BITMAP, not LOGIC.
+explicit `UPDATE`) does not apply to LOGIC, which has no `UPDATE` directive.
 
 **Timing**: called once per `LOGIC_Draw`, i.e. on a trigger event or rate cycle.
 
 ### 19.4 Waveform Rendering
 
 The real rendering loop is in `LOGIC_Draw` (lines 1108–1144) and is **uniform for
-single-bit and range channels** — both use the same shift/mask extraction and the
+single-bit and range channels** - both use the same shift/mask extraction and the
 same `y := v*(top-bot) div mask + bot` mapping. It does **not** OR together separate
 per-channel buffer slots.
 
@@ -2542,9 +2548,9 @@ Inc(j, vLogicBits[j]);                                  // line 1141
 ```
 
 - **Single-bit** (`vLogicBits[j]=1`, `mask=1`): `v` is 0 or 1 → `y` snaps to `bot`
-  or `top` — a square digital waveform.
+  or `top` - a square digital waveform.
 - **Range** (`vLogicBits[j]>1`): `v` is the multi-bit field 0..mask → `y`
-  interpolates linearly between `bot` and `top` — an analog-style trace. Range
+  interpolates linearly between `bot` and `top` - an analog-style trace. Range
   channels additionally draw dimmed top/bottom boundary `SmoothLine`s (lines
   1125–1129).
 
@@ -2570,35 +2576,7 @@ SmoothLine(x1, y1, x2, y2, thickness, color, opacity);
 SmoothDot(x, y, radius, color, opacity);
 ```
 
-**Rendering Algorithm** (simplified):
-```pascal
-procedure SmoothLine(x1, y1, x2, y2, thickness, color, opacity);
-begin
-  // Bresenham line algorithm with anti-aliasing
-  for each pixel along line do
-  begin
-    // Calculate distance from pixel center to line
-    distance := perpendicular_distance(pixel, line);
-
-    // Calculate coverage based on distance and thickness
-    if distance < thickness / 2 - 128 then
-      coverage := 1.0                    // Fully inside
-    else if distance > thickness / 2 + 128 then
-      coverage := 0.0                    // Fully outside
-    else
-      coverage := smooth_falloff(distance, thickness);  // Anti-aliased edge
-
-    // Blend with existing pixel
-    alpha := Round(opacity * coverage);
-    if alpha > 0 then
-      BlendPixel(px, py, color, alpha);
-  end;
-end;
-```
-
-**Anti-Aliasing**: Sub-pixel accuracy for smooth edges.
-
-**Alpha Blending**: Combines waveform color with existing bitmap content.
+**Rendering Algorithm**: see section 16.5. `SmoothLine` (`DebugDisplayUnit.pas` 3844-3985) is a table-driven, clipped, sub-pixel line with a round brush, and `SmoothDot` is a zero-length `SmoothLine` (3839-3842). The earlier pseudocode here (a Bresenham loop with a perpendicular-distance coverage function) was not what the source does and has been removed.
 
 ### 19.6 Rendering Pipeline
 
@@ -2608,19 +2586,23 @@ the frame/label work inside `ClearBitmap`, 3235+):
 1. RateCycle / trigger decides a draw is due (LOGIC_Update, 1099/1102)
 2. ClearBitmap (line 1114):
      - fill Bitmap[0] with background
-     - draw the LOGIC frame rectangle (ClearBitmap, dis_logic case, 3245+)
-     - draw per-channel labels (bold-italic, ClearBitmap)
+     - draw the LOGIC frame rectangle (ClearBitmap, dis_logic case, 3248-3250)
+     - draw per-channel labels (bold-italic, 3251-3261)
+     - if vTriggered, draw the dotted trigger line (3262-3282)
 3. for each channel j (while j < vLogicIndex):
      a. if range (vLogicBits[j] > 1): draw dimmed top/bottom boundary lines (1125-1129)
-     b. plot the waveform via the shift/mask loop (1131-1140) — same code path
+     b. plot the waveform via the shift/mask loop (1131-1140) - same code path
         for single-bit and range channels
 4. BitmapToCanvas(0) (line 1143): copy Bitmap[0]→Bitmap[1], blit to Canvas
 ```
 
-**No trigger marker:** v55 `LOGIC_Draw` draws no vertical trigger-position line and
-holds no `TriggerPos`/`vTriggerColor`. The trigger only *gates* when a draw occurs;
-it leaves no on-screen marker. (Channel labels and the frame are drawn by
-`ClearBitmap`'s `dis_logic` case, not by `LOGIC_Draw` itself.)
+**Trigger marker:** `LOGIC_Draw` itself draws no trigger line, but the `ClearBitmap` it calls does
+(3262-3282). When `vTriggered` is true, a one-pixel dotted vertical line is drawn at
+`x = vBitmapWidth - vMarginRight - vTriggerOffset * vSpacing`, from `vMarginTop + 1` to
+`vMarginTop + vHeight`. `vToggle` flips on every such draw and swaps the pen and brush
+between the grid and background colors, so the dots alternate from one trigger to the next.
+`CLEAR` sets `vTriggered := False` first (1054), so the line is not drawn after a clear.
+(Channel labels and the frame are also drawn by `ClearBitmap`'s `dis_logic` case.)
 
 ### 19.7 Performance Optimization
 
@@ -2630,15 +2612,11 @@ it leaves no on-screen marker. (Channel labels and the frame are drawn by
 - Line thickness (vLineSize) and dot size (vDotSize)
 - Anti-aliasing overhead
 
-**Typical Performance** (32 channels, 512 samples, thickness=4):
-```
-Rendering time: ~10-50ms per frame
-Frame rate: 20-100 Hz
-```
+**Typical Performance**: we have not measured rendering time or frame rate for any channel or sample count, so none is quoted here.
 
 **Optimization Strategies**:
 1. Reduce vSamples (horizontal resolution)
-2. Reduce vSpacing (vertical spacing)
+2. Reduce vSpacing (horizontal pixels per sample, so a narrower window)
 3. Use smaller vLineSize (line thickness) / vDotSize (dot size)
 4. Apply rate limiting (reduce update frequency)
 5. Disable unused channels
@@ -2649,7 +2627,7 @@ Frame rate: 20-100 Hz
 
 ### 20.1 Color System
 
-**TranslateColor Function** — the real v55 signature takes a value **and a color
+**TranslateColor Function** - the real v55 signature takes a value **and a color
 mode** (`DebugDisplayUnit.pas`, line 3090):
 ```pascal
 function TDebugDisplayForm.TranslateColor(p, mode: integer): integer;
@@ -2658,25 +2636,25 @@ It maps a packed numeric value `p` to an RGB color according to the active color
 mode. (LOGIC does not use color modes for its channels; channel colors are taken
 literally via `KeyColor` or the `DefaultScopeColors` cycle below.)
 
-**Default Colors** (`DebugDisplayUnit.pas`, line 241) — actual v55 values:
+**Default Colors** (`DebugDisplayUnit.pas`, line 241) - actual v55 values:
 ```pascal
 DefaultScopeColors: array[0..7] of integer = (
-  clLime,     // $00FF00 — Lime green
-  clRed,      // $FF0000 — Red
-  clCyan,     // $00FFFF — Cyan
-  clYellow,   // $FFFF00 — Yellow
-  clMagenta,  // $FF00FF — Magenta
-  clBlue,     // $7F7FFF — Blue   (note: NOT pure $0000FF)
-  clOrange,   // $FF7F00 — Orange (note: NOT web $FFA500)
-  clOlive);   // $7F7F00 — Olive  (note: NOT web $808000)
+  clLime,     // $00FF00 - Lime green
+  clRed,      // $FF0000 - Red
+  clCyan,     // $00FFFF - Cyan
+  clYellow,   // $FFFF00 - Yellow
+  clMagenta,  // $FF00FF - Magenta
+  clBlue,     // $7F7FFF - Blue   (note: NOT pure $0000FF)
+  clOrange,   // $FF7F00 - Orange (note: NOT web $FFA500)
+  clOlive);   // $7F7F00 - Olive  (note: NOT web $808000)
 ```
 The `clXxx` constants are defined as literal RGB24 values at `DebugDisplayUnit.pas`
-179–191 — they are **not** VCL palette `TColor`s and do not depend on the Windows
+179–191 - they are **not** VCL palette `TColor`s and do not depend on the Windows
 palette. `WinRGB` only swaps R↔B at GDI draw time.
 
 **Named-color brightness nibble** (`KeyColor`, lines 2752–2783): when a color is
 given as a named hue (`key_orange`..), an **optional** trailing number sets a
-brightness nibble — `if NextNum then p := val and 15` with default `p := 8`
+brightness nibble - `if NextNum then p := val and 15` with default `p := 8`
 (line 2773); the hue and brightness are combined as `h shl 5 or p shl 1` and run
 through `TranslateColor(…, key_rgbi8x)`. A numeric color (no name) is taken
 literally through the active color mode instead (line 2780).
@@ -2684,11 +2662,11 @@ literally through the active color mode instead (line 2780).
 **LOGIC Color Usage** (see also §7.4):
 - Background color: `vBackColor` (global default black `$000000`).
 - Grid/frame color: `vGridColor` (global default gray `$404040`).
-- Channel colors: `vLogicColor[0..31]` — explicit `COLOR`/per-channel color, else
+- Channel colors: `vLogicColor[0..31]` - explicit `COLOR`/per-channel color, else
   `DefaultScopeColors[vLogicIndex mod 8]` (line 981).
 - Range channels use a **dimmed** color `color shr 2 and $3F3F3F` for their
   boundary lines and second-row label (lines 991, 1120).
-- There is **no** trigger-marker color — LOGIC draws no trigger marker (§19.6).
+- The trigger marker (§19.6) uses `vGridColor` and `vBackColor`, alternating; it has no color of its own.
 
 ### 20.2 Data Packing System
 
@@ -2710,9 +2688,9 @@ key_bytes_2bit   = 39;   // 4 values per byte (2 bits each)
 key_bytes_4bit   = 40;   // 2 values per byte (4 bits each)
 ```
 
-**LOGIC Typical Usage**: LONGS_1BIT (32 samples per long)
+**Choosing a mode**: each unpacked sample becomes one stored word whose width is the mode's bit count, and channel `j` is bit `j` of that word. So use `LONGS_1BIT` for one channel, `LONGS_4BIT` for four, `LONGS_8BIT` for eight, and so on.
 
-**UnPack Function** (actual v55, lines 4166–4171) — stateless; it shifts the
+**UnPack Function** (actual v55, lines 4166–4171) - stateless; it shifts the
 caller's `v` in place each call and there is **no** `vPackSize`/`vPackIndex` state
 machine (`vPackShift`/`vPackCount` come from `SetPack`, 4146–4156; the *caller's*
 `for i := 1 to vPackCount` loop drives iteration):
@@ -2744,10 +2722,10 @@ x = 2688 (fixed-point) → pixels = 2688 / 256 = 10.5
 
 **Purpose**: Sub-pixel positioning for anti-aliased rendering.
 
-**LOGIC Coordinate Calculation**:
+**LOGIC Coordinate Calculation** (the real formulas are in `LOGIC_Draw`, section 10.2):
 ```pascal
-x := sample_index * pixel_width * 256;  // Convert to 8.8 fixed-point
-y := channel_y_position * 256;
+x := (vMarginLeft + vWidth - (k + 1) * vSpacing) shl 8;
+bot := (vMarginTop + vHeight - ChrHeight * j - ChrHeight * 3 shr 4) shl 8;
 ```
 
 ### 20.4 Text Rendering
@@ -2768,14 +2746,14 @@ for waveforms.
 ### 20.5 File Operations
 
 **Save to BMP**: the `SAVE` directive dispatches to the shared **`KeySave`**
-procedure (`DebugDisplayUnit.pas`, ~2839–2866), not a `SaveBitmap` with a
-`BitmapPtr xor 1` (which does not exist — see §19). `KeySave` writes the window
-bitmap to `<name>.bmp` (default the window name), or a desktop region when given
-the `WINDOW` keyword or explicit `l t w h` coordinates.
+procedure (`DebugDisplayUnit.pas`, 2839–2871), not a `SaveBitmap` with a
+`BitmapPtr xor 1` (which does not exist - see §19). `KeySave` needs a file name: a string
+element gives `<name>.bmp` from `Bitmap[1]`; the `WINDOW` keyword or four numbers `l t w h`
+capture a desktop region and then also need a name. A bare `SAVE` with none of these writes nothing.
 
 **LOGIC dispatch** (`LOGIC_Update`, lines 1060–1061): `key_save: KeySave;`
 
-**Behavior**: writes the current rendered window image to a `.bmp` file.
+**Behavior**: writes `Bitmap[1]` (the presentation copy) to the named `.bmp` file, or the captured desktop region.
 
 ---
 
@@ -2783,13 +2761,13 @@ the `WINDOW` keyword or explicit `l t w h` coordinates.
 
 ### 21.1 Window Creation Sequence
 
-**Trigger**: Host software calls `CreateDebugDisplay(display_type, element_array)`.
+**Trigger**: `DebugUnit.pas` calls `TDebugDisplayForm.Create(Application)` when the parsed message is a create (`P2.DebugDisplayType[0] = 1`, lines 221-225). There is no `CreateDebugDisplay` routine.
 
 **LOGIC Creation** (display_type = `dis_logic` = 0). The sequence below reflects the
 real v55 flow; note the corrections vs. earlier revisions: the buffer is the 1-D
 `LogicSampleBuff` (no `FillChar` of a 65 536-int array), there is no `BitmapPtr`
 swap, and the default pack state is the **unpacked** `SetPack(0,…)` set by
-`SetDefaults` (line 2915) — *not* `LONGS_1BIT`. A literal `LONGS_*..BYTES_*`
+`SetDefaults` (line 2915) - *not* `LONGS_1BIT`. A literal `LONGS_*..BYTES_*`
 directive is required to change it (via `KeyPack`).
 
 ```pascal
@@ -2814,7 +2792,7 @@ vLogicIndex := 0;
 //      SetTextMetrics; vWidth:=vSamples*vSpacing; vHeight:=vLogicIndex*ChrHeight;
 //      SetSize(...)                                            (1028-1031)
 
-// 5. Bitmaps are the shared Bitmap[0]/Bitmap[1] (32-bit); Bitmap[0] is the render
+// 5. Bitmaps are the shared Bitmap[0]/Bitmap[1] (pf24bit); Bitmap[0] is the render
 //    target, Bitmap[1] the presentation copy (fixed roles, no swap).
 
 // 6. Sample-buffer state: SamplePtr := 0; SamplePop := 0; (LogicSampleBuff is a
@@ -2826,7 +2804,7 @@ vLogicIndex := 0;
 //    (1 sample/long, 32-bit, mask $FFFFFFFF, shift 32, count 1); an explicit
 //    LONGS_*..BYTES_* directive calls KeyPack → SetPack (4146-4156).
 
-// 9. Initial clear + present: ClearBitmap; BitmapToCanvas(0).
+// 9. SetSize ends with ClearBitmap (2970), so the window starts cleared.
 ```
 
 **Source Locations**:
@@ -2836,7 +2814,7 @@ vLogicIndex := 0;
 
 ### 21.2 Configuration Parameter Processing
 
-**Parameter Parsing Loop** (lines 940-1006 — actual v55 source):
+**Parameter Parsing Loop** (lines 940-1006 - actual v55 source):
 ```pascal
 while not NextEnd do
 begin
@@ -2881,7 +2859,7 @@ end;
 There is **no `KeyTrigger` helper** in v55. Initial trigger state is set at the end
 of `LOGIC_Configure` (lines 1019–1023); the `TRIGGER` directive is then handled
 **inline** in `LOGIC_Update` (lines 1043–1049). `TRIGGER` takes **mask, match, and
-an optional offset** — no holdoff operand and no `vTriggerPos`/`SampleSets` clamp.
+an optional offset** - no holdoff operand and no `vTriggerPos`/`SampleSets` clamp.
 
 ```pascal
 // Configure-time defaults (1019-1023):
@@ -2951,7 +2929,7 @@ to the channel's vertical extent in `LOGIC_Draw` (line 1137).
 LogicSampleBuff: array[0..LogicSets - 1] of integer;   // LogicSets = 2048
 ```
 
-**Initialization** — the relevant state for a fresh LOGIC window:
+**Initialization** - the relevant state for a fresh LOGIC window:
 ```pascal
 SamplePtr     := 0;     // next write slot
 SamplePop     := 0;     // valid sample count (0..vSamples)
@@ -2981,7 +2959,7 @@ Display: Black (cleared), no waveforms
 Buffer: Empty (SamplePop = 0)
 Trigger: Disabled or armed (depending on configuration)
 Packing: unpacked SetPack(0,…) default, or configured mode
-Channels: vIndex channels configured with labels/colors
+Channels: vLogicIndex rows configured with labels/colors
 ```
 
 **Ready for Data**: Window now waits for LOGIC_Update calls with sample data.
@@ -3022,7 +3000,7 @@ read for this document** and is therefore not asserted here. What can be stated 
 the source:
 
 - The LOGIC sample buffer is the **static global `LogicSampleBuff`**
-  (`array[0..LogicSets-1]`), shared across the program — it is **not** allocated or
+  (`array[0..LogicSets-1]`), shared across the program - it is **not** allocated or
   freed per window. (Earlier text called it `SampleBuff`, which does not exist.)
 - Runtime state reset is done by `CLEAR` (lines 1052–1059), not by destruction:
   `vTriggered := False`, `ClearBitmap`, `SamplePop := 0`, `vRateCount := 0`.
@@ -3035,7 +3013,7 @@ documented here to avoid fabrication.
 
 ## 22. Summary
 
-The **LOGIC** display window is a comprehensive digital logic analyzer for the Propeller 2 debug environment. It combines the visualization capabilities of hardware logic analyzers with the flexibility of software-based signal processing.
+The **LOGIC** display window is a digital logic analyzer for the Propeller 2 debug environment. It gives a software version of the trigger, holdoff and channel display of a hardware logic analyzer.
 
 ### 22.1 Key Capabilities
 
@@ -3047,7 +3025,7 @@ The **LOGIC** display window is a comprehensive digital logic analyzer for the P
 
 **Data Acquisition**:
 - 2048-sample circular buffer
-- 12 packing modes (1-bit to 32-bit)
+- 12 packing modes (1-bit to 16-bit samples), plus the unpacked 32-bit default
 - Support for SIGNED and ALT modifiers
 - Efficient serial transmission
 
@@ -3073,10 +3051,9 @@ The **LOGIC** display window is a comprehensive digital logic analyzer for the P
 ### 22.2 Performance Profile
 
 **Strengths**:
-- Efficient for digital signal visualization
-- Low memory usage (8 KB sample buffer + display bitmaps scale with window size)
-- Flexible data packing (32× bandwidth reduction)
-- Edge-sensitive trigger reduces false triggers
+- Small fixed cost: an 8 KB sample buffer, plus display bitmaps that scale with window size
+- Data packing: up to 32 samples per long (`LONGS_1BIT`)
+- Edge-sensitive trigger: a static matching signal triggers once, not on every sample
 
 **Limitations**:
 - Limited to 32 channels
@@ -3114,7 +3091,7 @@ The **LOGIC** display window is a comprehensive digital logic analyzer for the P
 
 ### 22.4 Integration with P2 Workflow
 
-The LOGIC window seamlessly integrates into the P2 debug ecosystem:
+The LOGIC window fits into the P2 debug flow like this:
 
 1. **P2 Sampling**: Sample digital signals at full speed
 2. **Packing**: Pack multiple samples per transmission
@@ -3132,12 +3109,43 @@ The LOGIC window embodies a "hardware logic analyzer in software" design philoso
 
 - **Familiarity**: Similar to traditional logic analyzer UX
 - **Flexibility**: Software-based trigger and display control
-- **Efficiency**: Optimized for serial bandwidth and rendering performance
+- **Serial economy**: packed samples (`LONGS_1BIT` carries 32 samples per long) cut the numbers sent
 - **Integration**: Shares infrastructure with other display types
 - **Simplicity**: Straightforward configuration and operation
 
-This balance makes LOGIC ideal for both quick signal visualization and detailed timing analysis.
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
 
 ---
 
-**End of LOGIC Theory of Operations**
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

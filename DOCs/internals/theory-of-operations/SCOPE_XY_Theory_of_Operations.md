@@ -1,27 +1,48 @@
-# SCOPE_XY Display Window - Theory of Operations
+# PNut-TS - SCOPE_XY Display Window Theory of Operations
+A joint project between Chip Gracey and Stephen M Moraco.
 
-**Current as of**: PNut v55 for Propeller 2
-**Directive coverage verified**: 2026-06-01 against `DebugDisplayUnit.pas` (v55)
-**Companion**: [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) — cross-window config/display/keyboard/mouse reference
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how the SCOPE_XY debug display window works in PNut v55: how it is configured, how samples are packed, buffered and plotted, and the numeric rules a port has to match. Every claim cites the Pascal routine it comes from (`REF-V52A/DebugDisplayUnit.pas`, which is identical to v55), so you can read the source alongside. Directive coverage was last verified against `DebugDisplayUnit.pas` (v55) on 2026-06-01, and the line citations and worked examples were re-checked on 2026-12-03.
 
 ## Table of Contents
 
-1. [Introduction](#1-introduction)
-2. [Architecture Overview](#2-architecture-overview)
-3. [Display Type and Constants](#3-display-type-and-constants)
-4. [Data Structures](#4-data-structures)
-5. [Configuration and Initialization](#5-configuration-and-initialization)
-6. [Coordinate Systems](#6-coordinate-systems)
-7. [Display Modes](#7-display-modes)
-8. [Sample Processing](#8-sample-processing)
-9. [Rendering Pipeline](#9-rendering-pipeline)
-10. [Scaling and Transformations](#10-scaling-and-transformations)
-11. [User Commands](#11-user-commands)
-12. [Performance Characteristics](#12-performance-characteristics)
-13. [Comparison with Other Display Types](#13-comparison-with-other-display-types)
-14. [Usage Examples](#14-usage-examples)
-15. [Implementation Details](#15-implementation-details)
-16. [Summary](#16-summary)
+On this Page:
+
+- [1. Introduction](#1-introduction) - what the window plots, key features, key methods
+- [2. Architecture Overview](#2-architecture-overview) - where it sits in the debug display system, data flow
+- [3. Display Type and Constants](#3-display-type-and-constants) - buffer constants, size limits, defaults
+- [4. Data Structures](#4-data-structures) - sample buffer, configuration variables, receiving types for a port
+- [4a. Directive Reference](#4a-directive-reference-v55-verified) - every directive with its clamp and source lines
+- [5. Configuration and Initialization](#5-configuration-and-initialization) - `SCOPE_XY_Configure`, size, scale
+- [6. Coordinate Systems](#6-coordinate-systems) - Cartesian, polar, logarithmic
+- [7. Display Modes](#7-display-modes) - persistent and fading
+- [8. Sample Processing](#8-sample-processing) - `SCOPE_XY_Update`
+- [9. Rendering Pipeline](#9-rendering-pipeline) - `SCOPE_XY_Plot` and `SmoothDot`
+- [10. Scaling and Transformations](#10-scaling-and-transformations) - worked numbers
+- [11. User Commands](#11-user-commands) - configuration and runtime commands
+- [12. Performance Characteristics](#12-performance-characteristics) - memory and render cost
+- [13. Comparison with Other Display Types](#13-comparison-with-other-display-types) - SCOPE and PLOT
+- [14. Usage Examples](#14-usage-examples) - Spin2 snippets
+- [15. Implementation Details](#15-implementation-details) - fixed point, trig and log helpers
+- [16. Element Array Protocol Specification](#16-element-array-protocol-specification) - how configuration and samples arrive
+- [17. Buffer Management and Timing](#17-buffer-management-and-timing) - circular buffer, opacity decay, rate control
+- [18. Bitmap System and Double-Buffering](#18-bitmap-system-and-double-buffering) - bitmaps and `SmoothDot`
+- [19. Shared Infrastructure](#19-shared-infrastructure) - packing, colors, text, `SAVE`
+- [20. Initialization Lifecycle](#20-initialization-lifecycle) - window creation to teardown
+- [21. Summary](#21-summary) - capabilities and use cases
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) - cross-window config, display, keyboard and mouse reference
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ---
 
@@ -182,7 +203,7 @@ scope_xy_wmax = SmoothFillMax;           // Maximum size (2048)
 ### 3.4 Default Values
 
 ```pascal
-// From SCOPE_XY_Configure (lines 1388-1392) — SCOPE_XY-specific overrides only
+// From SCOPE_XY_Configure (lines 1388-1392): SCOPE_XY-specific overrides only
 vRange       := $7FFFFFFF;       // Default range (max 32-bit signed)
 vRate        := 1;               // Default rate divisor
 vDotSize     := 6;               // Default dot diameter (larger than SCOPE)
@@ -241,7 +262,7 @@ vScale          : extended;      // Scale factor: vScale = (width/2) / vRange
 vPolar          : boolean;       // True = polar coords, False = Cartesian
 vLogScale       : boolean;       // True = logarithmic scale, False = linear
 vSamples        : integer;       // Fade buffer depth (0 = persistent, >0 = fading)
-vTwoPi          : int64;         // Full circle value for polar mode (line 315 — NOT integer)
+vTwoPi          : int64;         // Full circle value for polar mode (line 315, NOT integer)
 vTheta          : integer;       // Angular offset for polar mode
 vLabel          : array[0..Channels - 1] of string;
 vColor          : array[0..Channels - 1] of integer;
@@ -270,13 +291,14 @@ vScale := vWidth / 2 / vRange;
 - `0`: Persistent (accumulating) display
 - `>0`: Fading display with opacity decay
 
-**vTwoPi**: Full-circle value (polar) — **`int64`** (source line 315), not `integer`.
-- Default `$100000000` = 4,294,967,296 = 2³² (set by `KeyTwoPi` line 2739 and `SetDefaults` line 2909). This value **cannot fit a signed int32** ($7FFFFFFF max), which is precisely why the source declares it `int64`. The `-1` shorthand maps to `-$100000000` (clockwise), also outside int32 range.
-- ⚠️ **TS-port note**: A JavaScript `number`-with-32-bit-op (or any int32 receiver) **corrupts** this default — `2³²` truncates/wraps to `0`, and the divisor `(y + vTheta) / vTwoPi` in the polar transform (line 1537) then divides by zero or yields nonsense. The port must hold `vTwoPi` as a `BigInt` or otherwise precision-safe 64-bit-capable path; the transform divide must preserve 53-bit-safe precision.
+**vTwoPi**: Full-circle value (polar), **`int64`** (source line 315), not `integer`.
+- Default `$100000000` = 4,294,967,296 = 2³² (set by `KeyTwoPi` line 2739 and `SetDefaults` line 2909). This value **cannot fit a signed int32** ($7FFFFFFF max), which is precisely why the source declares it `int64`. The `-1` shorthand maps to `-$100000000` (clockwise, `KeyTwoPi` line 2744), also outside int32 range.
+
+**NOTE:** *A JavaScript `number` used with 32-bit operators (or any int32 receiver) corrupts this default: `2³²` wraps to `0`, and the divisor `(y + vTheta) / vTwoPi` in the polar transform (line 1537) then divides by zero or yields nonsense. A port must hold `vTwoPi` in a precision-safe 64-bit-capable path (a `BigInt`, or a `number` used only with arithmetic operators, which is exact up to 2^53).*
 
 #### Receiving types & numeric parity (TS-port contract)
 
-These are the Pascal receiver types each SCOPE_XY directive/parameter writes into — the contract a TypeScript port must honor to stay byte-identical:
+These are the Pascal receiver types each SCOPE_XY directive/parameter writes into. This is the contract a TypeScript port must honor to stay byte-identical:
 
 | Receiver | Source type | Line | TS-port requirement |
 |---|---|---|---|
@@ -284,16 +306,16 @@ These are the Pascal receiver types each SCOPE_XY directive/parameter writes int
 | `opacity` (param of `SCOPE_XY_Plot`) | **byte** | 1511 | 0..255; passed as `255` (persistent) or decayed `opa` (fading) |
 | `vScale` | **extended** (float) | 348 | floating-point, not integer scaling |
 | `val` | signed-32 **integer** | 358 | the raw element value every `NextNum`/`KeyVal*` reads |
-| all other receivers (`vRange`, `vSamples`, `vRate`, `vDotSize`, `vWidth`, `vHeight`, `vTheta`, `vIndex`, `vColor[]`, …) | signed-32 **integer** | — | standard 32-bit signed |
+| all other receivers (`vRange`, `vSamples`, `vRate`, `vDotSize`, `vWidth`, `vHeight`, `vTheta`, `vIndex`, `vColor[]`, ...) | signed-32 **integer** | - | standard 32-bit signed |
 
 **Numeric parity notes** (divergences a naïve `number`-based port would introduce):
 
-1. **Polar transform is inlined, not shared.** SCOPE_XY computes its own polar conversion in `SCOPE_XY_Plot` — `Tf := Pi / 2 - (y + vTheta) / vTwoPi * Pi * 2;` (line 1537) — and does **not** call the shared `PolarToCartesian` helper used elsewhere. Port the inline form verbatim.
-2. **Coordinate outputs use banker's `Round`.** Lines 1522-1523, 1527-1528, 1539-1540 all use Pascal `Round`, which is **round-half-to-even** (banker's rounding) — *not* `Math.round` (round-half-up). A port using `Math.round` will diverge on exact `.5` boundaries.
-3. **`val * 2` in SIZE can overflow int32 and wrap negative** (line 1404, *before* the `Within` clamp). In Pascal the multiply wraps within 32 bits, so a large `val` can produce a negative product that the clamp then pins to the floor (32). A TS `number` does **not** wrap — it would carry the full magnitude into the clamp and pin to the ceiling (2048) instead. Documented divergence; match Pascal's wrap-then-clamp to stay identical.
-4. **Asymmetric log widening.** Cartesian-log uses `Log2(Int64(vRange) + 1)` (line 1519 — deliberate int64 widen so `vRange = $7FFFFFFF` plus 1 does not overflow), while polar-log uses `Log2(vRange)` (line 1534 — no widen, no `+1`). Preserve the asymmetry exactly; do not "normalize" the two.
-5. **`div` truncates toward zero** (e.g. `k * 255 div vSamples`, line 1499) — match with truncation, not floor, for negative results.
-6. **`UnPack` uses a *logical* shift-right** (`v := v shr vPackShift`, line 1891 in §19.1) for field extraction, then performs **signed sign-extension** only when `vPackSignx` is set (the `SIGNED` packing flag). A port must use an unsigned `>>>` for the field shift and apply sign-extension separately.
+1. **Polar transform is inlined, not shared.** SCOPE_XY computes its own polar conversion in `SCOPE_XY_Plot`, `Tf := Pi / 2 - (y + vTheta) / vTwoPi * Pi * 2;` (line 1537), and does **not** call the shared `PolarToCartesian` helper used elsewhere. Port the inline form verbatim.
+2. **Coordinate outputs use banker's `Round`.** Lines 1522-1523, 1527-1528, 1539-1540 all use Pascal `Round`, which is **round-half-to-even** (banker's rounding), *not* `Math.round` (round-half-up). A port using `Math.round` will diverge on exact `.5` boundaries.
+3. **`val * 2` in SIZE can overflow int32 and wrap negative** (line 1404, *before* the `Within` clamp). In Pascal the multiply wraps within 32 bits, so a large `val` can produce a negative product that the clamp then pins to the floor (32). A TS `number` does **not** wrap, so it would carry the full magnitude into the clamp and pin to the ceiling (2048) instead. Documented divergence; match Pascal's wrap-then-clamp to stay identical.
+4. **Asymmetric log widening.** Cartesian-log uses `Log2(Int64(vRange) + 1)` (line 1519, a deliberate int64 widen so `vRange = $7FFFFFFF` plus 1 does not overflow), while polar-log uses `Log2(vRange)` (line 1534, no widen and no `+1`). Preserve the asymmetry exactly; do not "normalize" the two.
+5. **`div` truncates toward zero** (e.g. `k * 255 div vSamples`, line 1499). Match with truncation, not floor, for negative results.
+6. **`UnPack` uses a *logical* shift-right** (`v := v shr vPackShift`, line 4169, see §19.1) for field extraction, then performs **signed sign-extension** only when `vPackSignx` is set (the `SIGNED` packing flag). A port must use an unsigned `>>>` for the field shift and apply sign-extension separately.
 
 ### 4.3 Display State Variables
 
@@ -321,7 +343,7 @@ Accepted during `SCOPE_XY_Configure` (lines 1386–1441).
 
 | Directive | Syntax | Default | Clamped range | Pascal lines | Notes |
 |---|---|---|---|---|---|
-| `TITLE` | `TITLE 'str'` | *(unverified — see note)* | — | `1398-1399` | Window caption |
+| `TITLE` | `TITLE 'str'` | `<name> - SCOPE_XY` (see note in §5.2) | - | `1398-1399` | Window caption (`KeyTitle`, line 2689) |
 | `POS` | `POS left top` | Cascaded | Screen coords | `1400-1401` | |
 | `SIZE` | `SIZE val` | `vWidth = 256` (from `SetDefaults` 2884) | stored width = `Within(val*2, 32, 2048)` | `1402-1406` | **One value only (square).** `vWidth = Within(val*2, 32, 2048); vHeight = vWidth`. The clamp pins the **doubled** value to 32..2048 px; there is no 16..1024 clamp on `val` itself. |
 | `RANGE` | `RANGE n` | `$7FFFFFFF` | 1..`$7FFFFFFF` | `1407-1408` | Coordinate extent; both axes |
@@ -330,13 +352,13 @@ Accepted during `SCOPE_XY_Configure` (lines 1386–1441).
 | `DOTSIZE` | `DOTSIZE n` | `6` | 2..20 | `1413-1414` | Dot diameter in pixels |
 | `TEXTSIZE` | `TEXTSIZE n` | `FontSize` (default 10) | 6..200 | `1415-1416` | Label font size |
 | `COLOR` | `COLOR back grid` | Black / Gray | RGB24 | `1417-1419` | Background then grid color |
-| `POLAR` | `POLAR {twopi {theta}}` | Off | — | `1420-1421` | Enables polar (rho, theta) mode; see §6.2 |
-| `LOGSCALE` | `LOGSCALE` | Off (linear) | — | `1422-1423` | Logarithmic scale on both axes |
-| `HIDEXY` | `HIDEXY` | Off | — | `1424-1425` | Suppresses on-screen measurement cursor; does **not** block `PC_MOUSE` |
+| `POLAR` | `POLAR {twopi {theta}}` | Off | - | `1420-1421` | Enables polar (rho, theta) mode; see §6.2 |
+| `LOGSCALE` | `LOGSCALE` | Off (linear) | - | `1422-1423` | Logarithmic scale on both axes |
+| `HIDEXY` | `HIDEXY` | Off | - | `1424-1425` | Suppresses on-screen measurement cursor; does **not** block `PC_MOUSE` |
 | Packing | `LONGS_1BIT`…`BYTES_4BIT` | `LONGS_1BIT` | 12 modes | `1426-1427` | Sub-sample packing density |
-| *label string* | `'label' {color}` | — | up to 8 traces | `1429-1434` | One string per trace; optional RGB24 color follows. **9th+ label saturates:** `if vIndex <> Channels then Inc(vIndex)` (line 1431) caps `vIndex` at 8, so any label beyond the 8th **overwrites slot 8** (`vLabel[7]`/`vColor[7]`) rather than extending the array. |
+| *label string* | `'label' {color}` | - | up to 8 traces | `1429-1434` | One string per trace; optional RGB24 color follows. **9th+ label saturates:** `if vIndex <> Channels then Inc(vIndex)` (line 1431) caps `vIndex` at 8, so any label beyond the 8th **overwrites slot 8** (`vLabel[7]`/`vColor[7]`) rather than extending the array. |
 
-**SIZE specifics**: `SIZE` takes **one** numeric value (the half-width / radius). The stored width is `Within(val * 2, 32, 2048)` — the **doubled** value is clamped to 32..2048 px; there is **no** clamp on `val` to 16..1024. Height mirrors width (`vHeight := vWidth`), enforcing a square display. The default `vWidth` is `256`, set by `SetDefaults` (line 2884) — it is **not** set in `SCOPE_XY_Configure`. So `256` is the default *width*; `512` only results from an explicit `SIZE 256` (`val*2 = 512`). Pascal: `vWidth := Within(val * 2, scope_xy_wmin, scope_xy_wmax); vHeight := vWidth` (lines 1404–1405; `scope_xy_wmin = 32`, `scope_xy_wmax = SmoothFillMax = 2048`). Note: a bare `SIZE` with no following number hits `else Continue` (line 1404), skipping the `vHeight := vWidth` mirror entirely — both dimensions keep their prior values.
+**SIZE specifics**: `SIZE` takes **one** numeric value (the half-width / radius). The stored width is `Within(val * 2, 32, 2048)`: the **doubled** value is clamped to 32..2048 px; there is **no** clamp on `val` to 16..1024. Height mirrors width (`vHeight := vWidth`), enforcing a square display. The default `vWidth` is `256`, set by `SetDefaults` (line 2884). It is **not** set in `SCOPE_XY_Configure`. So `256` is the default *width*; `512` only results from an explicit `SIZE 256` (`val*2 = 512`). Pascal: `vWidth := Within(val * 2, scope_xy_wmin, scope_xy_wmax); vHeight := vWidth` (lines 1404-1405; `scope_xy_wmin = 32`, `scope_xy_wmax = SmoothFillMax = 2048`). Note: a bare `SIZE` with no following number hits `else Continue` (line 1404), skipping the `vHeight := vWidth` mirror entirely, so both dimensions keep their prior values.
 
 **POLAR specifics**: Calling `POLAR` invokes `KeyTwoPi` which sets `vPolar := True`, `vTwoPi := $100000000` (2³²), `vTheta := 0`. An optional first numeric argument overrides `vTwoPi` (pass `0` or `-1` for ±2³² default; any other value sets degrees/custom units). An optional second argument sets `vTheta` (angular offset). Examples:
 ```
@@ -364,7 +386,7 @@ Accepted during `SCOPE_XY_Update` (lines 1443–1509).
 
 ### Keyboard & mouse
 
-All input handling is **shared across all nine display windows** — SCOPE_XY has no unique keyboard logic.
+All input handling is **shared across all nine display windows**. SCOPE_XY has no unique keyboard logic.
 
 | Handler | Lines | Behavior |
 |---|---|---|
@@ -376,10 +398,10 @@ All input handling is **shared across all nine display windows** — SCOPE_XY ha
 | `SendKeyPress` | 3579–3583 | Transmits 1 LONG = `vKeyPress` byte (0 if none), then clears it |
 | `SendMousePos` | 3537–3577 | Transmits 2 LONGs: position+buttons+wheel, then pixel color |
 
-**SCOPE_XY cursor coordinate mapping** — ⚠️ the scaled/polar transform below is the
-**on-screen readout** (`FormMouseMove` lines 676–718) only. `SendMousePos` (3537–3577)
+**SCOPE_XY cursor coordinate mapping.** The scaled/polar transform below is the
+**on-screen readout** (`FormMouseMove` lines 676-718) only. `SendMousePos` (3537-3577)
 has **no `dis_scope_xy` branch**, so `PC_MOUSE` transmits the **raw client-pixel** `x,y`
-to the P2 — *not* the scaled data value or polar `(rho,theta)` shown on screen.
+to the P2, *not* the scaled data value or polar `(rho,theta)` shown on screen.
 
 On-screen readout (`FormMouseMove`):
 - **Cartesian mode** (linear): cursor pixel offset from center is divided by `vScale` to recover data units → reported as `x,y`.
@@ -450,7 +472,7 @@ end;
 
 | Parameter | Command | Default | Range | Purpose |
 |-----------|---------|---------|-------|---------|
-| Title | `TITLE 'string'` | *(unverified)* | - | Window title — see §5.2 note below |
+| Title | `TITLE 'string'` | `<name> - SCOPE_XY` | - | Window title, see the note below |
 | Position | `POS x y` | Cascaded | Screen coords | Window position |
 | Size | `SIZE radius` | `vWidth = 256` (SetDefaults) | stored width `Within(val*2, 32, 2048)` | Width = height = `Within(radius × 2, 32, 2048)`; no 16..1024 clamp on radius |
 | Range | `RANGE value` | $7FFFFFFF | 1-$7FFFFFFF | Coordinate system extent |
@@ -464,7 +486,7 @@ end;
 | Hide XY | `HIDEXY` | Show | - | Hide mouse coordinates |
 | Packing | `LONGS_1BIT` etc. | LONGS_1BIT | 12 modes | Data packing format |
 
-> **TITLE default provenance** — ⚠️ *unverified against earlier drafts.* `SCOPE_XY_Configure` does **not** set a title. The window caption is established at **form-create** time (line 626): `SetCaption(PChar(P2.DebugDisplayValue[1]) + ' - ' + TypeName[DisplayType])`, and `TypeName[dis_scope_xy] = 'SCOPE_XY'` (uppercase, line 132). With no `TITLE` directive the supplied caption string is empty, yielding a default caption of `' - SCOPE_XY'`. The literal **`"Scope_XY"`** (mixed-case) appearing in earlier drafts is **not** found in `SCOPE_XY_Configure` and does not match the uppercase `TypeName` constant — treat it as unverified; the verified default derives from `TypeName` at form-create, not from Configure.
+> **TITLE default provenance.** `SCOPE_XY_Configure` does **not** set a title. The window caption is established at **form-create** time (line 626): `SetCaption(PChar(P2.DebugDisplayValue[1]) + ' - ' + TypeName[DisplayType])`, and `TypeName[dis_scope_xy] = 'SCOPE_XY'` (uppercase, line 132). Element 1 of the creation array is the display name string the program gave (as in ``debug(`SCOPE_XY MyXY ...)``), so with no `TITLE` directive the caption is `MyXY - SCOPE_XY`. An empty name gives `' - SCOPE_XY'`. `TITLE` replaces the whole caption through `KeyTitle` (line 2689). The mixed-case literal `"Scope_XY"` that appeared in earlier drafts is not in the source.
 
 ### 5.3 Size Parameter Special Handling
 
@@ -576,7 +598,7 @@ Y := Round(Rf * sin(Tf) * $100);
 - First value: rho (radius, 0 to vRange)
 - Second value: theta (angle in vTwoPi units)
 
-**Configuration** (KeyTwoPi, lines 2728-2742):
+**Configuration** (KeyTwoPi, lines 2736-2749):
 ```pascal
 vPolar := True;
 vTwoPi := $100000000;         // Default full circle value (2^32)
@@ -672,7 +694,7 @@ screen_y = (bitmap_height / 2) × 256 - y
 
 - Centers coordinate system at display center
 - Y-axis inverted (positive Y = up)
-- Fixed-point format (8.8, shift by 7 = multiply by 128, then shift by 1 for centering)
+- Fixed-point format: the transformed `x`/`y` carry 8 fractional bits (the `$100` factor), and `vBitmapWidth shl 7` is `(width / 2) * 256`, the center in the same units
 
 ---
 
@@ -682,7 +704,7 @@ SCOPE_XY supports two display modes: **Persistent** and **Fading**.
 
 ### 7.1 Persistent Mode
 
-**Activation**: `SAMPLES 0` (explicit — *not* the default; the default is 256 → fading, per SetDefaults line 2886)
+**Activation**: `SAMPLES 0` (explicit, *not* the default; the default is 256, which is fading, per SetDefaults line 2886)
 
 **Behavior**:
 - Points accumulate on display
@@ -759,8 +781,8 @@ opacity = 255 - (age / max_age) × 255
 vSamples = 100
 
 k = 0 (newest):   opa = 255 - (0 × 255 / 100) = 255 (fully opaque)
-k = 50 (middle):  opa = 255 - (50 × 255 / 100) = 127 (half opaque)
-k = 99 (oldest):  opa = 255 - (99 × 255 / 100) = 2 (nearly transparent)
+k = 50 (middle):  opa = 255 - (50 × 255 div 100) = 255 - 127 = 128 (about half opaque)
+k = 99 (oldest):  opa = 255 - (99 × 255 div 100) = 255 - 252 = 3 (nearly transparent)
 ```
 
 **Use Cases**:
@@ -964,10 +986,10 @@ x_value = -100:  X_pixels = -100 × 2.56 × 256 = -65,536
 x_value = 0:     X_pixels = 0
 x_value = +100:  X_pixels = +100 × 2.56 × 256 = +65,536
 
-After centering (vBitmapWidth shl 7 = 32,768):
-  -100 → -32,768 (left edge)
-  0    → 0 (center)
-  +100 → +32,768 (right edge)
+After centering (vBitmapWidth shl 7 = 512 × 128 = 65,536):
+  -100 → 0 (left edge, pixel 0)
+  0    → 65,536 (center, pixel 256)
+  +100 → 131,072 (right edge, pixel 512)
 ```
 
 ### 10.2 Cartesian Log Transformation
@@ -995,8 +1017,8 @@ Linear mapping:
 
 Log mapping:
   r = 1:    log_r = log2(2) / log2(1001) × 256 ≈ 25.6
-  r = 10:   log_r = log2(11) / log2(1001) × 256 ≈ 87.6
-  r = 100:  log_r = log2(101) / log2(1001) × 256 ≈ 168.3
+  r = 10:   log_r = log2(11) / log2(1001) × 256 ≈ 88.8
+  r = 100:  log_r = log2(101) / log2(1001) × 256 ≈ 171.0
   r = 1000: log_r = log2(1001) / log2(1001) × 256 = 256
 ```
 
@@ -1179,28 +1201,28 @@ Example: 4 traces × 100 samples = 400 SmoothDot calls (moderate)
 
 ### 14.1 Lissajous Figure (Persistent)
 
+In each example, one `debug(` statement creates the window (the first word after the display type is the window name) and later `debug(` statements send samples to it by that name, with `` `(...) `` printing the values. `SAMPLES 0` is set where the example says persistent, because the default is the 256-sample fading trail (`SetDefaults`, line 2886).
+
 **Configuration**:
-```
-SCOPE_XY SIZE 256 RANGE 100 'XY'
+```spin2
+debug(`SCOPE_XY MyXY SIZE 256 RANGE 100 SAMPLES 0 'XY')
 ```
 
 **P2 Code**:
 ```spin2
-t := 0
-repeat
-  x := sin(t) * 100
-  y := sin(t * 2) * 100
-  debug(`scope_xy `x `y)
-  t := (t + 1) // 360
+repeat t from 0 to 359
+  x := qsin(100, t, 360)
+  y := qsin(100, t * 2, 360)
+  debug(`MyXY `(x, y))
 ```
 
-**Result**: Classic Lissajous figure (2:1 frequency ratio).
+**Result**: Classic Lissajous figure (2:1 frequency ratio), accumulating because `SAMPLES 0` is persistent.
 
 ### 14.2 Trajectory with Fading Trail
 
 **Configuration**:
-```
-SCOPE_XY SIZE 256 RANGE 100 SAMPLES 50 'Position'
+```spin2
+debug(`SCOPE_XY MyXY SIZE 256 RANGE 100 SAMPLES 50 'Position')
 ```
 
 **P2 Code**:
@@ -1212,7 +1234,7 @@ vy := 3
 repeat
   x := (x + vx) // 200 - 100
   y := (y + vy) // 200 - 100
-  debug(`scope_xy `x `y)
+  debug(`MyXY `(x, y))
 ```
 
 **Result**: Moving point with 50-sample fading trail.
@@ -1220,15 +1242,15 @@ repeat
 ### 14.3 Polar Plot (Spiral)
 
 **Configuration**:
-```
-SCOPE_XY SIZE 256 RANGE 100 POLAR 360
+```spin2
+debug(`SCOPE_XY MyXY SIZE 256 RANGE 100 POLAR 360 SAMPLES 0)
 ```
 
 **P2 Code**:
 ```spin2
 repeat angle from 0 to 360
   rho := angle / 2
-  debug(`scope_xy `rho `angle)
+  debug(`MyXY `(rho, angle))
 ```
 
 **Result**: Archimedean spiral (rho = k × theta).
@@ -1236,8 +1258,8 @@ repeat angle from 0 to 360
 ### 14.4 Log Scale (Wide Dynamic Range)
 
 **Configuration**:
-```
-SCOPE_XY SIZE 256 RANGE 1000 LOGSCALE 'Log'
+```spin2
+debug(`SCOPE_XY MyXY SIZE 256 RANGE 1000 LOGSCALE SAMPLES 0 'Log')
 ```
 
 **P2 Code**:
@@ -1245,7 +1267,7 @@ SCOPE_XY SIZE 256 RANGE 1000 LOGSCALE 'Log'
 repeat i from 1 to 1000
   x := i
   y := i
-  debug(`scope_xy `x `y)
+  debug(`MyXY `(x, y))
 ```
 
 **Result**: Diagonal line with log scale (spreads out low values).
@@ -1253,20 +1275,18 @@ repeat i from 1 to 1000
 ### 14.5 Multi-Trace Phase Diagram
 
 **Configuration**:
-```
-SCOPE_XY SIZE 256 RANGE 100 SAMPLES 100
-      'Trace1' $FF0000
-      'Trace2' $00FF00
+```spin2
+debug(`SCOPE_XY MyXY SIZE 256 RANGE 100 SAMPLES 100 'Trace1' $FF0000 'Trace2' $00FF00)
 ```
 
 **P2 Code**:
 ```spin2
-repeat t from 0 to 360
-  x1 := sin(t) * 100
-  y1 := cos(t) * 100
-  x2 := sin(t * 2) * 50
-  y2 := cos(t * 2) * 50
-  debug(`scope_xy `x1 `y1 `x2 `y2)
+repeat t from 0 to 359
+  x1 := qsin(100, t, 360)
+  y1 := qcos(100, t, 360)
+  x2 := qsin(50, t * 2, 360)
+  y2 := qcos(50, t * 2, 360)
+  debug(`MyXY `(x1, y1, x2, y2))
 ```
 
 **Result**: Two traces with different frequencies, fading trails.
@@ -1422,11 +1442,11 @@ SCOPE_XY_Configure:
 
 ### 16.5 SCOPE_XY Sample Data Message Example
 
-**Persistent Mode** (2 traces, LONGS_16BIT packing):
+**Persistent Mode** (2 traces, `LONGS_16BIT SIGNED` packing; without `SIGNED` the negative halves would unpack as unsigned 16-bit values, and the low half of each long is unpacked first):
 ```
 Element Array:
 [0] type=ele_num   value=$00640032       → packed: x0=50, y0=100
-[1] type=ele_num   value=$FF9CFF38       → packed: x1=-100, y1=-200
+[1] type=ele_num   value=$FF38FF9C       → packed: x1=-100, y1=-200
 [2] type=ele_num   value=$003200C8       → packed: x0=200, y0=50
 [3] type=ele_num   value=$FFD6FF9C       → packed: x1=-100, y1=-42
 [4] type=ele_end   value=0
@@ -1438,7 +1458,7 @@ SCOPE_XY_Update:
   NextNum → $00640032
     UnPack → samp[0] = 50 (x0)
     UnPack → samp[1] = 100 (y0)
-  NextNum → $FF9CFF38
+  NextNum → $FF38FF9C
     UnPack → samp[2] = -100 (x1)
     UnPack → samp[3] = -200 (y1)
   → All pairs received, plot immediately (persistent mode)
@@ -1593,7 +1613,7 @@ end;
 
 **Read Timing**: Only occurs in fading mode, during RateCycle.
 
-**Read Loop** (lines 1494-1500):
+**Read Loop** (lines 1495-1501):
 ```pascal
 for j := vIndex - 1 downto 0 do           // For each trace
   for k := SamplePop - 1 downto 0 do      // For each buffered sample (newest to oldest)
@@ -1637,7 +1657,7 @@ Oldest sample (k=49):
 
 ### 17.5 Opacity Decay Formula
 
-**Calculation** (line 1498):
+**Calculation** (line 1499):
 ```pascal
 opa := 255 - (k * 255 div vSamples);
 ```
@@ -1650,10 +1670,10 @@ opacity = 255 - (age / max_samples) × 255
 **Examples** (vSamples = 100):
 ```
 k = 0 (newest):   opa = 255 - (0 * 255 / 100) = 255 (fully opaque)
-k = 25:           opa = 255 - (25 * 255 / 100) = 191 (75% opaque)
-k = 50 (middle):  opa = 255 - (50 * 255 / 100) = 127 (50% opaque)
-k = 75:           opa = 255 - (75 * 255 / 100) = 63 (25% opaque)
-k = 99 (oldest):  opa = 255 - (99 * 255 / 100) = 2 (nearly transparent)
+k = 25:           opa = 255 - (25 * 255 div 100) = 255 - 63 = 192 (75% opaque)
+k = 50 (middle):  opa = 255 - (50 * 255 div 100) = 255 - 127 = 128 (50% opaque)
+k = 75:           opa = 255 - (75 * 255 div 100) = 255 - 191 = 64 (25% opaque)
+k = 99 (oldest):  opa = 255 - (99 * 255 div 100) = 255 - 252 = 3 (nearly transparent)
 ```
 
 **Effect**: Creates smooth fading trail from newest (bright) to oldest (dim).
@@ -1744,7 +1764,7 @@ Bitmap[0]:
   ...
 ```
 
-**Byte Order**: BGR (Windows VCL convention; no alpha channel in the bitmap itself — opacity is handled by SmoothLine's blending logic).
+**Byte Order**: BGR (Windows VCL convention; no alpha channel in the bitmap itself; opacity is handled by SmoothLine's blending logic).
 
 **Memory Size** (typical 512×512 display):
 ```
@@ -1766,7 +1786,7 @@ begin
 end;
 ```
 
-`Level = 0` copies Bitmap[0] (render target) into Bitmap[1] (display buffer), then blits Bitmap[1] to the form canvas. For SCOPE_XY (`Level` is always passed as `0`), both the copy and the blit happen every call. There is no `BitmapPtr` swap — Bitmap[0] is always the render target and Bitmap[1] is always the display buffer for SCOPE_XY.
+`Level = 0` copies Bitmap[0] (render target) into Bitmap[1] (display buffer), then blits Bitmap[1] to the form canvas. SCOPE_XY's own code always passes `0`, so both the copy and the blit happen on each of its calls. The form's `FormPaint` handler passes `1`, which repaints from Bitmap[1] without the copy. There is no `BitmapPtr` swap: Bitmap[0] is always the render target and Bitmap[1] is always the display buffer for SCOPE_XY.
 
 **Purpose**: Decouple rendering from display refresh; `Canvas.Draw` triggers the Windows paint mechanism.
 
@@ -1927,9 +1947,9 @@ Each call to `UnPack` extracts the next sub-value from `v` using a right-shift o
 
 **Example** (2 traces, Cartesian coordinates):
 ```
-LONGS_16BIT mode:
+LONGS_16BIT SIGNED mode (low 16 bits unpack first):
   Packed value 1: $00640032 → x0=50, y0=100
-  Packed value 2: $FF9CFFD8 → x1=-100, y1=-40
+  Packed value 2: $FF9CFFD8 → x1=-40, y1=-100
 ```
 
 ### 19.2 Color System
@@ -1944,18 +1964,18 @@ This function takes a raw pixel value `p` and a color-mode key (`mode`), then co
 **Default Scope Colors** (8 colors, line 241):
 ```pascal
 DefaultScopeColors: array[0..7] of integer = (
-  clLime,     // $00FF00 — Lime green
-  clRed,      // $FF0000 — Red
-  clCyan,     // $00FFFF — Cyan
-  clYellow,   // $FFFF00 — Yellow
-  clMagenta,  // $FF00FF — Magenta
-  clBlue,     // $7F7FFF — Blue   (note: NOT pure $0000FF)
-  clOrange,   // $FF7F00 — Orange (note: NOT web $FFA500)
-  clOlive);   // $7F7F00 — Olive  (note: NOT web $808000)
+  clLime,     // $00FF00 Lime green
+  clRed,      // $FF0000 Red
+  clCyan,     // $00FFFF Cyan
+  clYellow,   // $FFFF00 Yellow
+  clMagenta,  // $FF00FF Magenta
+  clBlue,     // $7F7FFF Blue   (note: NOT pure $0000FF)
+  clOrange,   // $FF7F00 Orange (note: NOT web $FFA500)
+  clOlive);   // $7F7F00 Olive  (note: NOT web $808000)
 ```
 
 These `clXxx` constants are **locally defined as literal RGB24 values** at
-`DebugDisplayUnit.pas` 179–191 — they are *not* VCL palette `TColor`s and do **not**
+`DebugDisplayUnit.pas` 179-191. They are *not* VCL palette `TColor`s and do **not**
 depend on the Windows palette. The stored `vColor[]` values are these RGB24 integers;
 `WinRGB` swaps R↔B to BGR only at GDI draw time. The order (Lime, Red, Cyan, Yellow,
 Magenta, Blue, Orange, Olive) cycles through traces 0–7 when no explicit color is given.
@@ -2044,7 +2064,7 @@ begin
   ChrHeight := Bitmap[0].Canvas.TextHeight('X');
 end;
 ```
-(No font name is set here; the font inherits whatever was established at form creation — `FontName` constant is set on the canvas at init time, line 600.)
+(No font name is set here; the font inherits whatever was established at form creation: `FontName` constant is set on the canvas at init time, line 600.)
 
 **SCOPE_XY Text Usage**:
 - Trace labels (configured via string elements)
@@ -2122,7 +2142,7 @@ vTwoPi       := $100000000;
 vTheta       := 0;
 SetPack(0, False, False); // 32-bit, count=1 (unpacked), no alt/sign
 
-// 4. Call SCOPE_XY_Configure — sets SCOPE_XY-specific overrides only:
+// 4. Call SCOPE_XY_Configure, which sets SCOPE_XY-specific overrides only:
 //    vRange := $7FFFFFFF; vRate := 1; vDotSize := 6; vTextSize := FontSize;
 //    (vSamples is NOT reset here; it retains 256 from SetDefaults)
 SCOPE_XY_Configure;
@@ -2192,7 +2212,7 @@ end;
 - Packing not specified → `SetPack(0, False, False)` (val=0: 32-bit, count=1, no alt/sign, line 2915)
 
 **Validation**:
-- SIZE: the **doubled** value is clamped — `vWidth := Within(val*2, 32, 2048)`; the stored width lands in 32..2048 px (there is no separate clamp on the radius `val`)
+- SIZE: the **doubled** value is clamped, `vWidth := Within(val*2, 32, 2048)`; the stored width lands in 32..2048 px (there is no separate clamp on the radius `val`)
 - RANGE clamped to 1-$7FFFFFFF
 - SAMPLES clamped to 0-2048
 - RATE clamped to 1-2048
@@ -2200,7 +2220,7 @@ end;
 
 ### 20.3 Polar Mode Initialization
 
-**KeyTwoPi Processing** (lines 2728-2742):
+**KeyTwoPi Processing** (lines 2736-2749):
 ```pascal
 procedure KeyTwoPi;
 begin
@@ -2329,6 +2349,39 @@ The **SCOPE_XY** display window is a versatile XY plotter for the Propeller 2 de
 
 The SCOPE_XY window complements the time-domain SCOPE display, enabling analysis of signal relationships and phase information that cannot be visualized on traditional oscilloscope displays.
 
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
+
 ---
 
-**End of SCOPE_XY Theory of Operations**
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

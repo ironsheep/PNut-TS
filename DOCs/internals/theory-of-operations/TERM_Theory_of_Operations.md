@@ -1,33 +1,49 @@
-# TERM Display Window - Theory of Operations
+# PNut-TS - TERM Display Window Theory of Operations
+A joint project between Chip Gracey and Stephen M Moraco.
 
-**Current as of**: PNut v55 for Propeller 2
-**Directive coverage verified**: 2026-06-01 against `DebugDisplayUnit.pas` (v55)
-**Companion**: [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) — cross-window config/display/keyboard/mouse reference
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how the TERM debug display window works in PNut v55: how it is configured, how the numeric control codes and strings drive the cursor, how characters are drawn and scrolled, and the numeric rules a port has to match. Every claim cites the Pascal routine it comes from (`REF-V52A/DebugDisplayUnit.pas`, which is identical to v55), so you can read the source alongside. Directive coverage was last verified against `DebugDisplayUnit.pas` (v55) on 2026-06-01, and the line citations and worked examples were re-checked on 2026-12-03.
 
 ## Table of Contents
 
-1. [Overview](#1-overview)
-2. [Display Type and Constants](#2-display-type-and-constants)
-3. [Data Structures](#3-data-structures)
-4. [Configuration and Initialization](#4-configuration-and-initialization)
-5. [Update Processing](#5-update-processing)
-6. [Character Rendering](#6-character-rendering)
-7. [Cursor Management](#7-cursor-management)
-8. [Scrolling System](#8-scrolling-system)
-9. [Control Commands](#9-control-commands)
-10. [Color System](#10-color-system)
-11. [Text Metrics](#11-text-metrics)
-12. [Command Protocol](#12-command-protocol)
-13. [Usage Examples](#13-usage-examples)
-14. [Performance Characteristics](#14-performance-characteristics)
-15. [Terminal Emulation](#15-terminal-emulation)
-16. [Implementation Details](#16-implementation-details)
-17. [Element Array Protocol Specification](#17-element-array-protocol-specification)
-18. [Buffer Management and Timing](#18-buffer-management-and-timing)
-19. [Bitmap System and Double-Buffering](#19-bitmap-system-and-double-buffering)
-20. [Shared Infrastructure](#20-shared-infrastructure)
-21. [Initialization Lifecycle](#21-initialization-lifecycle)
-22. [Summary](#22-summary)
+On this Page:
+
+- [1. Overview](#1-overview) - purpose, features, applications
+- [2. Display Type and Constants](#2-display-type-and-constants) - display id, size limits, default colors
+- [3. Data Structures](#3-data-structures) - cursor state, color array, text metrics
+- [Directive Reference](#directive-reference-v55-verified) - every directive and control code, keyboard and mouse
+- [4. Configuration and Initialization](#4-configuration-and-initialization) - `TERM_Configure`, window size
+- [5. Update Processing](#5-update-processing) - `TERM_Update`
+- [6. Character Rendering](#6-character-rendering) - `TERM_Chr`
+- [7. Cursor Management](#7-cursor-management) - position, movement, tabs
+- [8. Scrolling System](#8-scrolling-system) - the bottom-row scroll
+- [9. Control Commands](#9-control-commands) - each numeric code
+- [10. Color System](#10-color-system) - color pairs and selection
+- [11. Text Metrics](#11-text-metrics) - `SetTextMetrics`, window size
+- [12. Command Protocol](#12-command-protocol) - configuration and update elements
+- [13. Usage Examples](#13-usage-examples) - Spin2 snippets
+- [14. Performance Characteristics](#14-performance-characteristics) - update modes and memory
+- [15. Terminal Emulation](#15-terminal-emulation) - what is and is not emulated
+- [16. Implementation Details](#16-implementation-details) - bitmaps, fonts, numeric parity, edge cases
+- [17. Element Array Protocol Specification](#17-element-array-protocol-specification) - element types
+- [18. Buffer Management and Timing](#18-buffer-management-and-timing) - the bitmap is the buffer
+- [19. Bitmap System and Double-Buffering](#19-bitmap-system-and-double-buffering) - bitmaps, rendering, cursor
+- [20. Shared Infrastructure](#20-shared-infrastructure) - colors, metrics, control characters
+- [21. Initialization Lifecycle](#21-initialization-lifecycle) - window creation to runtime
+- [22. Summary](#22-summary) - capabilities
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Debug Window Directive Matrix](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) - cross-window config, display, keyboard and mouse reference
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ---
 
@@ -42,13 +58,13 @@ The **TERM** (Terminal) display window provides a text-based terminal emulator f
 - **Auto-scrolling**: Automatic vertical scrolling when bottom is reached
 - **Cursor positioning**: Explicit row/column positioning
 - **Control codes**: Tab, backspace, newline, clear screen, home
-- **VT100-style features**: Basic terminal emulation without full ANSI escape sequences
+- **Basic terminal behavior**: no ANSI escape sequences (see §15)
 - **Real-time updates**: Immediate or buffered display updates
 
 ### 1.2 Key Features
 
 - **Configurable size**: 1-256 columns, 1-256 rows (default: 40×20)
-- **Proportional font support**: Uses Windows TrueType fonts with dynamic sizing
+- **Font sizing**: Uses the Windows canvas font at the configured point size; every cell is sized to the measured width and height of `'X'` (§11)
 - **Color pairs**: 4 predefined text/background color combinations
 - **Control characters**: Tab (9), newline (10, 13), backspace (8)
 - **String output**: Efficient multi-character string rendering
@@ -207,13 +223,13 @@ opens.
 
 | Directive | Pascal key | Parameters | Range / notes |
 |-----------|-----------|------------|---------------|
-| `TITLE 'str'` | `key_title` | string | Free string · window title bar text |
-| `POS left top` | `key_pos` | 2 integers | left, top · offset from base window position |
-| `SIZE cols rows` | `key_size` | 2 integers | **Columns × rows** (not pixels); cols int **1..256** · default 40; rows int **1..256** · default 20. Clamped by `KeySize(…, term_colmin, term_colmax, term_rowmin, term_rowmax)` (`2199-2200`; constants `term_colmin/_rowmin`=1, `term_colmax/_rowmax`=256, lines 224-227) |
-| `TEXTSIZE n` | `key_textsize` | integer | Font point size · int **6..200** · default 10 (global `FontSize` user preference); applied via `KeyTextSize` |
-| `COLOR c0 c1 … c7` | `key_color` | up to 8 RGB24 values | Fills `vColor[0..7]` — 4 text/background pairs; reads up to 8, stops early if a value is absent (`2203-2204`). Each value is a named color (§7.1, optional 0–15 brightness nibble) or numeric. Default: `ORANGE/BLACK, BLACK/ORANGE, LIME/BLACK, BLACK/LIME` |
+| `TITLE 'str'` | `key_title` | string | Free string, window title bar text (replaces the default `<name> - TERM` caption, see §4.2) |
+| `POS left top` | `key_pos` | 2 integers | left, top, offset from base window position |
+| `SIZE cols rows` | `key_size` | 2 integers | **Columns × rows** (not pixels); cols int **1..256**, default 40; rows int **1..256**, default 20. Clamped by `KeySize(..., term_colmin, term_colmax, term_rowmin, term_rowmax)` (`2199-2200`; constants `term_colmin/_rowmin`=1, `term_colmax/_rowmax`=256, lines 224-227). `KeySize` reads the row value only if the column value was consumed (line 2720) |
+| `TEXTSIZE n` | `key_textsize` | integer | Font point size, int **6..200**, default 10 (global `FontSize` user preference); applied via `KeyTextSize` (2834) |
+| `COLOR c0 c1 ... c7` | `key_color` | up to 8 RGB24 values | Fills `vColor[0..7]` as 4 text/background pairs; reads up to 8, stops early if a value is absent (`2203-2204`). Each value is a named color (optional 0-15 brightness number, default 8, `KeyColor` line 2773) or numeric. Default: `ORANGE/BLACK, BLACK/ORANGE, LIME/BLACK, BLACK/LIME` |
 | `BACKCOLOR color` | `key_backcolor` | 1 RGB24 value | Window canvas background (used for clear/scroll fill), not character background (`2205-2206`) |
-| `UPDATE` | `key_update` | *(flag)* | Enables buffered mode — screen only updates on explicit `UPDATE` directive (`2207-2208`) |
+| `UPDATE` | `key_update` | *(flag)* | Enables buffered mode: the screen only updates on an explicit `UPDATE` directive (`2207-2208`) |
 | `HIDEXY` | `key_hidexy` | *(flag)* | Hides the live measurement-cursor coordinate readout; does **not** disable `PC_MOUSE` (`2209-2210`) |
 
 ### Display / data directives
@@ -231,40 +247,40 @@ Processed on every subsequent message by `TERM_Update` (lines 2223-2315).
 
 | Directive | Action |
 |-----------|--------|
-| `CLEAR` | `key_clear` — clear entire bitmap, home cursor to (0,0), set update flag (lines 2240-2246) |
-| `UPDATE` | `key_update` — immediately copy `Bitmap[0]` to canvas (`BitmapToCanvas(0)`), line 2247-2248 |
-| `SAVE` | `key_save` — save to a `.bmp` file (`KeySave`, 2839-2866). Three arg-forms: **filename** (`'name'`) saves the window bitmap (`Bitmap[1]`); **`WINDOW` `'name'`** captures the full window rectangle (`Left/Top/Width/Height`) from the desktop; **`l t w h` `'name'`** captures an explicit desktop rectangle. `.bmp` is appended automatically (2249-2250) |
-| `PC_KEY` | `key_pc_key` — transmit latched keypress LONG to P2 (`SendKeyPress`, line 2251-2252) |
-| `PC_MOUSE` | `key_pc_mouse` — transmit mouse position + buttons LONG pair to P2 (`SendMousePos`, line 2253-2254) |
+| `CLEAR` | `key_clear`: clear entire bitmap, home cursor to (0,0), set update flag (lines 2240-2246) |
+| `UPDATE` | `key_update`: immediately copy `Bitmap[0]` to canvas (`BitmapToCanvas(0)`), line 2247-2248 |
+| `SAVE` | `key_save`: save to a `.bmp` file (`KeySave`, 2839-2866). Three arg-forms: **filename** (`'name'`) saves the window bitmap (`Bitmap[1]`); **`WINDOW` `'name'`** captures the full window rectangle (`Left/Top/Width/Height`) from the desktop; **`l t w h` `'name'`** captures an explicit desktop rectangle. `.bmp` is appended automatically (2249-2250). The two rectangle forms write a file only if the name string follows (line 2864) |
+| `PC_KEY` | `key_pc_key`: transmit latched keypress LONG to P2 (`SendKeyPress`, line 2251-2252) |
+| `PC_MOUSE` | `key_pc_mouse`: transmit mouse position + buttons LONG pair to P2 (`SendMousePos`, line 2253-2254) |
 
 **Numeric control codes** (lines 2258-2305, `ele_num` values). Each is a numeric
-element in the **0..13** control range or **32..255** printable range; numbers
-14–31 fall through the `case` with no action:
+element with a `case` label: **0-10 and 13** (control) or **32..255** (printable). Numbers
+11, 12 and 14-31 have no label and fall through with no action:
 
 | Value | Parameter range | Action |
 |-------|-----------------|--------|
-| `0` | — | Clear screen + home cursor (0,0) |
-| `1` | — | Home cursor to (0,0), no clear |
-| `2 n` | `n` int **0..vCols−1** (clamped, `2273`) | Set column to `n` via `KeyValWithin(vCol, 0, vCols-1)` |
-| `3 n` | `n` int **0..vRows−1** (clamped, `2275`) | Set row to `n` via `KeyValWithin(vRow, 0, vRows-1)` |
-| `4` | — | Select color pair 0 → `vColor[0]`/`vColor[1]` |
-| `5` | — | Select color pair 1 → `vColor[2]`/`vColor[3]` |
-| `6` | — | Select color pair 2 → `vColor[4]`/`vColor[5]` |
-| `7` | — | Select color pair 3 → `vColor[6]`/`vColor[7]` |
-| `8` | — | Backspace — move cursor back one, wrap to previous row; no-op at (0,0) |
-| `9` | — | Tab — print spaces until next 8-column boundary (minimum 1 space) |
-| `10` | — | Line feed — treated identically to CR (calls `TERM_Chr(Chr(13))`) |
-| `13` | — | Carriage return — advance to next row (or scroll), reset column to 0; consumes a following `10` if present |
-| `32..255` | — | Printable character — render glyph at current cursor, advance column |
+| `0` | - | Clear screen + home cursor (0,0) |
+| `1` | - | Home cursor to (0,0), no clear |
+| `2 n` | `n` int **0..vCols-1** (clamped, `2273`) | Set column to `n` via `KeyValWithin(vCol, 0, vCols-1)` |
+| `3 n` | `n` int **0..vRows-1** (clamped, `2275`) | Set row to `n` via `KeyValWithin(vRow, 0, vRows-1)` |
+| `4` | - | Select color pair 0 → `vColor[0]`/`vColor[1]` |
+| `5` | - | Select color pair 1 → `vColor[2]`/`vColor[3]` |
+| `6` | - | Select color pair 2 → `vColor[4]`/`vColor[5]` |
+| `7` | - | Select color pair 3 → `vColor[6]`/`vColor[7]` |
+| `8` | - | Backspace: move cursor back one, wrap to previous row; no-op at (0,0) |
+| `9` | - | Tab: print spaces until next 8-column boundary (minimum 1 space) |
+| `10` | - | Line feed: treated identically to CR (calls `TERM_Chr(Chr(13))`) |
+| `13` | - | Carriage return: advance to next row (or scroll), reset column to 0; consumes a following `10` if present |
+| `32..255` | - | Printable character: render glyph at current cursor, advance column |
 
 **String** (`ele_str`): Prints each character of the string verbatim via `TERM_Chr`
 (lines 2307-2311). `TERM_Chr` special-cases **only** `Chr(13)` (newline); every other
-character — including `Chr(9)` (tab) and `Chr(10)` (LF) — renders as a **glyph**. The
+character, including `Chr(9)` (tab) and `Chr(10)` (LF), renders as a **glyph**. The
 tab/LF handling in the numeric `case` does **not** apply on the string path (§16.7).
 
 ### Keyboard & mouse
 
-TERM uses the **shared input model** inherited by all nine display windows — there
+TERM uses the **shared input model** inherited by all nine display windows. There
 is no TERM-specific keyboard or mouse handler. See
 [Directive Matrix §4](../DEBUG-WINDOW-DIRECTIVE-MATRIX.md) for the full shared
 model. TERM-specific notes:
@@ -275,7 +291,7 @@ model. TERM-specific notes:
 | `FormKeyPress` | 825-831 | Latches key byte into `vKeyPress` for 100 ms |
 | `FormKeyDown` | 833-851 | Maps non-printable keys: Left=1, Right=2, Up=3, Down=4, Home=5, End=6, Delete=7, Insert=10, PageUp=11, PageDown=12 |
 | `FormMouseMove` | 725-732 | Displays character **col,row** as live measurement cursor; empty string (no readout) if cursor is outside the text area |
-| `FormMouseWheel` | 811-817 | Latches wheel direction (+1/−1) into `vMouseWheel` for 100 ms |
+| `FormMouseWheel` | 811-817 | Latches wheel direction (+1/-1) into `vMouseWheel` for 100 ms |
 | `PC_KEY` → `SendKeyPress` | 3579-3583 | Sends one LONG = `vKeyPress` byte (0 if none), then clears it |
 | `PC_MOUSE` → `SendMousePos` | 3563-3567 | LONG 1: `x` = char column, `y` = char row, wheel bits 26-27, L/M/R buttons bits 28-30; if cursor is **outside the text area** (margin-bounded character grid), LONG 1 = `$03FFFFFF`, LONG 2 = `$FFFFFFFF` (off-window sentinel). LONG 2: RGB color under cursor |
 
@@ -340,14 +356,14 @@ end;
 
 | Parameter | Key | Type | Range | Default | Description |
 |-----------|-----|------|-------|---------|-------------|
-| **title** | key_title | string | - | "TERM" | Window title text |
-| **pos** | key_pos | left, top | - | auto | Window position only (offsets from `DebugDisplayLeft`/`Top`; `KeyPos` 2712-2716 reads exactly two values — no width/height, no `SetSize`) |
+| **title** | key_title | string | - | `<name> - TERM` | Window title text. `TERM_Configure` does not set a caption: form-create (line 626) sets it to `PChar(P2.DebugDisplayValue[1]) + ' - ' + TypeName[DisplayType]`, where element 1 is the display name the program gave (``debug(`TERM MyTerm ...)``) and `TypeName[dis_term]` is `'TERM'` (line 136). `TITLE` replaces the whole caption (`KeyTitle`, 2689) |
+| **pos** | key_pos | left, top | - | auto | Window position only (offsets from `DebugDisplayLeft`/`Top`; `KeyPos` 2712-2716 reads exactly two values, no width/height, no `SetSize`) |
 | **size** | key_size | columns, rows | 1-256 | 40×20 | Terminal grid size |
 | **textsize** | key_textsize | integer | 6-200 | `FontSize` (default 10) | Font size in points (`KeyTextSize` clamp) |
 | **color** | key_color | 8 integers | RGB24 | DefaultTermColors | 8 color values (4 pairs) |
 | **backcolor** | key_backcolor | integer | RGB24 | clBlack | Window background color. The `clBlack` default is **not** set by `TERM_Configure`; it comes from `SetDefaults` (`vBackColor := DefaultBackColor`, 2880/2891; `DefaultBackColor = clBlack`, 193), which runs at form creation before `TERM_Configure` |
 | **update** | key_update | boolean | - | false | Enable buffered update mode |
-| **hidexy** | key_hidexy | boolean | - | false | Hide coordinate display |
+| **hidexy** | key_hidexy | boolean | - | false | Suppress the on-screen measurement cursor readout |
 
 ### 4.3 Size Calculation
 
@@ -623,7 +639,7 @@ Inc(vRow);     // Move to next row
 vCol := 0;     // Return to column 0
 ```
 
-**Bottom Row Case** (scroll required):
+**Bottom Row Case** (scroll required), in pseudo-code:
 ```pascal
 // Copy all rows up one line (row 1→0, 2→1, ..., 19→18)
 CopyRect(destination, source);
@@ -631,7 +647,7 @@ CopyRect(destination, source);
 // Clear bottom row
 FillRect(bottom_row);
 
-vRow stays at bottom;
+// vRow stays at bottom
 vCol := 0;
 ```
 
@@ -675,10 +691,10 @@ KeyValWithin(vRow, 0, vRows - 1);
 
 ### 7.3 Cursor Movement
 
-**Forward Movement** (printing character):
+**Forward Movement** (printing character), in pseudo-code. The real code defers the wrap to the *next* character (see §16.7):
 ```pascal
 Inc(vCol);
-if vCol = vCols then  // Wrap to next line
+if vCol = vCols then  // wrap happens before the next glyph is drawn
 begin
   vCol := 0;
   Inc(vRow) or Scroll;
@@ -770,14 +786,14 @@ vUpdateFlag := True;
 
 ### 8.3 Scroll Performance
 
-**Bitmap Copy**: Hardware-accelerated by Windows GDI (CopyRect).
+**Bitmap Copy**: a single Windows GDI `CopyRect` call (line 2330).
 
 **Example** (40×20 terminal, 7×16 character):
-- Bitmap size: 280×320 pixels
+- Text area: 280×320 pixels
 - Scroll area: 280×304 pixels (19 rows)
 - Bytes moved: 280 × 304 × 3 = 255,360 bytes (RGB24)
 
-**Performance**: Typically < 1 ms on modern hardware.
+The time for that copy was not measured.
 
 ---
 
@@ -978,7 +994,7 @@ Bitmap[0].Canvas.Brush.Color := WinRGB(vBackColor);     // Window background
 
 ### 11.1 SetTextMetrics Method
 
-**DebugDisplayUnit.pas:2919-2925**
+**DebugDisplayUnit.pas:2919-2924**
 ```pascal
 procedure TDebugDisplayForm.SetTextMetrics;
 begin
@@ -1004,12 +1020,12 @@ ChrHeight: integer;  // Pixels per character (vertical)
 ```
 
 **Font**: `SetTextMetrics` sets only `Bitmap[0].Canvas.Font.Size := vTextSize` and
-does **not** assign a font name — the canvas's inherited font face is used. The cell
+does **not** assign a font name; the canvas's inherited font face is used (form-create sets `FontName` on `Bitmap[0]`, line 600). The cell
 size is the measured width/height of the glyph `'X'` at the requested point size
 (`2921-2924`); `'X'` is a representative wide glyph, so proportional fonts are
 accommodated by sizing every cell to that width.
 
-**Example Measurements** (approximate):
+**Example Measurements** (illustrative values for a typical Windows font, not measured from a run):
 
 | Font Size | ChrWidth | ChrHeight |
 |-----------|----------|-----------|
@@ -1050,10 +1066,10 @@ ClientHeight := vMarginTop + vHeight + vMarginBottom;
 
 ### 12.1 Configuration Command
 
-**Format** (element array):
+**Format** (element array). Elements 0 and 1 of the creation array hold the display type and the display name (`DebugDisplayValue[0]` and `[1]`, read at form-create, lines 625-626). The directive elements that `TERM_Configure` consumes follow, with a single `ele_end` at the end:
 ```
-ele_key, dis_term,
-ele_key, key_title, ele_str, "Terminal", ele_end,
+(display type = dis_term), (display name string),
+ele_key, key_title, ele_str, "Terminal",
 ele_key, key_pos, ele_num, left, ele_num, top,   // window position only (two operands)
 ele_key, key_size, ele_num, cols, ele_num, rows,
 ele_key, key_textsize, ele_num, font_size,
@@ -1101,20 +1117,17 @@ ele_key, key_update, ele_end
 
 ## 13. Usage Examples
 
+In every example the first `debug(` statement creates the window (the word after `TERM` is the window name) and later statements send data to it by that name. Text inside a backtick `debug(` statement uses **single quotes**; a double-quoted string there is silently ignored, with no compile error.
+
 ### 13.1 Basic Text Output
 
 **Goal**: Display simple text messages.
 
-**Configuration**:
-```
-TERM SIZE 40 20
-```
-
 **Propeller 2 Code**:
 ```spin2
-debug(`TERM "Hello, World!")
-debug(`TERM 13)  ' Newline
-debug(`TERM "Line 2")
+debug(`TERM MyTerm SIZE 40 20)
+debug(`MyTerm 'Hello, World!' 13)    ' 13 = newline
+debug(`MyTerm 'Line 2')
 ```
 
 **Output**:
@@ -1130,10 +1143,10 @@ _
 
 **Propeller 2 Code**:
 ```spin2
-debug(`TERM 1)           ' Home cursor
-debug(`TERM 3 `UDEC_(5))  ' Set row to 5
-debug(`TERM 2 `UDEC_(10)) ' Set column to 10
-debug(`TERM "Positioned text")
+debug(`MyTerm 1)                 ' Home cursor
+debug(`MyTerm 3 5)               ' Code 3 sets the row, the next value is the row (5)
+debug(`MyTerm 2 10)              ' Code 2 sets the column, the next value is the column (10)
+debug(`MyTerm 'Positioned text')
 ```
 
 **Output**:
@@ -1148,17 +1161,14 @@ debug(`TERM "Positioned text")
 
 **Goal**: Use different colors for status messages.
 
-**Configuration**:
-```
-TERM SIZE 40 20 COLOR $FF7F00 $000000 $000000 $FF7F00 $00FF00 $000000 $FF0000 $000000
-```
-Pairs: Orange/Black, Black/Orange, Green/Black, Red/Black (here Orange = `clOrange` `$FF7F00`)
-
 **Propeller 2 Code**:
 ```spin2
-debug(`TERM 4 "Normal message" 13)    ' Pair 0 (orange)
-debug(`TERM 6 "Success!" 13)          ' Pair 2 (green)
-debug(`TERM 7 "Error!" 13)            ' Pair 3 (red)
+debug(`TERM MyTerm SIZE 40 20 COLOR $FF7F00 $000000 $000000 $FF7F00 $00FF00 $000000 $FF0000 $000000)
+' Pairs: Orange/Black, Black/Orange, Green/Black, Red/Black (here Orange = clOrange $FF7F00)
+
+debug(`MyTerm 4 'Normal message' 13)    ' Pair 0 (orange)
+debug(`MyTerm 6 'Success!' 13)          ' Pair 2 (green)
+debug(`MyTerm 7 'Error!' 13)            ' Pair 3 (red)
 ```
 
 **Output** (in color):
@@ -1174,10 +1184,10 @@ Error!          (red text)
 
 **Propeller 2 Code**:
 ```spin2
-debug(`TERM 0)            ' Clear screen
-debug(`TERM "Sensor" 9 "Value" 9 "Status" 13)
-debug(`TERM "Temp" 9 `UDEC_(temp) 9 "OK" 13)
-debug(`TERM "Press" 9 `UDEC_(press) 9 "OK" 13)
+debug(`MyTerm 0)            ' Clear screen
+debug(`MyTerm 'Sensor' 9 'Value' 9 'Status' 13)
+debug(`MyTerm 'Temp' 9 '`(temp)' 9 'OK' 13)
+debug(`MyTerm 'Press' 9 '`(press)' 9 'OK' 13)
 ```
 
 **Output**:
@@ -1191,15 +1201,12 @@ Press   1013    OK
 
 **Goal**: Continuous logging with auto-scroll.
 
-**Configuration**:
-```
-TERM SIZE 80 25
-```
-
 **Propeller 2 Code**:
 ```spin2
+debug(`TERM MyTerm SIZE 80 25)
+
 repeat
-  debug(`TERM `UDEC_(milliseconds()) " Event occurred" 13)
+  debug(`MyTerm '`(getms()) Event occurred' 13)
   waitms(100)
 ```
 
@@ -1217,19 +1224,15 @@ _
 
 **Goal**: Reduce flicker during complex updates.
 
-**Configuration**:
-```
-TERM SIZE 40 20 UPDATE
-```
-
 **Propeller 2 Code**:
 ```spin2
+debug(`TERM MyTerm SIZE 40 20 UPDATE)
+
 ' Clear and redraw entire screen
-debug(`TERM 0)            ' Clear
-debug(`TERM "Header")
-debug(`TERM 13)
+debug(`MyTerm 0)            ' Clear
+debug(`MyTerm 'Header' 13)
 ' ... more text ...
-debug(`TERM `UPDATE)      ' Force single update
+debug(`MyTerm UPDATE)       ' Force single update
 ```
 
 **Behavior**: All text buffered, then displayed once with UPDATE command.
@@ -1240,45 +1243,37 @@ debug(`TERM `UPDATE)      ' Force single update
 
 ### 14.1 Character Rendering Speed
 
-**Single Character**:
-- Font rendering: ~0.01-0.05 ms (GDI TextRect)
-- Bitmap copy (real-time mode): ~0.005 ms
-- **Total**: ~0.02-0.06 ms per character
+No timings were measured for this page. The cost per character comes from the structure of `TERM_Chr`:
 
-**String Rendering** (N characters):
-- Sequential TERM_Chr calls: N × 0.02-0.06 ms
-- **100-character string**: ~2-6 ms
+**Single Character** (real-time mode):
+- One GDI `TextRect` into `Bitmap[0]`
+- Two `CopyRect` calls of one cell (to `Bitmap[1]` and to the on-screen canvas)
 
-**Example** (40×20 terminal, full screen):
-- Total characters: 800
-- Render time: ~16-48 ms
-- **Frame rate**: 20-60 Hz
+**String Rendering** (N characters): N sequential `TERM_Chr` calls, with no batching (line 2310).
+
+**Example** (40×20 terminal, full screen): 800 characters, so 800 `TextRect` calls and 1,600 cell `CopyRect` calls in real-time mode.
 
 ### 14.2 Scrolling Performance
 
 **Bitmap Copy** (CopyRect):
 - 40×20 terminal, 7×16 chars
-- Bitmap size: 280×320 pixels
+- Text area: 280×320 pixels
 - Scroll area: 280×304 pixels (19 rows)
-- **Copy time**: ~0.5-1.0 ms (hardware-accelerated)
 
-**Clear Bottom Line**:
-- 280×16 pixels
-- **Clear time**: ~0.1 ms
+**Clear Bottom Line**: one `FillRect` of 280×16 pixels.
 
-**Total Scroll**: ~0.6-1.1 ms
+Each scroll is therefore one `CopyRect` plus one `FillRect` (lines 2330-2333), and `vUpdateFlag` is set so the whole bitmap reaches the screen at the end of the `TERM_Update` call.
 
 ### 14.3 Update Modes
 
 **Real-Time Mode** (vUpdate = False, default):
 - Each character immediately copied to display
-- **Latency**: 0.02-0.06 ms
 - **Use**: Interactive console, live logging
 
 **Buffered Mode** (vUpdate = True):
 - All changes buffered in Bitmap[0]
 - Single BitmapToCanvas(0) call on UPDATE command
-- **Latency**: Variable (until UPDATE)
+- Output is invisible until the `UPDATE` directive runs
 - **Use**: Complex redraws, flicker reduction
 
 ### 14.4 Memory Usage
@@ -1288,15 +1283,15 @@ debug(`TERM `UPDATE)      ' Force single update
 - Bitmap[1]: Display buffer
 - Size: (vWidth + margins) × (vHeight + margins) × 3 bytes
 
-**Example** (40×20, 286×326 pixels):
-- Bitmap[0]: 286 × 326 × 3 = 279,852 bytes (~273 KB)
-- Bitmap[1]: 286 × 326 × 3 = 279,852 bytes (~273 KB)
-- **Total**: ~546 KB
+**Example** (40×20, 286×326 pixels). These figures are before DIB row padding: a row of 286 × 3 = 858 bytes pads to 860, the next multiple of 4, so the real figure is 860 × 326 = 280,360 bytes per bitmap (~274 KB).
+- Bitmap[0]: 286 × 326 × 3 = 279,708 bytes (~273 KB)
+- Bitmap[1]: 286 × 326 × 3 = 279,708 bytes (~273 KB)
+- **Total**: 559,416 bytes (~546 KB), or 560,720 bytes (~548 KB) with row padding
 
 **Color Array**:
 - 8 integers × 4 bytes = 32 bytes
 
-**Total Memory**: ~546 KB
+**Total Memory**: ~546 KB before row padding (~548 KB with it)
 
 ---
 
@@ -1333,10 +1328,10 @@ debug(`TERM `UPDATE)      ' Force single update
 | 10 | LF | Line Feed | New line |
 | 13 | CR | Carriage Return | New line |
 
-**Other numeric codes 0-7, 11, 12**: handled as TERM control commands (clear,
-home, set column/row, select color pair) — see §9 — not as classic terminal control
-characters. **Codes 14-31** (and negatives, and values > 255) fall through the
-numeric `case` with no action (§16.6). Note the string-vs-numeric asymmetry: codes
+**Other numeric codes 0-7**: handled as TERM control commands (clear,
+home, set column/row, select color pair), see §9, not as classic terminal control
+characters. **Codes 11, 12 and 14-31** (and negatives, and values > 255) have no
+`case` label and fall through with no action (§16.6). Note the string-vs-numeric asymmetry: codes
 `9` (tab) and `10` (LF) act as control only via the numeric path; the same byte
 inside an `ele_str` renders as a glyph (§16.7).
 
@@ -1357,21 +1352,21 @@ CRLF (13, 10): Processed as single newline
 ```
 
 **Implication**: LF and CR are equivalent **on the numeric path**; CRLF is the same
-as a single LF or CR. This equivalence does **not** hold inside an `ele_str` — there
+as a single LF or CR. This equivalence does **not** hold inside an `ele_str`: there
 only `Chr(13)` is a newline, while `Chr(10)` renders as a glyph (§16.7).
 
 ### 15.4 Comparison with Standard Terminals
 
 | Feature | TERM Display | VT100 | Basic TTY |
 |---------|--------------|-------|-----------|
-| **Character output** | ✓ | ✓ | ✓ |
-| **Scrolling** | ✓ | ✓ | ✓ |
-| **Cursor positioning** | ✓ (commands) | ✓ (ESC sequences) | ✗ |
-| **Colors** | ✓ (4 pairs) | ✓ (8/16 colors) | ✗ |
-| **ANSI escapes** | ✗ | ✓ | ✗ |
-| **Attributes** | ✗ | ✓ | ✗ |
-| **Tab stops** | ✓ (fixed 8) | ✓ (programmable) | ✓ |
-| **Backspace** | ✓ (cursor only) | ✓ (destructive) | ✓ |
+| **Character output** | Yes | Yes | Yes |
+| **Scrolling** | Yes | Yes | Yes |
+| **Cursor positioning** | Yes (commands) | Yes (ESC sequences) | No |
+| **Colors** | Yes (4 pairs) | Yes (8/16 colors) | No |
+| **ANSI escapes** | No | Yes | No |
+| **Attributes** | No | Yes | No |
+| **Tab stops** | Yes (fixed 8) | Yes (programmable) | Yes |
+| **Backspace** | Yes (cursor only) | Yes (destructive) | Yes |
 
 ---
 
@@ -1411,7 +1406,7 @@ Canvas.TextRect(r, x, y, c);
 **Background**: Filled automatically using Brush.Color.
 
 **Font Metrics**: Character cells are sized to the measured width/height of `'X'`
-at the configured point size (`SetTextMetrics`, 2919-2925) — not to the widest
+at the configured point size (`SetTextMetrics`, 2919-2924), not to the widest
 glyph in the font. Glyphs wider than `'X'` may be clipped by the `TextRect`
 clipping rectangle.
 
@@ -1475,11 +1470,11 @@ reproduce exactly:
 
 - **Negative values fall through with no action.** Because `val` is signed, any
   negative number reaches none of the `case` labels (`0..13`, `32..255`) and is
-  silently dropped — not just the 14-31 gap noted elsewhere.
+  silently dropped, not just the 11, 12 and 14-31 gaps noted elsewhere.
 - **Values > 255 also fall through with no action.** The largest label is `255`;
   anything above it (up to `$7FFFFFFF`) matches no branch and is dropped.
 
-So the true "no-op" set is **negative ∪ 14..31 ∪ 256..$7FFFFFFF**, all silently
+So the true "no-op" set is **negative ∪ {11, 12} ∪ 14..31 ∪ 256..$7FFFFFFF**, all silently
 ignored. The state these codes manipulate is all signed-32 `integer`:
 `vCols`/`vRows`/`vCol`/`vRow` (343-346) and `vColor[]`/`vTextColor`/`vTextBackColor`/
 `vBackColor` (311, 321-322, 317). (`vOpacity`/`vPrecise` at 341-342 are `byte`, but
@@ -1496,7 +1491,7 @@ TERM never reads them.)
   `Value < Minimum` and `Maximum` when `Value > Maximum`, so both endpoints are
   **inclusive** (`[0, vCols-1]`, `[0, vRows-1]`, `[1, 256]`, etc.).
 - **Named-color path uses logical `shl`.** `KeyColor` builds the RGBI8x value with
-  `h shl 5 or p shl 1` (2774) — Pascal `shl` on the signed-but-small operands is a
+  `h shl 5 or p shl 1` (2774); Pascal `shl` on the signed-but-small operands is a
   logical left shift; port with `<<` on unsigned/masked values.
 
 ### 16.7 Control-flow and edge-case facts
@@ -1507,7 +1502,7 @@ TERM never reads them.)
   Inside an `ele_str`, every character is routed through `TERM_Chr` (2307-2311), and
   `TERM_Chr` special-cases **only** `Chr(13)` (2322). Therefore a `Chr(9)` embedded in
   a string renders as a **glyph (not a tab)** and a `Chr(10)` embedded in a string
-  renders as a **glyph (not a newline)** — only `Chr(13)` acts as a newline from
+  renders as a **glyph (not a newline)**; only `Chr(13)` acts as a newline from
   within a string. The numeric and string paths are not equivalent for codes 9 and
   10.
 - **Code 13 (CR) look-ahead (CRLF swallow vs push-back).** After emitting the
@@ -1519,7 +1514,7 @@ TERM never reads them.)
 - **Backspace (code 8) row wrap.** Code 8 (2281-2290) decrements `vCol`; if `vCol`
   goes below 0 it wraps to the **previous row's last column** (`vCol := vCols - 1;
   Dec(vRow)`). It is a no-op only at home `(0,0)`; it never repaints the cell (cursor
-  move only — see §9.4).
+  move only, see §9.4).
 - **Column auto-wrap fires on exact equality.** The auto-wrap in `TERM_Chr` triggers
   when `vCol = vCols` **exactly** (2340), and it is **deferred**: a glyph written at
   the last column (`vCol = vCols - 1`) is drawn first and `vCol` is incremented to
@@ -1536,9 +1531,11 @@ TERM uses element arrays for configuration and character data transmission.
 
 **Element Storage**:
 ```pascal
-DebugDisplayType:  array[0..DebugDisplayLimit - 1] of integer;
-DebugDisplayValue: array[0..DebugDisplayLimit - 1] of integer;
+DebugDisplayType:  array[0..DebugDisplayLimit - 1] of byte;      // GlobalUnit.pas:126
+DebugDisplayValue: array[0..DebugDisplayLimit - 1] of integer;   // GlobalUnit.pas:127
 ```
+
+`DebugDisplayLimit` is 1100 (GlobalUnit.pas:35). The element types are `ele_end = 0`, `ele_key = 3`, `ele_num = 4` and `ele_str = 5` (DebugDisplayUnit.pas:15-20).
 
 ### 17.2 TERM Configuration Example
 
@@ -1575,7 +1572,7 @@ in `Bitmap[0]`. All buffer management is therefore bitmap management.
 ### 18.1 The Bitmap Is the Buffer
 
 `TERM_Chr` (lines 2317-2354) paints each glyph straight into `Bitmap[0]` with
-`Canvas.TextRect`. The "buffer" of displayed characters is the bitmap — once a
+`Canvas.TextRect`. The "buffer" of displayed characters is the bitmap: once a
 glyph is drawn there is no record of which character occupies a cell, only the
 rendered pixels. Consequently TERM cannot read back a cell's character; operations
 that "erase" (e.g. backspace, code 8) only move the cursor and never repaint the
@@ -1589,7 +1586,7 @@ metrics `ChrWidth`/`ChrHeight` (lines 2341-2343), sets the fg/bg colors and draw
 the glyph with `TextRect` (lines 2344-2346), then `Inc(vCol)` (line 2347).
 Auto-wrap is handled first: `if vCol = vCols then TERM_Chr(Chr(13))` (line 2340),
 which performs a CR (column reset + row advance or scroll) before drawing. There is
-no intermediate cell store to update — the write is the draw.
+no intermediate cell store to update; the write is the draw.
 
 ### 18.3 Scrolling Operations
 
@@ -1597,14 +1594,14 @@ Scrolling is purely a pixel operation. When a CR arrives with the cursor already
 the last row (`vRow = vRows - 1`), the `else` block (lines 2326-2335) copies the
 text area up one line with a single `Bitmap[0].Canvas.CopyRect` (line 2330) and
 then `FillRect`s the freed bottom line with `vBackColor` (lines 2331-2333), setting
-`vUpdateFlag` (line 2334). No row array is shifted — the rows move because their
+`vUpdateFlag` (line 2334). No row array is shifted; the rows move because their
 pixels are block-copied. See §8 for the exact source rectangles.
 
 ### 18.4 Update Timing
 
 In real-time mode (`vUpdate = False`, default) each `TERM_Chr` immediately mirrors
 the just-drawn cell rectangle from `Bitmap[0]` to `Bitmap[1]` and to the on-screen
-`Canvas` (lines 2349-2353), so output appears character-by-character. In buffered
+`Canvas` (lines 2348-2352), so output appears character-by-character. In buffered
 mode (`vUpdate = True`, set by the `UPDATE` config directive) those per-character
 copies are skipped; `Bitmap[0]` accumulates silently until an explicit `UPDATE`
 directive runs `BitmapToCanvas(0)` (line 2248). Independently, `vUpdateFlag` is set
@@ -1626,8 +1623,8 @@ Bitmap: array[0..1] of TBitmap;  // Double-buffered (shared infrastructure)
 ```
 
 **Roles in TERM:**
-- `Bitmap[0]` — render target; all `TERM_Chr` drawing goes here
-- `Bitmap[1]` — display buffer; in real-time mode each character rect is also
+- `Bitmap[0]`: render target; all `TERM_Chr` drawing goes here
+- `Bitmap[1]`: display buffer; in real-time mode each character rect is also
   copied here and to `Canvas` immediately; in buffered mode only copied on `UPDATE`
 
 ### 19.2 Character Rendering
@@ -1637,14 +1634,14 @@ Character rendering in v55 is performed entirely inside `TERM_Chr` (lines
 The procedure sets `Bitmap[0].Canvas.Font.Color := WinRGB(vTextColor)` and
 `Bitmap[0].Canvas.Brush.Color := WinRGB(vTextBackColor)`, then calls
 `Bitmap[0].Canvas.TextRect(r, x, y, c)` where `r` is the cell rectangle derived
-from `vCol`/`vRow` × `ChrWidth`/`ChrHeight` plus the margins (lines 2344-2348). The
+from `vCol`/`vRow` × `ChrWidth`/`ChrHeight` plus the margins (lines 2341-2346). The
 `Brush.Color` fills the cell background as part of the `TextRect` call, so each
 glyph is opaque over its background pair color. See §6.1 for the full procedure.
 
 ### 19.3 Cursor Rendering
 
 There is **no cursor rendering** in TERM. The terminal cursor is purely the implicit
-write position `vCol`/`vRow` — the next glyph is drawn there. `DebugDisplayUnit.pas`
+write position `vCol`/`vRow`; the next glyph is drawn there. `DebugDisplayUnit.pas`
 contains no caret-draw, no blink timer, and no cursor erase/restore for the TERM
 window: nothing in `TERM_Chr` or `TERM_Update` paints a cursor indicator. Cursor
 movement directives (home/set-column/set-row/backspace) only update the integer
@@ -1656,11 +1653,11 @@ pair `vCol`/`vRow`; they leave the bitmap untouched.
 
 ### 20.1 Color System
 
-TERM color is controlled entirely by the eight-element `vColor[0..7]` array — four
+TERM color is controlled entirely by the eight-element `vColor[0..7]` array: four
 text/background pairs filled at configuration time from `key_color` (or the
 `DefaultTermColors`). There is no separate color-mode/LUT machinery for TERM (the
 `LUT1..RGB24` color modes used by PLOT/BITMAP do not apply here), and there is no
-`~n` color-escape syntax in the byte stream — color changes arrive only as numeric
+`~n` color-escape syntax in the byte stream; color changes arrive only as numeric
 codes 4-7 (select pair) or as named-color key directives (`key_black..key_gray`).
 See §10 and the Directive Reference above for the runtime mechanics.
 
@@ -1678,7 +1675,7 @@ vBackColor: integer;                 // window canvas background (clear/scroll f
 ### 20.2 Text Metrics
 
 The v55 `SetTextMetrics` measures `'X'` and does not assign a font name (see §11.1,
-lines 2919-2925):
+lines 2919-2924):
 
 ```pascal
 procedure TDebugDisplayForm.SetTextMetrics;
@@ -1695,7 +1692,7 @@ Control behavior is driven by **numeric elements**, not by in-band escape bytes.
 `TERM_Update` (lines 2223-2315) dispatches each `ele_num` value through a `case`:
 values 0-13 perform the control actions in §9 (clear, home, set column/row, select
 color pair, backspace, tab, newline) and values 32-255 print a glyph via
-`TERM_Chr`. There is no `~`-style escape mechanism in TERM — directives reach the
+`TERM_Chr`. There is no `~`-style escape mechanism in TERM; directives reach the
 window as discrete protocol elements (`ele_key`, `ele_num`, `ele_str`), so a
 control code such as CR is the integer `13`, not an embedded escape sequence.
 
@@ -1714,24 +1711,24 @@ Reference above for the authoritative code table.
 The TERM window is created by the shared form infrastructure and configured by
 `TERM_Configure` (lines 2181-2221). The lifecycle at creation:
 
-1. Shared `FormCreate` (`591-643`) runs — selects the display type and creates the
+1. Shared `FormCreate` (`591-645`) runs, selects the display type and creates the
    double-buffer `Bitmap[0]`/`Bitmap[1]` and the form-level timers/handlers common
    to all nine windows.
-2. `TERM_Configure` is called — applies TERM's unique defaults: `vTextSize := FontSize`,
+2. `TERM_Configure` is called and applies TERM's unique defaults: `vTextSize := FontSize`,
    `vCols := DefaultCols` (40), `vRows := DefaultRows` (20), `vCol := 0`, `vRow := 0`,
    and `vColor[0..7] := DefaultTermColors` (lines 2185-2190). It then walks the
    element stream with `NextKey`, applying any `TITLE/POS/SIZE/TEXTSIZE/COLOR/
    BACKCOLOR/UPDATE/HIDEXY` directives (lines 2192-2210).
 3. Active colors are seeded from pair 0: `vTextColor := vColor[0]`,
    `vTextBackColor := vColor[1]` (lines 2212-2213).
-4. `SetTextMetrics` (2919-2925) runs inside `TERM_Configure` — sets the font size
+4. `SetTextMetrics` (2919-2924) runs inside `TERM_Configure`. It sets the font size
    and measures `'X'` to get `ChrWidth`/`ChrHeight`; then `vWidth := vCols*ChrWidth`,
    `vHeight := vRows*ChrHeight` (lines 2215-2218).
 5. `SetSize(i, i, i, i)` is called with `i := ChrWidth div 2` margin on all sides
    (lines 2219-2220); `SetSize` (2926-2972) sizes both bitmaps to the margined
    client area and calls `ClearBitmap`.
 
-There is no `vCursorVisible`, no `vColorIndex`, and no `TermBuff` — none of these
+There is no `vCursorVisible`, no `vColorIndex`, and no `TermBuff`; none of these
 exist in the v55 source. The only TERM state initialized is the cursor pair, the
 colors, and the grid dimensions.
 
@@ -1775,15 +1772,15 @@ Loop back to Ready
 
 ## 22. Summary
 
-The **TERM** display window provides a simple yet effective text-based terminal interface for the Propeller 2 debug system. Its straightforward character-mode display makes it ideal for:
+The **TERM** display window provides a text-based terminal interface for the Propeller 2 debug system. It suits the uses listed below:
 
-**Key Strengths**:
-- Simple text output (no escape sequence complexity)
+**Key Capabilities**:
+- Text output with no escape sequences
 - Automatic scrolling for continuous logging
 - Color-coded messages (4 color pairs)
 - Direct cursor positioning
-- Efficient real-time rendering
-- Familiar terminal-like interface
+- Real-time rendering, one cell per character
+- A terminal-like interface
 
 **Typical Use Cases**:
 - Debug messages and status output
@@ -1792,6 +1789,42 @@ The **TERM** display window provides a simple yet effective text-based terminal 
 - Serial console emulation
 - Test result reporting
 
-**Performance**: Capable of rendering hundreds of characters per second with hardware-accelerated scrolling, making it suitable for real-time debug output while maintaining minimal CPU overhead.
-
 The TERM display complements the graphical displays (SCOPE, PLOT, SPECTRO) by providing a text-oriented interface for diagnostic messages, variable dumps, and interactive debugging sessions.
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg
+
