@@ -719,7 +719,8 @@ export class SpinResolver {
             }
             // we have [count]. Get the value, replacing our 1
             let countResult = this.getValue(eMode.BM_IntOnly, eResolve.BR_Must);
-            if (countResult.value > BigInt(this.hubOrgLimit)) {
+            // PNut compares against the constant obj_size_limit, never hub_org_limit (p2com.asm:4639-4640)
+            if (countResult.value > BigInt(this.obj_size_limit)) {
               // [error_tmvsid]
               throw new Error('Too much variable space is declared (m600)');
             }
@@ -729,8 +730,8 @@ export class SpinResolver {
           // now record [count|1] instances with symbol name at start
           let adjustedValue: number = ((structId << 20) | this.varPtr) >>> 0; // struct ids 2048-4095 set bit 31
           this.varPtr += instanceCount * variableSize;
-          if (this.varPtr >= this.hubOrgLimit) {
-            // [error_tmvsid]
+          if (this.varPtr >= this.obj_size_limit) {
+            // [error_tmvsid] (p2com.asm:4651-4652)
             throw new Error('Too much variable space is declared (m601)');
           }
           const newVarSymbol: iSymbol = { name: symbolName, type: variableType, value: BigInt(adjustedValue) };
@@ -832,8 +833,8 @@ export class SpinResolver {
     // now force our alignment: the limit is only tested when alignment moved the pointer
     if (this.varPtr & alignMask) {
       this.varPtr = (this.varPtr | alignMask) + 1;
-      if (this.varPtr >= this.hubOrgLimit) {
-        // [error_tmvsid]
+      if (this.varPtr >= this.obj_size_limit) {
+        // [error_tmvsid] (p2com.asm:4678-4679)
         throw new Error('Too much variable space is declared (m602)');
       }
     }
@@ -4807,7 +4808,8 @@ export class SpinResolver {
           objFileRecord.setObjectInstanceCount(instanceCount, isObjArray);
           // here is @@index;
           for (let index = 0; index < instanceCount; index++) {
-            if (this.objectInstanceInMemoryCount > this.objs_limit) {
+            if (this.objectInstanceInMemoryCount >= this.objs_limit) {
+              // PNut: cmp eax,objs_limit / je error_loxoie, tested before inc [obj_count] (p2com.asm:4120-4122)
               // [error_loxoie]
               throw new Error(`Limit of ${this.objs_limit} OBJ instances exceeded`);
             }
@@ -8976,9 +8978,13 @@ export class SpinResolver {
           this.currElement.type == eElementType.type_dat_long
         ) {
           // this is a constant but must be below 0x400
+          // (PNut @@gotres: p2com.asm:9387-9391; the four types above are exactly its type range)
           const registerAddress: number = Number((this.currElement.bigintValue & BigInt(0xfff00000)) >> (32n - 12n));
-          if (this.isDatStorageType() && registerAddress < 0x400) {
+          if (registerAddress < 0x400) {
             resultStatus.value = BigInt(registerAddress);
+          } else {
+            // [error_eregsym] a hub symbol is not a register
+            throw new Error('Expected a register symbol');
           }
         } else {
           // [error_eregsym]
