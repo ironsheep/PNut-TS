@@ -1,30 +1,68 @@
-# Lookup Table Usage Guide
+# PNut-TS - Lookup Table Usage Guide
+A joint project between Chip Gracey and Stephen M Moraco.
+
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how to use `LOOKUP`, `LOOKUPZ`, `LOOKDOWN` and `LOOKDOWNZ` to turn an index into a value or a value into an index, how ranges work in the list, and which patterns go wrong. The behaviour here was checked against the compiler source (`src/classes/spinResolver.ts`) and the interpreter source (`src/ext/Spin2_interpreter.spin2`). Every example was compiled. The results the examples show were read from the interpreter source, not run on a P2.
+
+## Table of Contents
+
+On this Page:
+
+- [Overview](#overview) - the four functions and what the `Z` means
+- [Basic Usage](#basic-usage) - one worked example for each function
+- [Syntax](#syntax) - the argument forms, the return value, ranges
+- [Index Base Comparison](#index-base-comparison) - what each function returns for the same list
+- [How the List is Evaluated](#how-the-list-is-evaluated) - order, short-circuiting, run-time items
+- [Patterns](#patterns) - validation, classification, conversion, dispatch
+- [LOOKUP vs CASE vs Array](#lookup-vs-case-vs-array) - choosing between them
+- [Anti-Patterns](#anti-patterns) - what to avoid
+- [Summary Tables](#summary-tables) - the four functions side by side
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Control Flow Usage Guide](Control-Flow-Usage-Guide.md) - the `CASE` statement for complex dispatch
+- [Operators Usage Guide](Operators-Usage-Guide.md) - the range operator `..`
+- [String Constants Usage Guide](String-Constants-Usage-Guide.md) - string table patterns
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ## Overview
 
-Spin2 provides four lookup functions for table-driven programming:
+Spin2 has four lookup functions for table-driven code:
 
-- **LOOKUP / LOOKUPZ** - Given an index, return the value at that position
-- **LOOKDOWN / LOOKDOWNZ** - Given a value, return the index where it's found
+- **LOOKUP / LOOKUPZ** - given an index, return the value at that position
+- **LOOKDOWN / LOOKDOWNZ** - given a value, return the index where it is found
 
-The "Z" suffix indicates zero-based indexing; without it, indexing is one-based.
+The `Z` suffix means zero-based indexing. Without it the index is one-based.
 
-These functions support both discrete value lists and ranges, making them useful for:
-- Enum-to-value conversion
-- Value validation
-- Character classification
-- State mapping
+The list can hold single values, ranges, or a mix of both. Typical uses:
+
+- enum-to-value conversion
+- value validation
+- character classification
+- state mapping
 
 ## Basic Usage
 
+Each example below is a complete method. They reference only constants and methods defined on this page or in the example itself.
+
 ### LOOKUP - Index to Value (One-Based)
+
+`@"text"` makes a zero-terminated string and gives its address. A multi-line list needs `...` at the end of each line that continues, because a plain line break ends the statement:
 
 ```spin2
 PUB get_day_name(day_num) : name_ptr
   '' Return pointer to day name (1=Sunday, 7=Saturday)
 
-  name_ptr := lookup(day_num : @"Sunday", @"Monday", @"Tuesday",
-                               @"Wednesday", @"Thursday", @"Friday",
+  name_ptr := lookup(day_num : @"Sunday", @"Monday", @"Tuesday", ...
+                               @"Wednesday", @"Thursday", @"Friday", ...
                                @"Saturday")
   if name_ptr == 0
     name_ptr := @"Invalid"
@@ -36,7 +74,7 @@ PUB get_day_name(day_num) : name_ptr
 PUB hex_digit(value) : char
   '' Convert 0-15 to hex character
 
-  char := lookupz(value : "0", "1", "2", "3", "4", "5", "6", "7",
+  char := lookupz(value : "0", "1", "2", "3", "4", "5", "6", "7", ...
                           "8", "9", "A", "B", "C", "D", "E", "F")
 ```
 
@@ -44,52 +82,63 @@ PUB hex_digit(value) : char
 
 ```spin2
 PUB is_vowel(char) : result
-  '' Check if character is a vowel (returns 1-5 or 0 if not)
+  '' Check if character is a vowel (returns 1 to 10 if it is, 0 if not)
 
-  result := lookdown(char : "A", "E", "I", "O", "U",
+  result := lookdown(char : "A", "E", "I", "O", "U", ...
                             "a", "e", "i", "o", "u")
 ```
 
 ### LOOKDOWNZ - Value to Index (Zero-Based)
 
+A value that is not in the list gives 0, which is also the index of the first item. `LOOKDOWNZ` cannot tell the two apart. When "not found" has to be detectable, use `LOOKDOWN` and subtract 1, so a miss comes out as -1:
+
 ```spin2
 PUB char_to_digit(char) : digit
   '' Convert '0'-'9' to 0-9, returns -1 if invalid
 
+  digit := lookdown(char : "0", "1", "2", "3", "4", "5", "6", "7", "8", "9") - 1
+```
+
+`LOOKDOWNZ` is still the right choice when a miss cannot happen, or when a 0 for a miss is harmless:
+
+```spin2
+PUB digit_value(char) : digit
+  '' Only call this with a character already known to be 0-9
+
   digit := lookdownz(char : "0", "1", "2", "3", "4", "5", "6", "7", "8", "9")
-  if digit < 0                         ' Not found returns 0, but 0 is valid!
-    digit := -1
 ```
 
 ## Syntax
 
-### LOOKUP / LOOKUPZ
+The two forms below are patterns to fill in, not code to compile. `...` stands for more items.
 
-```spin2
+```text
 value := LOOKUP(index : item1, item2, ..., itemN)
 value := LOOKUPZ(index : item1, item2, ..., itemN)
-```
 
-- **index** - Expression that selects which item to return
-- **items** - Comma-separated list of values or ranges
-- **Returns** - The item at the index position, or 0 if index out of range
-
-### LOOKDOWN / LOOKDOWNZ
-
-```spin2
 index := LOOKDOWN(target : item1, item2, ..., itemN)
 index := LOOKDOWNZ(target : item1, item2, ..., itemN)
 ```
 
-- **target** - Value to search for in the list
-- **items** - Comma-separated list of values or ranges
-- **Returns** - The index where target was found, or 0 if not found
+| Part | Meaning |
+|------|---------|
+| `index` / `target` | the expression that selects an item (`LOOKUP`) or the value to find (`LOOKDOWN`) |
+| `item` | one expression, or one range written `first..last` |
+| Returns | `LOOKUP`: the item at the index, or 0 when the index is out of range. `LOOKDOWN`: the index of the first matching item, or 0 when nothing matches |
+
+The result is 0 for a miss in all four functions, including `LOOKDOWNZ`. The interpreter ends every lookup with the same "done" step, which leaves 0 when no item matched (`bc_look_done` in `Spin2_interpreter.spin2`).
 
 ### Using Ranges
 
-Both LOOKUP and LOOKDOWN support ranges with the `..` operator:
+A range in the list is written with `..`. `LOOKDOWN` tests whether the target falls inside it:
 
 ```spin2
+CON
+  CAT_DIGIT = 1
+  CAT_UPPER = 2
+  CAT_LOWER = 3
+  CAT_OTHER = 4
+
 PUB classify_char(char) : category
   '' Classify character into categories
 
@@ -103,10 +152,13 @@ PUB classify_char(char) : category
     category := CAT_OTHER
 ```
 
-Ranges expand to include all values between start and end:
-- `"A".."Z"` expands to "A", "B", "C", ... "Z" (26 values)
-- `0..9` expands to 0, 1, 2, ... 9 (10 values)
-- `100..105` expands to 100, 101, 102, 103, 104, 105 (6 values)
+A range takes the place of as many items as it spans:
+
+- `"A".."Z"` counts as 26 items
+- `0..9` counts as 10 items
+- `100..105` counts as 6 items
+
+`LOOKUP` works the same way: with `lookup(3 : 10..12, 50)` the third item is 12. The two ends can be in either order. `5..1` counts as 5 items running downward (`bc_lookup_range` and `bc_lookdown_range`).
 
 ## Index Base Comparison
 
@@ -117,38 +169,48 @@ Ranges expand to include all values between start and end:
 | LOOKDOWN | 1-based | Returns 1 | Returns N |
 | LOOKDOWNZ | 0-based | Returns 0 | Returns N-1 |
 
+The comments show what each call gives for the list `10, 20, 30`:
+
 ```spin2
-CON
-  ITEMS = 3
-
-DAT
-  values    long  10, 20, 30
-
-PUB demo()
+PUB demo() : r
   ' LOOKUP (1-based)
-  lookup(1 : 10, 20, 30)          ' Returns 10
-  lookup(2 : 10, 20, 30)          ' Returns 20
-  lookup(3 : 10, 20, 30)          ' Returns 30
-  lookup(0 : 10, 20, 30)          ' Returns 0 (out of range)
-  lookup(4 : 10, 20, 30)          ' Returns 0 (out of range)
+  r := lookup(1 : 10, 20, 30)          ' 10
+  r := lookup(2 : 10, 20, 30)          ' 20
+  r := lookup(3 : 10, 20, 30)          ' 30
+  r := lookup(0 : 10, 20, 30)          ' 0 (out of range)
+  r := lookup(4 : 10, 20, 30)          ' 0 (out of range)
 
   ' LOOKUPZ (0-based)
-  lookupz(0 : 10, 20, 30)         ' Returns 10
-  lookupz(1 : 10, 20, 30)         ' Returns 20
-  lookupz(2 : 10, 20, 30)         ' Returns 30
-  lookupz(3 : 10, 20, 30)         ' Returns 0 (out of range)
+  r := lookupz(0 : 10, 20, 30)         ' 10
+  r := lookupz(1 : 10, 20, 30)         ' 20
+  r := lookupz(2 : 10, 20, 30)         ' 30
+  r := lookupz(3 : 10, 20, 30)         ' 0 (out of range)
 
   ' LOOKDOWN (1-based)
-  lookdown(10 : 10, 20, 30)       ' Returns 1
-  lookdown(20 : 10, 20, 30)       ' Returns 2
-  lookdown(30 : 10, 20, 30)       ' Returns 3
-  lookdown(40 : 10, 20, 30)       ' Returns 0 (not found)
+  r := lookdown(10 : 10, 20, 30)       ' 1
+  r := lookdown(20 : 10, 20, 30)       ' 2
+  r := lookdown(30 : 10, 20, 30)       ' 3
+  r := lookdown(40 : 10, 20, 30)       ' 0 (not found)
 
   ' LOOKDOWNZ (0-based)
-  lookdownz(10 : 10, 20, 30)      ' Returns 0
-  lookdownz(20 : 10, 20, 30)      ' Returns 1
-  lookdownz(30 : 10, 20, 30)      ' Returns 2
-  lookdownz(40 : 10, 20, 30)      ' Returns 0 (not found - same as first index!)
+  r := lookdownz(10 : 10, 20, 30)      ' 0
+  r := lookdownz(20 : 10, 20, 30)      ' 1
+  r := lookdownz(30 : 10, 20, 30)      ' 2
+  r := lookdownz(40 : 10, 20, 30)      ' 0 (not found - the same as the first index)
+```
+
+A lookup is an expression. It must be used, as in `r := lookup(...)`. A bare `lookup(1 : 10, 20, 30)` on a line of its own stops with `Expected an instruction or variable`.
+
+## How the List is Evaluated
+
+- **Items are evaluated in order, and evaluation stops at the match.** An item after the match is never evaluated, so a method call or `++` in a later item does not run.
+- **Items can be any expression**, not only constants. `lookup(i : a, b, c)` returns the current value of the variable that sits at position `i`.
+- **A lookup is a linear scan.** Each item that does not match costs one more step in the interpreter, so a long list takes longer the further down the match is.
+- **The list is part of the method's bytecode.** It is not a table in `DAT`, and there is nothing to change at run time.
+
+```spin2
+PUB pick(i, a, b) : r
+  r := lookup(i : a, b, a + b)         ' the items are ordinary expressions
 ```
 
 ## Patterns
@@ -166,11 +228,13 @@ CON { error codes }
 PUB error_name(code) : name_ptr
   '' Convert error code to human-readable name
 
-  name_ptr := lookup(code + 1 : @"None", @"Timeout", @"Overflow",
+  name_ptr := lookup(code + 1 : @"None", @"Timeout", @"Overflow", ...
                                 @"Invalid", @"Busy")
   if name_ptr == 0
     name_ptr := @"Unknown"
 ```
+
+`LOOKUPZ(code : ...)` does the same without the `+ 1`.
 
 ### Value Validation
 
@@ -218,12 +282,14 @@ PUB is_whitespace(char) : result
 PUB is_operator(char) : result
   '' Check if character is an operator
 
-  result := lookdown(char : "!", "#", "&", "(", ")", "*", "+", ",",
-                            "-", ".", "/", ":", "<", "=", ">", "?",
+  result := lookdown(char : "!", "#", "&", "(", ")", "*", "+", ",", ...
+                            "-", ".", "/", ":", "<", "=", ">", "?", ...
                             "@", "[", "\", "]", "^", "|", "~") <> 0
 ```
 
 ### Hex Conversion
+
+`LOOKDOWNZ` returns 0 both for a miss and for the first item, so each step checks the character itself when the index is 0:
 
 ```spin2
 PUB hex_to_value(char) : value
@@ -251,6 +317,8 @@ PUB value_to_hex(value) : char
 
 ### State Machine Dispatch
 
+`@method` gives a method pointer, which can sit in a `LONG` and be called like a method. See the [Method Pointer Usage Guide](../usage-guides/Method-Pointer-Usage-Guide.md):
+
 ```spin2
 CON { states }
   STATE_IDLE    = 0
@@ -276,21 +344,37 @@ PUB process_event(event) | handler
   if lookdown(current_state : STATE_IDLE..STATE_ERROR)
     handler := state_handlers[current_state]
     handler(event)
+
+PRI handle_idle(event)
+
+PRI handle_running(event)
+
+PRI handle_paused(event)
+
+PRI handle_error(event)
 ```
 
 ### Comma-Formatted Numbers
 
+This is the number-printing routine from `TEST/SPIN-tests/spin_test2.spin2`, with `emit()` standing in for your output method (`send` is a built-in Spin2 name, so it cannot be used as a method name). It works down from the billions place, skips leading zeros (`flag` turns on at the first non-zero digit), and puts a comma after the billions, millions and thousands digits. It needs `flag`, `place` and `digit` declared as locals and `place` set before the loop:
+
 ```spin2
-PUB print_with_commas(value)
+PUB print_with_commas(value) | flag, place, digit
   '' Print number with thousands separators
 
+  flag := false
+  place := 1_000_000_000
   repeat
     if flag ||= (digit := value / place // 10) or place == 1
-      send("0" + digit)
+      emit("0" + digit)
       if lookdown(place : 1_000_000_000, 1_000_000, 1_000)
-        send(",")
+        emit(",")
   while place /= 10
+
+PRI emit(ch)
 ```
+
+Here `place /= 10` is both the loop test and the step. It takes `place` down one decimal place per pass, and the loop ends when `place` reaches 0.
 
 ### Configuration Lookup
 
@@ -313,62 +397,74 @@ PUB get_motor_offset(motor_type, voltage_index) : offset
 
 ## LOOKUP vs CASE vs Array
 
-Choose the right approach based on your needs:
+### Use LOOKUP When
 
-### Use LOOKUP When:
-- Index-to-value mapping with small, fixed list
-- Values are compile-time constants
-- Need inline expression (no separate data structure)
+- the mapping is a small, fixed list
+- the answer is a value, not a block of code
+- you want the table inline in the expression, with no separate data structure
 
 ```spin2
-' Good for LOOKUP - simple index to value
-pin := lookup(channel : 16, 17, 18, 19)
+PUB channel_pin(channel) : pin
+  pin := lookup(channel : 16, 17, 18, 19)
 ```
 
-### Use CASE When:
-- Complex logic per case
-- Need to execute code, not just return value
-- Non-sequential indices
+### Use CASE When
+
+- each case runs code, not just returns a value
+- the selectors are not a sequence 1, 2, 3 ...
 
 ```spin2
-' Better as CASE - needs code execution
-case command
-  CMD_START: do_start()
-  CMD_STOP:  do_stop()
-  CMD_RESET: do_reset()
+CON
+  CMD_START = 1
+  CMD_STOP  = 2
+  CMD_RESET = 3
+
+PUB handle_command(command)
+  case command
+    CMD_START: do_start()
+    CMD_STOP:  do_stop()
+    CMD_RESET: do_reset()
+
+PRI do_start()
+
+PRI do_stop()
+
+PRI do_reset()
 ```
 
-### Use Array When:
-- Large number of values
-- Values change at runtime
-- Need random access by computed index
+### Use an Array When
+
+- the table is large
+- the values change at run time
+- you need random access by a computed index
 
 ```spin2
-' Better as array - many values, runtime modification
 DAT
-  sin_table   long  0, 174, 348, 523, ...   ' 256 entries
+sin_table   long  0, 174, 348, 523       ' a real table has 256 entries
 
 PUB get_sin(angle) : value
-  value := sin_table[angle & $FF]
+  value := long[@sin_table][angle & 3]   ' this short table has 4 entries, so mask to 0..3
 ```
 
 ### Comparison Table
 
 | Aspect | LOOKUP | CASE | Array |
 |--------|--------|------|-------|
-| Max practical size | ~20 items | ~20 cases | Unlimited |
-| Runtime modifiable | No | No | Yes |
-| Code execution | No | Yes | No |
-| Memory | Inline | Inline | DAT/VAR |
-| Index type | Sequential | Any | Sequential |
+| Choosing by | position in a list | the value tested | computed position |
+| Items | any expressions, evaluated in order until the match | any expressions or ranges, tested in order | stored values |
+| Runtime modifiable | no, the list is in the method's bytecode | no | yes (`VAR`; `DAT` is in hub RAM and writable too) |
+| Code execution | no, gives a value | yes | no |
+| Lives in | the method's bytecode | the method's bytecode | `DAT` or `VAR` |
+| Cost of a miss or a late match | one interpreter step per item passed | one test per case passed | none, direct access |
 
 ## Anti-Patterns
+
+The fragments below are statements. Each one compiled with the variables it uses declared around it.
 
 ### Wrong Index Base
 
 ```spin2
 ' WRONG: Using 0 with one-based LOOKUP
-pin_groups[0] := PINS_P0_P15
 index := 0
 pin := lookup(index : PINS_P0_P15, PINS_P16_P31)   ' Returns 0 (out of range!)
 
@@ -398,12 +494,12 @@ if index >= 0 AND index <= 3 AND lookupz(index : 0, 1, 2, 3) == value
 
 ```spin2
 ' WRONG: Assumes LOOKUP always returns valid value
-day_name := lookup(day_num : @"Sun", @"Mon", @"Tue", @"Wed",
+day_name := lookup(day_num : @"Sun", @"Mon", @"Tue", @"Wed", ...
                              @"Thu", @"Fri", @"Sat")
-print_string(day_name)                ' Crashes if day_num out of range (returns 0)
+print_string(day_name)                ' Out of range gives 0, so this reads from hub address 0
 
 ' CORRECT: Check return value
-day_name := lookup(day_num : @"Sun", @"Mon", @"Tue", @"Wed",
+day_name := lookup(day_num : @"Sun", @"Mon", @"Tue", @"Wed", ...
                              @"Thu", @"Fri", @"Sat")
 if day_name == 0
   day_name := @"Invalid"
@@ -412,27 +508,32 @@ print_string(day_name)
 
 ### Inefficient Large Tables
 
-```spin2
-' WRONG: LOOKUP with many items is inefficient
+The first form below is a sketch: the `...` stands for the rest of a long list, so it is not code to compile. The second form compiles.
+
+```text
+' WRONG: LOOKUP with many items is a long linear scan
 value := lookup(index : 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
                         10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
-                        20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
                         ...)  ' Many more values
+```
 
-' CORRECT: Use array for large tables
+```spin2
+CON
+  TABLE_SIZE = 8
+
 DAT
-  values    long  0, 1, 2, 3, 4, 5, ...
+values    long  0, 1, 2, 3, 4, 5, 6, 7
 
 PUB get_value(index) : value
   if index >= 0 AND index < TABLE_SIZE
-    value := values[index]
+    value := long[@values][index]
 ```
 
 ### Using LOOKUP for Validation
 
 ```spin2
 ' WRONG: Using LOOKUP when you need LOOKDOWN
-if lookup(user_input : VALID1, VALID2, VALID3)    ' This checks index, not value!
+if lookup(user_input : VALID1, VALID2, VALID3)    ' This uses the input as an index, not a value!
   process(user_input)
 
 ' CORRECT: Use LOOKDOWN to check if value exists
@@ -457,13 +558,13 @@ if lookdown(user_input : VALID1, VALID2, VALID3)
 |----------|----------|---------|
 | Enum to string | LOOKUP | `lookup(code : @"A", @"B")` |
 | Validate value | LOOKDOWN | `lookdown(val : 1, 2, 3) <> 0` |
-| Char to digit | LOOKDOWNZ | `lookdownz(c : "0".."9")` |
+| Char to digit | LOOKDOWN | `lookdown(c : "0".."9") - 1` |
 | Array index mapping | LOOKUPZ | `lookupz(i : pin1, pin2)` |
 | Range membership | LOOKDOWN | `lookdown(x : min..max)` |
 
 ### Index Relationship
 
-```
+```text
 Items:        A    B    C    D    E
               |    |    |    |    |
 LOOKUP:       1    2    3    4    5    (out of range returns 0)
@@ -472,8 +573,39 @@ LOOKDOWN:     1    2    3    4    5    (not found returns 0)
 LOOKDOWNZ:    0    1    2    3    4    (not found returns 0)
 ```
 
-## Related Documentation
+## How to Contribute
 
-- [Control-Flow-Usage-Guide.md](Control-Flow-Usage-Guide.md) - CASE statement for complex dispatch
-- [Operators-Usage-Guide.md](Operators-Usage-Guide.md) - Range operator (..)
-- [String-Constants-Usage-Guide.md](String-Constants-Usage-Guide.md) - String table patterns
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

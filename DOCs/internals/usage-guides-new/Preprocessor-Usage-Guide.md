@@ -1,53 +1,114 @@
-# Preprocessor Usage Guide
+# PNut-TS - Preprocessor Usage Guide
+A joint project between Chip Gracey and Stephen M Moraco.
+
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how to put the Spin2 preprocessor to work: selecting code with `#ifdef`, substituting values with `#define`, sharing files with `#include`, and building the usual configuration patterns. The directive-by-directive reference is **[Preprocessor.md](../../../Preprocessor.md)**, the one copy of the directive descriptions, the command line options, the predefined symbols, the diagnostics and the PNut comparison. This guide links there instead of repeating it. Everything here was checked against the compiler source (`src/classes/spinDocument.ts`, `src/classes/symbolTable.ts`) and compiled, as of release 1.55.13.
+
+## Table of Contents
+
+On this Page:
+
+- [Overview](#overview) - what the preprocessor does and where the reference lives
+- [Basic Usage](#basic-usage) - symbols, conditionals, else and elseifdef
+- [How Substitution Behaves](#how-substitution-behaves) - what a `#define` value replaces, and what it leaves alone
+- [Redefining a Symbol](#redefining-a-symbol) - warnings, built-ins, and `-D` meeting a source `#define`
+- [Including Files](#including-files) - textual includes, shared defines, inactive includes, cycles
+- [Patterns](#patterns) - debug builds, board selection, feature flags, shared configuration
+- [Anti-Patterns](#anti-patterns) - things that fail, or build, in ways that surprise
+- [Looking at the Result](#looking-at-the-result) - the `-i` dump
+- [When the Build Fails](#when-the-build-fails) - exit codes, output files, seeing every error
+- [Summary Tables](#summary-tables) - directives and the `-D` logic
+- [Compatibility with PNut](#compatibility-with-pnut) - which directives are portable
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Preprocessor Reference](../../../Preprocessor.md) - the directives, options, predefined symbols and diagnostics
+- [Control Flow Usage Guide](Control-Flow-Usage-Guide.md) - runtime conditionals (`IF`, `CASE`)
+- [Spin2 Object Patterns Guide](Spin2-Object-Patterns-Guide.md) - configurable object patterns
+- [Porting Guide](../../../Porting.md) - what PNut-TS accepts that PNut does not
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ## Overview
 
-The Spin2 preprocessor provides conditional compilation, symbol definition, file inclusion, and diagnostic directives. These directives are processed before compilation begins, allowing code to be configured for different build configurations, platforms, or hardware variants.
+The preprocessor runs before the compiler proper sees your source. It keeps or drops lines according to the symbols you have defined, replaces the names of symbols that carry a value, splices in `#include` files, and reports `#error` and `#warn` messages. One source file can then serve several boards, clock speeds or build types.
 
-Preprocessor directives:
-- **Symbol Definition** - `#define`, `#undef`
-- **Conditional Compilation** - `#ifdef`, `#ifndef`, `#else`, `#elseifdef`, `#elseifndef`, `#endif`
-- **File Inclusion** - `#include`
-- **Diagnostics** - `#error`, `#warn`
-- **Pragma** - `#pragma exportdef`
+A directive starts with `#` as the first thing on a line, with or without leading spaces, and directive names are case-insensitive: `  #DEFINE Foo 3` and `#IfDef FOO` both work.
 
-All directives begin with `#` at the start of a line (leading whitespace is allowed). Directive names are case-insensitive.
+**NOTE:** *`#` is also how a `CON` block starts an enumeration (`#0, FIRST, SECOND`). That is Spin2, not a directive.*
 
-**Important**: The `#` character is also used for constant enumeration in CON sections (e.g., `#0, VALUE1, VALUE2`). This is not a preprocessor directive - it's Spin2 syntax for assigning sequential values to constants.
+These parts of the preprocessor are described once, in [Preprocessor.md](../../../Preprocessor.md), and are not repeated here:
+
+| Topic | What you find in Preprocessor.md |
+|-------|----------------------------------|
+| The directives | `#define`, `#undef`, `#ifdef`, `#ifndef`, `#else`, `#endif`, `#elseifdef`, `#elseifndef`, `#error`, `#warn`, `#include`, `#pragma exportdef`: what each one does, and the search order for includes |
+| Command line options | `-D`, `-U`, `-I` and `-i` |
+| Predefined symbols | `__P2__`, `__DEBUG__`, `__DATE__`, `__TIME__`, `__FILE__`, `__VERSION__` and the others, and which of them substitute |
+| Diagnostics | the message format, every condition that is caught with its exact text, the wording shared with PNut |
+| Nesting depth | PNut stops at 8 levels, PNut-TS does not |
+
+C-style `#if` and `#elseif` are not supported. They are reported as errors that name the spelling to use.
 
 ## Basic Usage
 
 ### Defining Symbols
 
 ```spin2
-' Define a symbol (exists/doesn't exist)
-#define DEBUG_MODE
+#define DEBUG_MODE                 ' no value given, so the symbol is defined as 1
+#define BUFFER_SIZE 256            ' a symbol with a value
+#define MySymbol                   ' names are case-insensitive: same as MYSYMBOL
 
-' Define a symbol with a value
-#define BUFFER_SIZE 256
+CON
+  BufferLongs = BUFFER_SIZE / 4    ' BUFFER_SIZE is replaced by 256
 
-' Symbol names are case-insensitive (stored as uppercase internally)
-#define MySymbol           ' Same as MYSYMBOL
+VAR
+  long buffer[BUFFER_SIZE]
+
+PUB main()
+#ifdef MYSYMBOL
+  buffer[0] := BufferLongs
+#endif
 ```
+
+The value of a `#define` is the rest of the line, with the spacing inside it kept. A trailing `'` or `{` comment is not part of it:
+
+```spin2
+#define GREETING hello there world
+#define TIMEOUT_MS 5000            ' this comment is not part of the value
+
+DAT
+  banner  byte  "GREETING", 0      ' the bytes are: hello there world
+
+PUB main()
+  waitms(TIMEOUT_MS)
+```
+
+A function-like define such as `#define SQ(x) ((x)*(x))` stops the build with `Expected end of line`, because it could never expand.
 
 ### Conditional Compilation
 
+`#ifdef` keeps the lines that follow when the symbol is defined, `#ifndef` keeps them when it is not, and `#endif` closes the group:
+
 ```spin2
-#define USE_SERIAL
+#define USE_LED
 
 CON
-#ifdef USE_SERIAL
-  TX_PIN = 30
-  RX_PIN = 31
-  BAUD_RATE = 115200
+#ifdef USE_LED
+  LED_PIN = 56
 #endif
 
 PUB main()
-#ifdef USE_SERIAL
-  serial.start(TX_PIN, RX_PIN, BAUD_RATE)
-  serial.str(string("Debug output enabled", 13, 10))
+#ifdef USE_LED
+  pinhigh(LED_PIN)
 #endif
-  ' Main program continues...
+  waitms(100)
 ```
 
 ### Conditional with Else
@@ -61,128 +122,15 @@ CON
 #else
   CLK_FREQ = 200_000_000
 #endif
-
   _clkfreq = CLK_FREQ
+
+PUB main()
+  waitms(1)
 ```
 
-## Symbol Definition Directives
+### A Chain of Choices
 
-### #define
-
-Creates a preprocessor symbol. The symbol can optionally have a value.
-
-```spin2
-' Symbol without value - used for existence checks
-#define FEATURE_ENABLED
-
-' Symbol with numeric value
-#define MAX_ITEMS 100
-
-' Symbol with expression value
-#define TIMEOUT_MS 5000
-
-' Multi-word value - the value is everything after the symbol name
-#define GREETING hello there world
-```
-
-The value is the rest of the line, with interior spacing preserved; a trailing
-tick or brace comment is not part of it. (Before v1.55.3 only the first word
-was kept, silently.)
-
-Function-like defines are not supported and fail the build rather than
-silently never expanding:
-
-```
-myfile.spin2:1:error:#define does not support arguments — only simple symbol definitions
-```
-
-Symbols defined with `#define` can be:
-- Checked for existence with `#ifdef` and `#ifndef`
-- Removed with `#undef`
-- Overridden by command-line `-D` option
-
-### #undef
-
-Removes a previously defined symbol.
-
-```spin2
-#define CLOCK_200MHZ
-#define CLOCK_300MHZ
-
-' Override the 200MHz setting when 300MHz is defined
-#ifdef CLOCK_300MHZ
-#undef CLOCK_200MHZ
-#endif
-```
-
-Removal is complete: after `#undef`, `#ifdef` reports the symbol undefined
-*and* the symbol's text no longer substitutes; a later `#define` of the same
-name installs the new value. (Before v1.55.3 the old substitution survived the
-`#undef` — `#ifdef` said the symbol was gone while its text kept expanding.)
-
-The predefined `__*__` symbols refuse `#undef`: the symbol stays defined, the
-build continues, and a warning is reported:
-
-```
-myfile.spin2:1:warning:cannot undefine built-in symbol [__P2__]
-```
-
-Use `#undef` to:
-- Remove a default setting when an override is specified
-- Ensure mutual exclusivity between configuration options
-- Clean up temporary symbols after use
-
-## Conditional Compilation Directives
-
-### #ifdef / #endif
-
-Includes code only if the symbol is defined.
-
-```spin2
-#define VERBOSE_LOGGING
-
-PUB process_data(buffer, length) | i
-#ifdef VERBOSE_LOGGING
-  debug("Processing ", udec(length), " bytes")
-#endif
-
-  repeat i from 0 to length - 1
-    ' Process buffer[i]...
-
-#ifdef VERBOSE_LOGGING
-  debug("Processing complete")
-#endif
-```
-
-### #ifndef / #endif
-
-Includes code only if the symbol is NOT defined.
-
-```spin2
-' Provide default if not specified elsewhere
-#ifndef STACK_SIZE
-#define STACK_SIZE 256
-#endif
-
-VAR
-  long stack[STACK_SIZE]
-```
-
-### #else
-
-Provides an alternative branch when the condition is false.
-
-```spin2
-#ifdef USE_I2C
-  i2c.setup(SDA_PIN, SCL_PIN)
-#else
-  spi.setup(CLK_PIN, MOSI_PIN, MISO_PIN, CS_PIN)
-#endif
-```
-
-### #elseifdef / #elseifndef
-
-Tests additional conditions after an initial `#ifdef` or `#ifndef`.
+`#elseifdef` and `#elseifndef` test another symbol when the earlier tests failed. The first branch that matches wins and the rest are skipped:
 
 ```spin2
 #define CLOCK_200MHZ
@@ -190,379 +138,331 @@ Tests additional conditions after an initial `#ifdef` or `#ifndef`.
 CON
 #ifdef CLOCK_300MHZ
   CLK_FREQ = 300_000_000
-  CLK_MODE = %1_0000_01_00
 #elseifdef CLOCK_250MHZ
   CLK_FREQ = 250_000_000
-  CLK_MODE = %1_0000_01_00
 #elseifdef CLOCK_200MHZ
   CLK_FREQ = 200_000_000
-  CLK_MODE = %1_0000_01_00
 #else
   CLK_FREQ = 160_000_000
-  CLK_MODE = %1_0000_01_00
 #endif
+  _clkfreq = CLK_FREQ
+
+PUB main()
+  waitms(1)
 ```
 
-### Nested Conditionals
-
-Conditionals can be nested to any depth.
+Groups nest, and PNut-TS puts no limit on the depth:
 
 ```spin2
 #define USE_PSRAM16
 #define USE_PSRAM_SLOW
 
+CON
 #ifdef USE_PSRAM16
   MA_CHAR_ASHIFT = 1
-  MA_CHAR_CYCLES = 4
-
   #ifdef USE_PSRAM_SLOW
     MA_CLKDIV = 3
-    MA_CYMUL = 1
   #else
     MA_CLKDIV = 2
-    MA_CYMUL = 2
   #endif
-
 #elseifdef USE_PSRAM8
   MA_CHAR_ASHIFT = 2
-  MA_CHAR_CYCLES = 8
 #endif
+
+PUB main()
+  waitms(MA_CLKDIV)
 ```
 
-## File Inclusion
+## How Substitution Behaves
 
-### #include
-
-Inserts the contents of another file at the directive location.
+Every symbol that has a value is replaced by that value wherever its name appears as a whole word, in any case, inside strings as well as in code. A bare `#define FLAG` has the value `1`. The rule is the same for every define. With these lines in the source:
 
 ```spin2
-PUB main()
-
-#include "driver_methods"
+#define ONE 5
+#define FLAG
+#define MAXV 9
+#define BEEF 1
 
 CON
-  ' Constants continue after included content...
-```
+  NONE_X = 2
+  HexVal = $BEEF
+  Total = ONE + NONE_X
 
-The included file (`driver_methods.spin2` or `driver_methods`):
-
-```spin2
-' -- Included content --
-
-PUB driver_init()
-  ' Initialization code...
-
-PUB driver_read() : value
-  ' Read operation...
-
-' -- End of included content --
-```
-
-**Include file rules:**
-- Filename is enclosed in double quotes
-- The `.spin2` extension is optional (added automatically if missing)
-- Only `.spin2` files can be included
-- The file is searched in:
-  1. Directories specified by `-I` command-line option
-  2. The directory containing the source file
-
-**Include with subdirectory:**
-
-```spin2
-#include "inc/utility_methods"
-```
-
-## Diagnostic Directives
-
-### #error
-
-Generates a compile-time error with a custom message.
-
-```spin2
-#ifndef USE_PSRAM16
-#ifndef USE_PSRAM8
-#ifndef USE_PSRAM4
-#error "Must define exactly one of USE_PSRAM16, USE_PSRAM8, or USE_PSRAM4"
-#endif
-#endif
-#endif
-```
-
-Use `#error` to:
-- Enforce required configuration
-- Detect incompatible option combinations
-- Provide clear guidance when configuration is incomplete
-
-### #warn
-
-Generates a compile-time warning without stopping compilation.
-
-```spin2
-#ifdef USE_DEPRECATED_API
-#warn "USE_DEPRECATED_API is deprecated, migrate to new API"
-#endif
-```
-
-Use `#warn` to:
-- Flag deprecated configurations
-- Alert about non-optimal settings
-- Provide informational messages during compilation
-
-Both directives only fire from a branch that is actually being compiled. An
-`#error` sitting in the `#else` of a configuration chain — the pattern under
-[Hardware Configuration Selection](#hardware-configuration-selection) — stays
-silent whenever any earlier branch matched.
-
-## Diagnostics
-
-### Message Format
-
-Every preprocessor diagnostic is written to **stderr**, one per line, in the
-order it occurs in the source:
-
-```
-<filespec>:<line>:error:<message>
-<filespec>:<line>:warning:<message>
-```
-
-Line numbers are 1-based and refer to the file named on that line, which is not
-necessarily the file you compiled — a diagnostic inside an included file or a
-child object names that file and its own line number.
-
-The text is plain: no ANSI color codes, and nothing is duplicated onto stdout.
-Colorizing is left to whatever displays the output, so editors, build wrappers
-and `grep` all see the same bytes.
-
-Compilation errors from the compiler proper use the same shape, so a single
-pattern matches everything PNut-TS reports.
-
-### Fatal vs Warning
-
-| Condition | Severity |
-|-----------|----------|
-| `#error` in a live branch | fatal |
-| `#warn` in a live branch | warning |
-| `#define`, `#undef`, `#ifdef`, `#ifndef`, `#elseifdef`, `#elseifndef` with no symbol | fatal |
-| `#error`, `#warn`, `#include`, `#pragma` with no argument | fatal |
-| `#else`, `#elseifdef`, `#elseifndef`, `#endif` with no conditional open | fatal |
-| `#ifdef`/`#ifndef` never closed by `#endif` | fatal |
-| `#include` of an unsupported filetype, without quotes, or not found | fatal |
-| Unsupported `#pragma` command, or an unrecognized directive | fatal |
-| Illegal `{Spin2_vNN}` language version | fatal |
-| Function-like `#define NAME(args)` | fatal |
-| `#undef` of a symbol that was never defined | warning |
-| `#undef` of a predefined `__*__` symbol | warning; the symbol stays defined |
-
-`#undef` of an undefined symbol is deliberately not an error: C specifies it as
-a no-op, and so does PNut-TS.
-
-### Exit Codes and Output Files
-
-| Outcome | Exit code | Output files |
-|---------|-----------|--------------|
-| Success, no diagnostics | 0 | written |
-| Warnings only | 0 | written |
-| Any fatal diagnostic | 1 | **none** |
-
-A failed build leaves **no output files behind**. Any `.lst`, `.map`, `.flash`,
-`.obj` or binary from a previous successful build of the same source is removed
-rather than left looking current, so a scripted consumer cannot pick up a stale
-binary that no longer matches the source. Nothing is deleted for a failure that
-happens before the source file is resolved — a typo in the filename on the
-command line leaves an earlier build's output alone.
-
-The `*__pre.spin2` dump requested with `-i` is **kept** on failure. It is
-diagnostic output, not a build product, and it is most useful precisely when the
-build has just failed.
-
-### Seeing Every Error at Once
-
-A fatal diagnostic does not stop the preprocessing pass. All of a file's
-preprocessor errors are reported, in source order, and the build then aborts —
-so a file with three broken conditionals takes one build to diagnose rather than
-three.
-
-`#error` is the exception: it stops immediately. "Abort here" is what an
-author-placed `#error` means, and nothing after it is expected to be meaningful.
-
-## Command-Line Options
-
-### -D (Define Symbol)
-
-Defines a preprocessor symbol from the command line, as if `#define` appeared at the start of the file.
-
-```bash
-# Define a single symbol
-pnut-ts -D DEBUG_MODE source.spin2
-
-# Define multiple symbols
-pnut-ts -D DEBUG_MODE -D CLOCK_300MHZ source.spin2
-```
-
-Command-line defines:
-- Take effect before any source code is processed
-- Override `#define` directives in source code
-- Are visible in all files (including `#include` files)
-
-### -U (Block Symbol Export)
-
-Prevents a `#pragma exportdef` of the named symbol from taking effect: the
-symbol stays private to the file that defined it instead of propagating to
-the rest of the compile.
-
-```bash
-# The top file's "#pragma exportdef DEBUG_MODE" is ignored;
-# child objects do not see DEBUG_MODE
-pnut-ts -U DEBUG_MODE source.spin2
-```
-
-`-U` does **not** remove a symbol defined with `-D` or `#define` — it only
-blocks the export. Within the defining file the symbol remains defined and
-behaves normally.
-
-### -I (Include Directory)
-
-Adds directories to the search path for `#include` files.
-
-```bash
-# Add single include directory
-pnut-ts -I /path/to/includes source.spin2
-
-# Add multiple include directories
-pnut-ts -I ./common -I ./drivers source.spin2
-```
-
-Include directories are searched in order:
-1. Directories from `-I` options (in order specified)
-2. Directory containing the source file
-
-## Predefined Symbols
-
-Two kinds. **Presence-only** symbols are tested with `#ifdef` / `#ifndef` and
-never substitute (there is no `#if` expression evaluation, so their numeric
-values are not observable). **Substituting** symbols replace their name with a
-string wherever it appears — including inside quoted strings, which is the
-normal way to use them.
-
-| Symbol | Kind | Meaning |
-|---|---|---|
-| `__propeller__`, `__P2__`, `__propeller2__` | presence-only | compiling for Propeller 2 |
-| `__PNUT_TS__` | presence-only | the PNut-TS compiler is in use |
-| `__DEBUG__` | presence-only | defined only under `-d` |
-| `__DATE__` | substituting | compile date, `YYYY-MM-DD` |
-| `__TIME__` | substituting | compile time, `HH:MM` |
-| `__FILE__` | substituting | name of the file being preprocessed (inside an include: the included file's name) |
-| `__VERSION__` | substituting | the PNut-TS version, bare (e.g. `1.55.3`) |
-
-```spin2
 DAT
-  banner  byte  "built ", "__DATE__", " ", "__TIME__", " by PNut-TS ", "__VERSION__", 0
+  msg1  byte  "Press one key", 0
+  msg2  byte  "flag is FLAG", 0
+  msg3  byte  "NONE and ONEX and xONE", 0
+
+PUB main() | idx
+  repeat idx from 0 to MAXV
+    case idx
+      0..MAXV: waitms(ONE)
 ```
 
-`__VERSION__` substitutes a bare dotted string that is not a legal Spin2
-expression — use it inside a quoted string or with `#ifdef`, never as
-`CON V = __VERSION__`. All predefined symbols refuse `#undef` (see above).
+the compiler sees this:
 
-## Pragma Directive
+| You wrote | The compiler reads | Why |
+|-----------|--------------------|-----|
+| `"Press one key"` | `"Press 5 key"` | a whole word in any case is replaced, in a string too |
+| `"flag is FLAG"` | `"1 is 1"` | a bare `#define FLAG` has the value `1` |
+| `"NONE and ONEX and xONE"` | unchanged | `ONE` is only part of a longer name each time |
+| `Total = ONE + NONE_X` | `Total = 5 + NONE_X` | `NONE_X` keeps its `ONE` |
+| `HexVal = $BEEF` | unchanged | a number is read whole, so `$BEEF` is not the name `BEEF` |
+| `0..MAXV` | `0..9` | a name right after `..` is replaced |
+| `ONE` in a `'` or `{ }` comment | unchanged | comments are left as written |
 
-### #pragma exportdef
+A name right after a single `.` is not replaced. That keeps `object.NAME` pointing at the object's own member, even when you have defined the same name. Here the child **limits.spin2** has its own constant `ONE`:
 
-Exports the **presence** of a symbol to child objects and subsequent
-compilations.
+**limits.spin2**
+```spin2
+CON
+  ONE = 1
+
+PUB placeholder()
+  waitms(1)
+```
+
+**top.spin2**
+```spin2
+#define ONE 5
+
+OBJ
+  limits : "limits"
+
+PUB main()
+  waitms(ONE + limits.ONE)        ' reads as: waitms(5 + limits.ONE), so 5 + 1
+```
+
+A `#define` in one file does not carry into the objects named in its `OBJ` block, which is why `limits.spin2` still sees its own `ONE`. `-D` symbols and `#pragma exportdef` do reach them, as presence only: see [Preprocessor.md](../../../Preprocessor.md).
+
+Substituting inside strings is what makes `"__VERSION__"` useful, and it is also the way to surprise yourself. Two things to watch:
+
+- **A defined word in a message changes the message.** After a bare `#define READY`, the string `"System ready"` reads `"System 1"`. Give defines distinctive upper-case names such as `FEATURE_READY`, and keep ordinary words out of the define list.
+- **A quoted value breaks a string it lands in.** After `#define MSG "hi"` the line `byte "say MSG", 0` becomes `byte "say "hi"", 0`, which stops with `Empty string (m021)`. Write the value without quotes, or use the define outside a string.
+
+A `DEBUG` backtick line is substituted as code, so a name inside its single-quoted text is replaced too. With `#define ONE 5`, the line ``debug(`bitmap a title 'one key' size 8 8)`` reads `title '5 key'`.
+
+## Redefining a Symbol
+
+When a second `#define` names a symbol that already exists, the new value wins, as it does in C's preprocessor:
+
+- A different value replaces the old one from that line on, and a warning says so.
+- The same value is silent.
+- A built-in symbol (the `__*__` set) is never redefined: the build continues with the built-in and a warning.
 
 ```spin2
-#define HARDWARE_REV2
-#pragma exportdef HARDWARE_REV2
+#define LEVEL 1
+#define LEVEL 1                    ' same value: silent
+#define __P2__ 5                   ' built-in: warning, built-in kept
 
-' Child objects see HARDWARE_REV2 as defined
-OBJ
-  sensor : "sensor_driver"
+CON
+  First = LEVEL                    ' 1
+#define LEVEL 2                    ' different value: warning, 2 from here on
+  Second = LEVEL                   ' 2
+
+PUB main()
+  waitms(First + Second)
 ```
 
-The exported symbol acts like a `-D` option for child objects: it tests true
-with `#ifdef` / `#ifndef` everywhere, letting a top-level object select
-configuration branches in all dependencies. The symbol's **value does not
-propagate** — an exported symbol does not text-substitute in other files, so
-export flag-style symbols, not value-carrying ones.
+```text
+r.spin2:3:warning:#define [__P2__] redefines a built-in symbol; built-in kept
+r.spin2:7:warning:#define [LEVEL] redefined: [1] replaced by [2]
+```
 
-**Interaction with command line:**
-- `-U` on command line prevents `#pragma exportdef` from taking effect
-- `-D` on command line takes precedence over `#pragma exportdef`
+Warnings do not stop the build, and the output files are written.
+
+A `-D SYM` on the command line gives `SYM` no value, so a `#define SYM 9` in the source supplies one, without a warning. The source value applies:
+
+```spin2
+#define SYM 9
+
+CON
+  A = SYM                          ' 9, with or without -D SYM
+
+PUB main()
+  waitms(A)
+```
+
+```bash
+# the source #define supplies the value; -D only said "defined"
+pnut-ts -D SYM source.spin2
+```
+
+## Including Files
+
+`#include "name"` replaces the line with the text of the file, as if you had typed it there. Leave the `.spin2` off the name or write it, and only `.spin2` files can be included. The search order and the `-I` option are in [Preprocessor.md](../../../Preprocessor.md).
+
+**main.spin2**
+```spin2
+PUB main()
+  driver_init()
+
+#include "driver_methods"
+```
+
+**driver_methods.spin2**
+```spin2
+PUB driver_init()
+  pinhigh(56)
+```
+
+A name can carry a subfolder, as in `#include "inc/utility_methods"`.
+
+### Defines Flow Both Ways
+
+An included file shares the symbol table of the file that includes it. A `#define` in the include is visible after it in the includer, and an `#undef` in the include reaches back across the boundary:
+
+**main.spin2**
+```spin2
+#define TOPDEF 4
+#include "inc/defs"
+
+CON
+#ifdef TOPDEF
+  A = TOPDEF
+#else
+  A = 0                            ' taken: the include removed TOPDEF
+#endif
+  B = FROMINC                      ' 3: defined in the include
+
+PUB main()
+  waitms(A + B)
+```
+
+**inc/defs.spin2**
+```spin2
+#define FROMINC 3
+#undef TOPDEF
+```
+
+Only the symbols are shared. The `#ifdef` nesting is per file, so a conditional opened in an include must close in it.
+
+### An Inactive Include is Not Read
+
+An `#include` inside a branch that is not taken is not read at all. The file does not have to exist:
+
+```spin2
+#ifdef HAVE_EXTRAS
+#include "extras"                  ' not read unless HAVE_EXTRAS is defined
+#endif
+
+PUB main()
+  waitms(1)
+```
+
+The same line in an active branch stops with `File [extras.spin2] not found in #include (m630)`.
+
+### Cycles
+
+A file that includes itself, directly or through others, is an error that names the whole chain. Each file is shown as you wrote it in its `#include` line, followed by that line's file and line number. With **a.spin2** holding `#include "b"` on line 1 and **b.spin2** holding `#include "a"` on line 1:
+
+```text
+b.spin2:1:error:#include cycle: a.spin2 -> b.spin2 (a.spin2:1) -> a.spin2 (b.spin2:1)
+```
+
+### Files are Told Apart by Path
+
+The compiler tells two included files apart by their full path, not their name. A **same.spin2** in a subfolder and another in the current folder are two files, so both can be included:
+
+```spin2
+#include "sub/same"
+#include "same"
+
+PUB main()
+  waitms(1)
+```
+
+The same path included twice is two copies of the text, and the second copy repeats every method. A cycle through same-named files in different folders is reported with the paths you wrote, for example `#include cycle: sub/same.spin2 (top.spin2:1) -> ../same.spin2 (sub/same.spin2:1) -> sub/same.spin2 (../same.spin2:1)`.
+
+For a file you may include from several places, add an include guard (see [Anti-Patterns](#anti-patterns)).
 
 ## Patterns
 
 ### Debug vs Release Builds
 
-Leave the symbol out of the source and supply it from the command line — the
-build script, not the source file, decides which build this is:
+Leave the symbol out of the source and supply it on the command line, so the build script and not the source file decides which build this is:
 
 ```spin2
-' Source file: no #define here
-PUB process(data) | result
+PUB main() | data, result
+  data := 42
+  result := data * 2
+
 #ifdef DEBUG_BUILD
   debug("Input: ", uhex(data))
-#endif
-
-  result := transform(data)
-
-#ifdef DEBUG_BUILD
   debug("Output: ", uhex(result))
 #endif
-  return result
+
+  waitms(result)
 ```
 
-Build commands:
 ```bash
-# Debug build
-pnut-ts -D DEBUG_BUILD source.spin2
+# debug build: DEBUG_BUILD selects the lines, -d turns debug() on
+pnut-ts -d -D DEBUG_BUILD source.spin2
 
-# Release build (debug code excluded)
+# release build: the lines are left out
 pnut-ts source.spin2
 ```
 
-(`-U` cannot produce the release build from an in-source `#define` — it does
-not remove symbols; its only effect is to block `#pragma exportdef`.)
+`-U` cannot give you the release build from an in-source `#define`. It does not remove symbols, it only blocks a `#pragma exportdef`.
 
 ### Hardware Configuration Selection
 
-```spin2
-' Default to P2 Edge board
-#ifndef BOARD_TYPE
-#define BOARD_P2EDGE
-#endif
+Require the builder to name the board, and let the final `#else` catch the case where nobody did. An `#error` in a branch that is not taken stays silent:
 
+```spin2
 CON
-#ifdef BOARD_P2EDGE
-  LED_PIN = 56
+#ifdef BOARD_A
+  LED_PIN = 56                     ' example pin numbers: use your board's
   BUTTON_PIN = 57
-#elseifdef BOARD_P2EVAL
+#elseifdef BOARD_B
   LED_PIN = 0
   BUTTON_PIN = 1
-#elseifdef BOARD_CUSTOM
-  LED_PIN = 16
-  BUTTON_PIN = 17
 #else
-#error "Unknown BOARD_TYPE - define BOARD_P2EDGE, BOARD_P2EVAL, or BOARD_CUSTOM"
+#error Define one of BOARD_A or BOARD_B
 #endif
+
+PUB main()
+  pinhigh(LED_PIN)
+  waitms(BUTTON_PIN)
 ```
+
+```bash
+pnut-ts -D BOARD_A source.spin2
+```
+
+With no `-D`, the build stops and writes no output files:
+
+```text
+source.spin2:9:error:Define one of BOARD_A or BOARD_B
+```
+
+**WARNING:** *Do not give the chain a default by defining one board when `BOARD_TYPE` is unset, such as `#ifndef BOARD_TYPE` then `#define BOARD_A`. `-D BOARD_B` does not define `BOARD_TYPE`, so `BOARD_A` would be defined as well and win the chain.*
 
 ### Feature Flags
 
+A flag chooses which objects are built in:
+
+**logger.spin2**
+```spin2
+PUB log(value)
+  waitms(value)
+```
+
+**main.spin2**
 ```spin2
 #define FEATURE_LOGGING
-#define FEATURE_NETWORKING
-' #define FEATURE_BLUETOOTH  ' Disabled
+' #define FEATURE_BLUETOOTH        ' disabled
 
 OBJ
 #ifdef FEATURE_LOGGING
   log : "logger"
 #endif
-#ifdef FEATURE_NETWORKING
-  net : "network_driver"
+
+PUB main()
+#ifdef FEATURE_LOGGING
+  log.log(10)
 #endif
-#ifdef FEATURE_BLUETOOTH
-  bt : "bluetooth_driver"
-#endif
+  waitms(1)
 ```
 
 ### Memory Configuration Variants
@@ -574,30 +474,26 @@ CON
 #ifdef USE_PSRAM16
   MEM_SHIFT = 1
   MEM_CYCLES = 4
-  PAGE_SIZE = 512
 #elseifdef USE_PSRAM8
   MEM_SHIFT = 2
   MEM_CYCLES = 8
-  PAGE_SIZE = 256
-#elseifdef USE_PSRAM4
-  MEM_SHIFT = 3
-  MEM_CYCLES = 16
-  PAGE_SIZE = 128
 #else
-#error "Must define USE_PSRAM16, USE_PSRAM8, or USE_PSRAM4"
+#error Must define USE_PSRAM16 or USE_PSRAM8
 #endif
+
+PUB main()
+  waitms(MEM_SHIFT + MEM_CYCLES)
 ```
 
 ### Shared Include Files
 
-Create common definitions in a shared file:
+Put the common definitions in a file every part of the project includes. The includer sees what the include defines, and the include sees what the includer defined first:
 
-**config.spin2:**
+**config.spin2**
 ```spin2
-' Common configuration
 #define SYSTEM_VERSION 1
 
-#ifndef CLOCK_SPEED
+#ifndef CLOCK_300MHZ
 #define CLOCK_200MHZ
 #endif
 
@@ -608,44 +504,47 @@ Create common definitions in a shared file:
 #endif
 ```
 
-**main.spin2:**
+**main.spin2**
 ```spin2
 CON
 #include "config"
-
   _clkfreq = CLK_FREQ
 
 PUB main()
-  ' Uses CLK_FREQ from config
+  waitms(SYSTEM_VERSION)
 ```
 
 ### Mutual Exclusivity
 
-An `#elseifdef` chain is mutually exclusive by construction — the first match
-wins and the rest are skipped, so no defensive `#undef` of the other options
-is needed (and a defensive `#undef` of a never-defined symbol warns on every
-build):
+An `#elseifdef` chain is exclusive by construction: the first match wins and the rest are skipped. No defensive `#undef` of the other options is needed:
 
 ```spin2
 #define USE_UART
 
+CON
 #ifdef USE_UART
-  ' UART configuration
+  LINK = 1
 #elseifdef USE_USB
-  ' USB configuration
+  LINK = 2
 #elseifdef USE_BLUETOOTH
-  ' Bluetooth configuration
+  LINK = 3
 #else
-#error "Must define USE_UART, USE_USB, or USE_BLUETOOTH"
+#error Must define USE_UART, USE_USB or USE_BLUETOOTH
 #endif
+
+PUB main()
+  waitms(LINK)
 ```
 
 ## Anti-Patterns
 
 ### Deeply Nested Conditionals
 
+Four nested levels to choose one constant are hard to read, and anything deeper than 8 levels builds here and fails under PNut:
+
 ```spin2
-' WRONG: Hard to read and maintain
+' WRONG: hard to read and to maintain
+CON
 #ifdef FEATURE_A
   #ifdef OPTION_1
     #ifdef VARIANT_X
@@ -664,163 +563,247 @@ build):
   VALUE = 5
 #endif
 
-' CORRECT: Flatten with compound conditions or separate files
-#ifdef FEATURE_A
-#define HAS_FEATURE_A
-#endif
-#ifdef OPTION_1
-#define HAS_OPTION_1
+PUB main()
+  waitms(VALUE)
+```
+
+Name each variant and use one chain:
+
+```spin2
+' BETTER: one chain, one decision
+CON
+#ifdef BUILD_FAST_DEBUG
+  VALUE = 1
+#elseifdef BUILD_FAST
+  VALUE = 2
+#elseifdef BUILD_SMALL
+  VALUE = 3
+#else
+  VALUE = 4
 #endif
 
-' Use simpler structure
-#ifdef HAS_FEATURE_A
-  #ifdef HAS_OPTION_1
-    VALUE = 1
-  #else
-    VALUE = 4
-  #endif
-#else
-  VALUE = 5
-#endif
+PUB main()
+  waitms(VALUE)
 ```
 
 ### Unbalanced Conditionals
 
 ```spin2
-' WRONG: Missing #endif
+' WRONG: the #ifdef is never closed
 #ifdef DEBUG_MODE
   debug_init()
 
-PUB main()      ' Error: #endif never found
-  process()
+PUB main()
+  waitms(1)
+```
 
-' CORRECT: Properly balanced
+```text
+source.spin2:7:error:Expected #ENDIF
+```
+
+The error is reported at the end of the file, not at the `#ifdef`. Close the group:
+
+```spin2
+' CORRECT: balanced
 #ifdef DEBUG_MODE
-  debug_init()
+PUB debug_init()
+  waitms(1)
 #endif
 
 PUB main()
-  process()
+  waitms(1)
 ```
 
-### Contradictory Conditions
+### A Chain with No Default
 
 ```spin2
-' WRONG: Conditions can never be true
-#ifdef USE_MODE_A
-#ifdef USE_MODE_B        ' If USE_MODE_A is true, this is confusing
-  ' This code suggests both modes active simultaneously
-#endif
-#endif
-
-' CORRECT: Let the #elseifdef chain enforce exclusivity
-#ifdef USE_MODE_A
-  ' Mode A code
-#elseifdef USE_MODE_B
-  ' Mode B code
-#endif
-' The first match wins; no #undef needed (an #undef of a never-defined
-' symbol warns on every build)
-```
-
-### Overusing Preprocessor for Logic
-
-```spin2
-' WRONG: Using preprocessor where runtime logic is better
-#ifdef SENSOR_TYPE_1
-PUB read_sensor() : value
-  value := sensor1_read()
-#elseifdef SENSOR_TYPE_2
-PUB read_sensor() : value
-  value := sensor2_read()
-#endif
-
-' CORRECT: Use runtime polymorphism for flexibility
-VAR
-  long sensor_type
-
-PUB init(type)
-  sensor_type := type
-
-PUB read_sensor() : value
-  case sensor_type
-    SENSOR_TYPE_1: value := sensor1_read()
-    SENSOR_TYPE_2: value := sensor2_read()
-```
-
-### Missing Default Case
-
-```spin2
-' WRONG: No fallback if none match
+' WRONG: nothing is defined if neither symbol is
+CON
 #ifdef OPTION_A
   VALUE = 1
 #elseifdef OPTION_B
   VALUE = 2
 #endif
-' VALUE undefined if neither defined!
 
-' CORRECT: Always provide default or error
+PUB main()
+  waitms(VALUE)
+```
+
+```text
+source.spin2:10:error:Expected an expression term (m172)
+```
+
+End the chain with a default value or with an `#error`:
+
+```spin2
+' CORRECT: a default, or an #error
+CON
 #ifdef OPTION_A
   VALUE = 1
 #elseifdef OPTION_B
   VALUE = 2
 #else
-  VALUE = 0              ' Default value
-  ' Or use: #error "Must define OPTION_A or OPTION_B"
+  VALUE = 0                        ' the default
 #endif
+
+PUB main()
+  waitms(VALUE)
+```
+
+### A Defensive `#undef`
+
+```spin2
+' WRONG: warns on every build when the symbol was never defined
+#undef USE_MODE_B
+#define USE_MODE_A
+
+CON
+#ifdef USE_MODE_A
+  MODE = 1
+#endif
+
+PUB main()
+  waitms(MODE)
+```
+
+```text
+source.spin2:2:warning:#undef symbol [USE_MODE_B] not found
+```
+
+The build goes on and writes its files, but the warning is noise you will learn to ignore. An `#elseifdef` chain already makes the modes exclusive.
+
+### Using the Preprocessor for Runtime Logic
+
+```spin2
+' WRONG: a rebuild to change the sensor
+#ifdef SENSOR_TYPE_1
+PUB read_sensor() : value
+  value := 1
+#elseifdef SENSOR_TYPE_2
+PUB read_sensor() : value
+  value := 2
+#endif
+
+PUB main()
+  waitms(1)
+```
+
+When the choice can be made while the program runs, make it there:
+
+```spin2
+' BETTER: one build, chosen at run time
+CON
+  SENSOR_TYPE_1 = 1
+  SENSOR_TYPE_2 = 2
+
+VAR
+  long sensor_type
+
+PUB init(kind)
+  sensor_type := kind
+
+PUB read_sensor() : value
+  case sensor_type
+    SENSOR_TYPE_1: value := 1
+    SENSOR_TYPE_2: value := 2
+
+PUB main()
+  init(SENSOR_TYPE_1)
 ```
 
 ### Including Code Multiple Times
 
+An include is plain text, so a file that is included twice, whether directly or through two other includes, is read twice and defines its methods twice. Take **utils.spin2** with no guard:
+
 ```spin2
-' WRONG: No include guard
-' utils.spin2
 PUB helper_func()
-  ' ...
+  waitms(1)
+```
 
-' main.spin2
-#include "utils"
-#include "other"         ' If other.spin2 also includes utils.spin2,
-                          ' helper_func is defined twice
+When **main.spin2** includes `"utils"` two times, the second copy stops the build:
 
-' CORRECT: Use include guards
-' utils.spin2
+```text
+utils.spin2:1:error:Expected a unique method name
+```
+
+Put a guard in the file that gets included, and the second copy comes out empty:
+
+```spin2
 #ifndef UTILS_INCLUDED
 #define UTILS_INCLUDED
 
 PUB helper_func()
-  ' ...
+  waitms(1)
 
 #endif
 ```
 
-## Preprocessor Output
+## Looking at the Result
 
-The `-i` (`--intermediate`) option writes the preprocessed source to a
-`*__pre.spin2` file. In it, directives are converted to comments:
+The `-i` (`--intermediate`) option writes the preprocessed source to a `*__pre.spin2` file beside the source. Take this source:
 
-**Source:**
 ```spin2
 #define DEBUG_MODE
 
+CON
 #ifdef DEBUG_MODE
   DEBUG_FLAG = TRUE
 #else
   DEBUG_FLAG = FALSE
 #endif
+  SIZE = DEBUG_MODE
+
+PUB main()
+  waitms(SIZE)
 ```
 
-**After preprocessing:**
-```spin2
+The dump keeps your directives as comments, drops every line in a branch that is not taken, and puts the substituted form of a changed line right after a commented copy of the original:
+
+```text
 ' #define DEBUG_MODE
 
+CON
 ' #ifdef DEBUG_MODE
   DEBUG_FLAG = TRUE
-' #else
 ' #endif
+'   SIZE = DEBUG_MODE
+  SIZE = 1
+
+PUB main()
+  waitms(SIZE)
 ```
 
-The commented-out directives preserve line numbers for error reporting while showing which code paths were selected.
+The compiler still reports errors against your original line numbers, not the dump's.
+
+## When the Build Fails
+
+| Outcome | Exit code | Output files |
+|---------|-----------|--------------|
+| Success, no diagnostics | 0 | written |
+| Warnings only | 0 | written |
+| Any error | 1 | none |
+
+A failed build removes the `.lst`, `.map`, `.flash`, `.obj` and binary from an earlier successful build of the same source, so a script cannot pick up a stale binary. Nothing is removed when the failure comes before the source file is found: a typo in the file name on the command line leaves the earlier output alone.
+
+The `*__pre.spin2` dump is never removed. It is written once preprocessing has succeeded, so a build that then fails in the compiler (a syntax error, say) leaves a fresh dump. A build that fails in the preprocessor writes no dump and leaves any older one as it was.
+
+An error does not stop the preprocessing pass. Every preprocessor error in a file is reported, in source order, and then the build stops, so a file with three broken conditionals takes one build to diagnose:
+
+```spin2
+#endif
+#ifdef
+#ifdef NEEDS_MORE
+PUB main()
+  waitms(1)
+```
+
+```text
+source.spin2:1:error:Must be preceeded by #IFDEF or #IFNDEF
+source.spin2:2:error:Expected a preprocessor symbol
+source.spin2:6:error:Expected #ENDIF
+```
+
+`#error` is the exception. It stops the pass at once, because "stop here" is what the author who wrote it meant, and anything after it is not read for further problems.
 
 ## Summary Tables
 
@@ -828,32 +811,24 @@ The commented-out directives preserve line numbers for error reporting while sho
 
 | Directive | Purpose | Example |
 |-----------|---------|---------|
-| `#define` | Define symbol | `#define DEBUG_MODE` |
-| `#define` | Define with value | `#define SIZE 100` |
-| `#undef` | Remove symbol | `#undef DEBUG_MODE` |
+| `#define` | Define a symbol | `#define DEBUG_MODE` |
+| `#define` | Define with a value | `#define SIZE 100` |
+| `#undef` | Remove a symbol | `#undef DEBUG_MODE` |
 | `#ifdef` | If defined | `#ifdef DEBUG_MODE` |
 | `#ifndef` | If not defined | `#ifndef RELEASE` |
 | `#else` | Else clause | `#else` |
 | `#elseifdef` | Else if defined | `#elseifdef OTHER` |
 | `#elseifndef` | Else if not defined | `#elseifndef OTHER` |
-| `#endif` | End conditional | `#endif` |
-| `#include` | Include file | `#include "utils"` |
-| `#error` | Emit error | `#error "msg"` |
-| `#warn` | Emit warning | `#warn "msg"` |
-| `#pragma` | Compiler directive | `#pragma exportdef SYM` |
-
-### Command-Line Options
-
-| Option | Purpose | Example |
-|--------|---------|---------|
-| `-D` | Define symbol | `-D DEBUG_MODE` |
-| `-U` | Block `#pragma exportdef` of symbol | `-U DEBUG_MODE` |
-| `-I` | Add include path | `-I ./includes` |
+| `#endif` | End the group | `#endif` |
+| `#include` | Include a file | `#include "utils"` |
+| `#error` | Emit an error | `#error message` |
+| `#warn` | Emit a warning | `#warn message` |
+| `#pragma` | Compiler directive (`exportdef`) | `#pragma exportdef SYM` |
 
 ### Conditional Compilation Logic
 
-| Source Directive | `-D SYMBOL` | Result |
-|------------------|-------------|--------|
+| Source directive | `-D SYMBOL` given | Result |
+|------------------|-------------------|--------|
 | `#ifdef SYMBOL` | Yes | Code included |
 | `#ifdef SYMBOL` | No | Code excluded |
 | `#ifndef SYMBOL` | Yes | Code excluded |
@@ -861,57 +836,48 @@ The commented-out directives preserve line numbers for error reporting while sho
 
 ## Compatibility with PNut
 
-PNut-TS is a superset of the original Windows PNut compiler. Source that only
-uses the directives PNut has will build under both; source that uses the rest
-builds under PNut-TS only. If portability matters, this is the line to stay on
-the right side of.
+PNut-TS is a superset of the original Windows PNut compiler. Source that sticks to the directives PNut has builds under both, and source that uses the others builds under PNut-TS only.
 
-### Directives PNut Also Has
+| Directives | In PNut |
+|------------|---------|
+| `#define`, `#undef`, `#ifdef`, `#ifndef`, `#elseifdef`, `#elseifndef`, `#else`, `#endif` | Yes, portable |
+| `#error`, `#warn`, `#include`, `#pragma exportdef` | No, PNut-TS extensions |
 
-`#define` · `#undef` · `#ifdef` · `#ifndef` · `#elseifdef` · `#elseifndef` ·
-`#else` · `#endif`
+The shared message wording, the nesting limit and the handling of misspelled directives are in [Preprocessor.md](../../../Preprocessor.md), and [Porting.md](../../../Porting.md) lists the other differences.
 
-These eight are portable. Where PNut has wording for a diagnostic, PNut-TS uses
-PNut's wording verbatim, so build logs from either compiler match the same
-search:
+## How to Contribute
 
-| Condition | Message |
-|-----------|---------|
-| Directive missing its symbol | `Expected a preprocessor symbol` |
-| Conditional directive with nothing open | `Must be preceeded by #IFDEF or #IFNDEF` |
-| `#ifdef`/`#ifndef` never closed | `Expected #ENDIF` |
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
 
-The misspelling in the second message is PNut's own and is reproduced exactly
-rather than corrected — the point is that the two compilers say the same thing.
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
 
-### PNut-TS Extensions
+---
 
-`#error` · `#warn` · `#include` · `#pragma exportdef`
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
 
-These do not exist in PNut. Source using them will not build under the original
-compiler.
+---
 
-### Nesting Depth
+## Disclaimer and Legal
 
-PNut caps conditional nesting at 8 levels and rejects anything deeper. PNut-TS
-has **no limit** — the preprocessor is a property of the compiler rather than of
-the Spin2 language, so PNut's implementation limit is not one PNut-TS adopts.
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
 
-Nesting deeper than 8 levels therefore builds here and fails under PNut. That is
-not a reason to reject it, but it is worth knowing before shipping such source to
-someone on Windows. (Deep nesting is hard to read regardless — see
-[Deeply Nested Conditionals](#deeply-nested-conditionals).)
+---
 
-### A Note on Unrecognized Directives
+## License
 
-`#` followed by a word is also valid Spin2 syntax: it starts a CON enumeration.
-PNut-TS resolves the ambiguity in favor of Spin2, so a misspelled directive that
-still looks like an enumeration start — `#ifdefx SYMBOL`, say — is treated as an
-enumeration rather than reported as a bad directive. It will still fail the
-build, but as a Spin2 syntax error rather than a preprocessor one. A directive
-written with no argument at all is caught and reported properly.
+Licensed under the MIT License.
 
-## Related Documentation
+Follow these links for more information:
 
-- [Control-Flow-Usage-Guide.md](Control-Flow-Usage-Guide.md) - Runtime conditionals (IF, CASE)
-- [Spin2-Object-Patterns-Guide.md](Spin2-Object-Patterns-Guide.md) - Configurable object patterns
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

@@ -1,53 +1,93 @@
-# String Constants Usage Guide
+# PNut-TS - String Constants Usage Guide
+A joint project between Chip Gracey and Stephen M Moraco.
+
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how to make string constants with `@"..."`, `STRING()`, `LSTRING()` and `DAT` data, how escapes work (they work in one form only), how to build tables of strings with `@` and `@@`, and what the compiler does with characters outside ASCII. The behaviour here was checked against the compiler source (`src/classes/spinResolver.ts`, `src/classes/parseUtils.ts`) and the interpreter source (`src/ext/Spin2_interpreter.spin2`). Every example was compiled, and the byte counts were read from compiler listings.
+
+## Table of Contents
+
+On this Page:
+
+- [Overview](#overview) - the ways to make a string
+- [Basic Usage](#basic-usage) - `@"..."`, `STRING()`, `DAT` strings, printing
+- [String Storage](#string-storage) - zero-terminated strings, non-ASCII characters, `LSTRING()`, escapes
+- [String Tables](#string-tables) - arrays of string pointers and the `@@` operator
+- [Patterns](#patterns) - formatting, menus, messages, localization, building strings
+- [String Utility Functions](#string-utility-functions) - `STRSIZE`, `STRCOMP`, `STRCOPY` and what to write yourself
+- [Memory Considerations](#memory-considerations) - where strings live, duplicates, alignment
+- [Anti-Patterns](#anti-patterns) - what to avoid
+- [Summary Tables](#summary-tables) - creation methods, address operators, escapes
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Operators Usage Guide](Operators-Usage-Guide.md) - the `@` and `@@` operators
+- [Lookup Table Usage Guide](Lookup-Table-Usage-Guide.md) - string table patterns
+- [Spin2 Object Patterns Guide](Spin2-Object-Patterns-Guide.md) - `DAT` section usage
+- [Addressing Usage Guide](../usage-guides/Addressing-Usage-Guide.md) - what `@` and `@@` return in methods and in `DAT`
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ## Overview
 
-Spin2 provides several mechanisms for working with string data:
+Spin2 gives you these ways to hold string data:
 
-- **Inline strings** - `@"text"` creates string constant and returns its address
-- **STRING()** - Creates a string constant and returns its address (same as @"")
-- **LSTRING()** - Creates a length-prefixed string
-- **DAT strings** - Zero-terminated byte sequences in DAT sections
-- **@@** operator - Resolves relative offsets to absolute addresses
+- **Inline strings** - `@"text"` puts a zero-terminated string in the object and gives its address.
+- **STRING()** - the same result, built from a comma-separated list of characters and strings.
+- **LSTRING()** - a length-prefixed string. It needs the `{Spin2_v43}` version directive or later.
+- **DAT strings** - bytes in a `DAT` block, with a label you can point at.
+- **@@** - turns an offset stored in `DAT` into a hub address.
 
-Strings in Spin2 are stored as sequences of bytes, typically zero-terminated for compatibility with C-style string functions.
+A string is a run of bytes. Spin2 strings are normally zero-terminated, so the C-style string habits carry over.
 
 ## Basic Usage
 
 ### Inline Strings with @""
 
-The simplest way to create a string constant:
-
 ```spin2
 PUB show_message()
-  debug(@"Hello, World!")
+  debug("Hello, World!")
 
 PUB get_name() : ptr
   ptr := @"Propeller 2"
 ```
 
-The `@""` syntax:
-- Creates a string constant in memory
-- Automatically zero-terminates the string
-- Returns the hub address of the string
+The `@""` form:
+
+- creates a string constant in the object
+- adds the zero terminator for you
+- gives the hub address of the string
+
+**NOTE:** *To print text with `debug`, write the text itself, as in `debug("Hello, World!")`. `debug(@"Hello")` compiles, but the compiler treats any unprefixed item that is not quoted text as a single character to print (it emits `dc_chr`), so this prints one character whose code is the address and not the string. To print a string held at an address, write `debug(zstr(ptr))`.*
 
 ### STRING() Function
 
-Equivalent to `@""` but can span multiple lines:
+`STRING()` gives the same layout as `@""` (the bytes, then a zero). It takes a comma-separated list, so you can mix quoted text and character codes:
 
 ```spin2
 PUB show_multiline()
-  debug(string("Line 1", 13, 10, "Line 2"))
+  debug(zstr(string("Line 1", 13, 10, "Line 2")))
 
 PUB build_message() : ptr
   ptr := string("Error: ", "Invalid parameter")
 ```
 
-STRING() concatenates all arguments into a single zero-terminated string.
+`STRING()` joins everything in its list into one zero-terminated string. Each code must be 1 to 255, and the string can hold at most 254 characters. Anything else stops the compile:
+
+| Problem | Error |
+|---------|-------|
+| a code of 0 or above 255 in `STRING()` | `STRING characters must range from 1 to 255 (m512)` |
+| more than 254 characters | `@"string"/STRING/LSTRING data cannot exceed 254 bytes (m521)` |
 
 ### DAT Section Strings
 
-For named, reusable strings:
+For named strings you point at from several places:
 
 ```spin2
 DAT
@@ -58,13 +98,16 @@ DAT
 PUB show_info()
   print_string(@app_name)
   print_string(@version)
+
+PRI print_string(ptr)
+  debug(zstr(ptr))
 ```
 
 ## String Storage
 
 ### Zero-Terminated Strings
 
-The standard format - a sequence of bytes ending with 0:
+The standard format is a sequence of bytes that ends with 0:
 
 ```spin2
 DAT
@@ -73,7 +116,8 @@ DAT
 ```
 
 Memory layout of "Hello":
-```
+
+```text
 Offset:  0    1    2    3    4    5
 Value:   'H'  'e'  'l'  'l'  'o'  0
 Hex:     $48  $65  $6C  $6C  $6F  $00
@@ -81,44 +125,41 @@ Hex:     $48  $65  $6C  $6C  $6F  $00
 
 ### Characters Outside ASCII
 
-A string literal stores the **bytes your source file holds**, not characters. The
-compiler does not re-encode them, and the P2 has no notion of a character set —
-so what you save is what the byte array contains.
+A string literal stores the **bytes your source file holds**. The compiler does not re-encode them, and the P2 has no notion of a character set, so what you save is what the byte array contains.
 
-This matters the moment you type anything outside plain ASCII, because your
-editor almost certainly saves it as UTF-8, where one visible character occupies
-more than one byte:
+This matters the moment you type anything outside plain ASCII. Your editor almost certainly saves it as UTF-8, where one visible character takes more than one byte:
 
 ```spin2
 DAT
   ascii       byte  "180 deg", 0         ' 8 bytes: 7 characters + terminator
-  degrees     byte  "180°", 0            ' 6 bytes, not 5 — "°" is two bytes
+  degrees     byte  "180°", 0            ' 6 bytes, not 5: the degree sign is two bytes
 ```
 
-Memory layout of `"180°"`:
-```
+Memory layout of `"180°"` in a UTF-8 file:
+
+```text
 Offset:  0    1    2    3    4    5
 Value:   '1'  '8'  '0'  <-- ° -->  0
 Hex:     $31  $38  $30  $C2  $B0  $00
 ```
 
-Three consequences worth knowing before you rely on them:
+The same literal saved in a Latin-1 file holds the single byte `$B0` for the sign, which is one byte shorter. The compiler passes either through unchanged.
+
+Three consequences to know before you rely on this:
 
 - **`strsize()` counts bytes, not characters.** `strsize(@degrees)` returns 5.
-- **Fixed-width fields need the byte count.** A label sized for eight characters
-  holds fewer than eight if any of them are non-ASCII.
-- **A terminal or display driver prints bytes.** Unless it decodes UTF-8 itself,
-  `°` arrives as two bytes and may render as two characters.
+- **Fixed-width fields need the byte count.** A label sized for eight characters holds fewer than eight if any of them are non-ASCII.
+- **A terminal or display driver prints bytes.** Unless it decodes UTF-8 itself, `°` arrives as two bytes and may show as two characters.
 
-When a string must be exactly N bytes wide — a fixed-width screen title, a
-protocol field — either keep it ASCII, or count the bytes rather than the
-characters.
+When a string must be exactly N bytes wide, such as a fixed-width screen title or a protocol field, either keep it ASCII or count the bytes and not the characters.
 
 ### LSTRING() - Length-Prefixed Strings
 
-Creates strings with a leading length byte:
+`LSTRING()` makes a string with a leading length byte and no terminator. It needs `{Spin2_v43}` or later at the top of the file; without it `lstring` is not a known symbol and the line stops with `Expected an expression term (m172)`:
 
 ```spin2
+{Spin2_v43}
+
 PUB process_data()
   send_lstring(lstring("Data packet"))
 
@@ -126,52 +167,63 @@ PRI send_lstring(ptr) | len, i
   len := byte[ptr]                       ' First byte is length
   repeat i from 1 to len
     tx(byte[ptr][i])
+
+PRI tx(ch)
 ```
 
 LSTRING format:
-```
+
+```text
 Offset:  0      1    2    3    ...  N
 Value:   len    'D'  'a'  't'  ...  'a'
 ```
 
-Advantages of length-prefixed:
-- Known length without scanning
-- Can contain zero bytes in content
-- Faster length calculation
+Compared with a zero-terminated string:
+
+- The length is known without scanning.
+- The content can hold zero bytes. `LSTRING()` accepts codes 0 to 255, where `STRING()` accepts 1 to 255. A code above 255 stops with `LSTRING characters must range from 0 to 255`.
+- The most you can hold is 254 characters, as with `STRING()`.
 
 ### Escape Sequences
 
-Within string constants:
+**Escapes work in one form only: `@\"..."`.** The backslash goes between the `@` and the opening quote. A plain `@"..."` keeps every backslash as a literal character, and so do `STRING()` and the strings in `DAT` data. The sequences are:
 
 | Escape | Character | Value |
 |--------|-----------|-------|
-| `\n` | Newline (LF) | 10 |
-| `\r` | Carriage return (CR) | 13 |
+| `\a` | Bell | 7 |
+| `\b` | Backspace | 8 |
 | `\t` | Tab | 9 |
+| `\n` | Newline (LF) | 10 |
+| `\f` | Form feed | 12 |
+| `\r` | Carriage return | 13 |
 | `\\` | Backslash | 92 |
-| `\"` | Double quote | 34 |
-| `\0` | Null | 0 |
+| `\xHH` | Any byte `$01` to `$FF` | the hex value |
+
+`\x00` stops with `STRING characters must range from 1 to 255 (m513)`, because a 0 would end the string. A backslash followed by any other character, such as `\q`, passes the backslash through and keeps the next character as it is. There is no `\"` and no `\0`. A quote always ends the string.
 
 ```spin2
-PUB format_output()
-  debug(@"Line 1\nLine 2")               ' Two lines
-  debug(@"Column1\tColumn2")             ' Tab-separated
-  debug(@"She said \"Hello\"")           ' Embedded quotes
+PUB format_output() | p
+  p := @\"Line 1\nLine 2"                ' Two lines
+  p := @\"Column1\tColumn2"              ' Tab-separated
+  p := @"Line 1\nLine 2"                 ' No escapes here: the backslash and n are stored as typed
 ```
 
-Alternatively, use numeric values directly:
+For a quote, a zero or any other code, give the number in `STRING()` or in `DAT` data:
 
 ```spin2
+PUB quoted() : p
+  p := string("She said ", 34, "Hello", 34)
+
 DAT
   newline     byte  "Line 1", 13, 10, "Line 2", 0
-  path        byte  "C:\\Users\\Name", 0
+  path        byte  "C:\Users", 0        ' DAT strings take no escapes: one backslash stored
 ```
 
 ## String Tables
 
 ### Array of String Pointers
 
-Create a table of string addresses:
+Create a table of string addresses. The `@str_sun` entries in a `DAT` table are offsets from the start of the object, not hub addresses. See [The @@ Operator](#the--operator) below, which turns one into the other:
 
 ```spin2
 DAT
@@ -192,35 +244,36 @@ PUB get_day_name(day) : ptr
   '' Return pointer to day name (0=Sunday, 6=Saturday)
 
   if day >= 0 AND day <= 6
-    ptr := @@day_names[day]              ' @@ resolves relative to absolute
+    ptr := @@WORD[@day_names][day]       ' read the stored offset, add the object base
   else
     ptr := @"Invalid"
 ```
 
 ### The @@ Operator
 
-In DAT sections, `@symbol` produces a relative offset, not an absolute address. The `@@` operator converts this relative offset to an absolute hub address at runtime.
+In a `DAT` block, `@symbol` gives the offset of the symbol from the start of the object. In a method, `@symbol` gives the hub address. The `@@` operator takes a value, which is normally an offset that `@` stored in `DAT`, and adds the object's base address to it. The full account is in the [Addressing Usage Guide](../usage-guides/Addressing-Usage-Guide.md).
 
 ```spin2
 DAT
-  ' These @ values are relative offsets within the object
+  ' These @ values are offsets from the start of the object
   string_table  word  @str1, @str2, @str3
   str1          byte  "First", 0
   str2          byte  "Second", 0
   str3          byte  "Third", 0
 
 PUB get_string(index) : ptr
-  ' @@ converts relative offset to absolute address
-  ptr := @@string_table[index]
+  ' @@ turns the stored offset into a hub address
+  ptr := @@WORD[@string_table][index]
 ```
 
 Why two operators?
-- `@` in DAT creates position-independent code (relative offsets)
-- `@@` resolves at runtime when actual addresses are known
+
+- `@` in `DAT` is a constant the compiler can work out: the symbol's offset in the object. It does not know where the object will sit in hub memory.
+- `@@` adds the object's base at run time, when that is known.
 
 ### Compact String Table Pattern
 
-For memory efficiency, pack strings consecutively:
+For memory efficiency, pack the strings one after another and keep a table of offsets:
 
 ```spin2
 DAT
@@ -230,7 +283,6 @@ DAT
     byte  "Overflow", 0
     byte  "Invalid", 0
     byte  "Not found", 0
-  error_strings_end
 
   error_offsets   byte  0, 3, 11, 20, 28    ' Cumulative offsets
 
@@ -252,7 +304,13 @@ PUB print_status(name_ptr, value)
   print_string(name_ptr)
   print_string(@" = ")
   print_dec(value)
-  print_string(@"\r\n")
+  print_string(@\"\r\n")
+
+PRI print_string(ptr)
+  debug(zstr(ptr))
+
+PRI print_dec(value)
+  debug(sdec(value))
 ```
 
 ### Menu System
@@ -271,17 +329,24 @@ DAT
   menu_4    byte  "5. Exit", 0
 
 PUB show_menu() | i
-  print_string(@"=== Main Menu ===\r\n")
+  print_string(@"=== Main Menu ===")
   repeat i from 0 to MENU_ITEM_COUNT - 1
-    print_string(@@menu_items[i])
-    print_string(@"\r\n")
+    print_string(@@WORD[@menu_items][i])
+
+PRI print_string(ptr)
+  debug(zstr(ptr))
 ```
 
 ### Debug Output
 
+`zstr()` prints the zero-terminated string at an address, so a label can travel in as a pointer:
+
 ```spin2
+VAR
+  long count, status, error_code
+
 PUB debug_value(label_ptr, value)
-  debug(label_ptr, ": ", udec(value))
+  debug(zstr(label_ptr), ": ", udec(value))
 
 PUB show_state()
   debug_value(@"Count", count)
@@ -303,9 +368,12 @@ PUB config_message(level, msg_ptr)
   '' Print configuration message with prefix
 
   level := level #> 0 <# 2
-  print_string(@@cfg_msgs[level])
+  print_string(@@WORD[@cfg_msgs][level])
   print_string(msg_ptr)
-  print_string(@"\r\n")
+  print_string(@\"\r\n")
+
+PRI print_string(ptr)
+  debug(zstr(ptr))
 ```
 
 ### Localization-Ready Structure
@@ -347,8 +415,8 @@ PUB set_language(lang)
   current_lang := lang #> 0 <# 2
 
 PUB get_string(string_id) : ptr | table_ptr
-  table_ptr := @@lang_tables[current_lang]
-  ptr := @@word[table_ptr][string_id]
+  table_ptr := @@WORD[@lang_tables][current_lang]
+  ptr := @@WORD[table_ptr][string_id]
 ```
 
 ### String Building
@@ -384,33 +452,20 @@ PUB get_buffer() : ptr
 
 ## String Utility Functions
 
-### String Length
+Spin2 has three string built-ins, so you do not need to write these:
+
+| Built-in | What it does |
+|----------|--------------|
+| `STRSIZE(ptr)` | the number of bytes before the zero terminator |
+| `STRCOMP(ptr_a, ptr_b)` | TRUE (-1) if the two strings match exactly, otherwise 0 |
+| `STRCOPY(dest, src, max)` | copies the string, at most `max` characters, and always writes a zero terminator after the last character copied |
+
+These are the names the interpreter provides (`strsize_`, `strcomp_` and `strcopy_` in `Spin2_interpreter.spin2`). They are built-in symbols, so a method of your own cannot be called `strcopy` or `strsize`.
+
+`STRCOMP` only tells you equal or not. For an ordering, as `strcmp` gives in C, write it yourself. Keep your own method names clear of the built-ins:
 
 ```spin2
-PUB strlen(str_ptr) : length
-  '' Return length of zero-terminated string
-
-  length := 0
-  repeat while byte[str_ptr][length]
-    length++
-```
-
-### String Copy
-
-```spin2
-PUB strcpy(dest_ptr, src_ptr) | char
-  '' Copy source string to destination
-
-  repeat
-    char := byte[src_ptr++]
-    byte[dest_ptr++] := char
-  until char == 0
-```
-
-### String Compare
-
-```spin2
-PUB strcmp(str1_ptr, str2_ptr) : result
+PUB str_compare(str1_ptr, str2_ptr) : result
   '' Compare two strings
   '' Returns: 0 if equal, <0 if str1 < str2, >0 if str1 > str2
 
@@ -422,14 +477,13 @@ PUB strcmp(str1_ptr, str2_ptr) : result
     str2_ptr++
 ```
 
-### String Concatenate
+To append, copy onto the end of the destination:
 
 ```spin2
-PUB strcat(dest_ptr, src_ptr) | dest_end
-  '' Append source string to destination
+PUB str_append(dest_ptr, src_ptr, room)
+  '' Append source string to destination; room is how many characters may be added
 
-  dest_end := dest_ptr + strlen(dest_ptr)
-  strcpy(dest_end, src_ptr)
+  strcopy(dest_ptr + strsize(dest_ptr), src_ptr, room)
 ```
 
 ## Memory Considerations
@@ -438,42 +492,47 @@ PUB strcat(dest_ptr, src_ptr) | dest_end
 
 | Syntax | Location | Lifetime |
 |--------|----------|----------|
-| `@"text"` | Object code (read-only) | Program duration |
-| `string("text")` | Object code (read-only) | Program duration |
-| `DAT byte "text", 0` | DAT section (read-only) | Program duration |
-| `VAR byte str[N]` | VAR section | Instance duration |
+| `@"text"` | the method's bytecode, in the object code | Program duration |
+| `string("text")` | the method's bytecode, in the object code | Program duration |
+| `DAT byte "text", 0` | the `DAT` section | Program duration |
+| `VAR byte str[N]` | the `VAR` section | Instance duration |
+
+Nothing in the compiler or on the P2 marks hub RAM read-only, so a write to any of them is accepted. Only the `DAT` and `VAR` forms are data you own. An inline string sits inside the program's own bytecode.
 
 ### Avoiding String Duplication
 
+Each `@"..."` in the source is a separate copy. Two methods that use the same literal store it twice. The listing of two methods that both use `@"Status: OK"` holds the whole 12 bytes (a length byte, 10 characters and the zero) once per method.
+
 ```spin2
-' WRONG: Creates duplicate strings
+' Creates duplicate strings
 PUB method1()
-  debug(@"Status: OK")
+  debug("Status: OK")
 
 PUB method2()
-  debug(@"Status: OK")                   ' Same string stored twice!
+  debug("Status: OK")                    ' Same text stored twice
+```
 
-' CORRECT: Share common strings
+```spin2
+' Share common strings
 DAT
   status_ok   byte  "Status: OK", 0
 
 PUB method1()
-  debug(@status_ok)
+  debug(zstr(@status_ok))
 
 PUB method2()
-  debug(@status_ok)                      ' Same string, single storage
+  debug(zstr(@status_ok))                ' Same string, single storage
 ```
 
 ### String Alignment
 
-For efficient access, align strings on long boundaries when used frequently:
+Strings are read a byte at a time, so they need no alignment. Align only data that you read as words or longs, for example a pointer table. `ALIGNL` and `ALIGNW` are covered in the [Data Packing Alignment Guide](../usage-guides/Data-Packing-Alignment-Guide.md):
 
 ```spin2
 DAT
               alignl                     ' Align to long boundary
-  freq_string byte  "Frequency", 0
-              alignl
-  rate_string byte  "Rate", 0
+  long_table  long  1, 2, 3
+  freq_string byte  "Frequency", 0       ' No alignment needed
 ```
 
 ## Anti-Patterns
@@ -481,53 +540,47 @@ DAT
 ### Sizing a Fixed-Width Field by Eye
 
 ```spin2
-' WRONG: the field is declared 8 wide, but "180°" is 5 bytes plus the
-' terminator, so the string overruns the space reserved for it
 DAT
-  reading     byte  "180°", 0            ' 6 bytes, not 5
+  ' WRONG: counting characters. "180°" is 4 characters but 5 bytes in a UTF-8 file,
+  ' so reading takes 6 bytes with the terminator and next_field moves with it
+  reading     byte  "180°", 0
   next_field  byte  "OK", 0
 
-' CORRECT: keep fixed-width fields ASCII
-DAT
-  reading     byte  "180 deg", 0         ' 8 bytes, one per character
-  next_field  byte  "OK", 0
+  ' CORRECT: keep fixed-width fields ASCII
+  reading_a   byte  "180 deg", 0         ' 8 bytes, one per character
+  next_a      byte  "OK", 0
 ```
 
-Counting characters instead of bytes is what goes wrong here. The `°` is stored
-as the two bytes your editor saved it as (`$C2 $B0` in a UTF-8 file), so a
-literal that *looks* four characters wide occupies five. Everything the compiler
-places after it moves accordingly. When a field has to be an exact width, count
-bytes — or stay in ASCII, where the two counts agree.
+The `°` is stored as the two bytes your editor saved it as (`$C2 $B0` in a UTF-8 file), so a literal that looks four characters wide takes five. Everything the compiler places after it moves accordingly. When a field has to be an exact width, count bytes, or stay in ASCII where the two counts agree.
 
 ### Forgetting Zero Terminator
 
 ```spin2
-' WRONG: Missing zero terminator
 DAT
+  ' WRONG: Missing zero terminator
   my_string   byte  "Hello"              ' Not terminated!
   other_data  long  12345
 
-' CORRECT: Always terminate
-DAT
-  my_string   byte  "Hello", 0
-  other_data  long  12345
+  ' CORRECT: Always terminate
+  good_string byte  "Hello", 0
+  good_data   long  12345
 ```
 
-### String Modification Attempt
+### Modifying an Inline String
 
 ```spin2
-' WRONG: Trying to modify string constant
-PUB bad_idea()
+' WRONG: this changes the program's own bytecode
+PUB bad_idea() | ptr
   ptr := @"Hello"
-  byte[ptr][0] := "J"                    ' Undefined behavior!
+  byte[ptr][0] := "J"
 
-' CORRECT: Use VAR buffer for modifiable strings
+' CORRECT: Use a VAR buffer for modifiable strings
 VAR
   byte buffer[10]
 
 PUB good_idea()
-  strcpy(@buffer, @"Hello")
-  buffer[0] := "J"                       ' OK - buffer is writable
+  strcopy(@buffer, @"Hello", 9)
+  buffer[0] := "J"                       ' OK - buffer is yours
 ```
 
 ### Confusing @ and @@
@@ -538,58 +591,59 @@ DAT
   str1        byte  "First", 0
   str2        byte  "Second", 0
 
-' WRONG: Using @ instead of @@
+' WRONG: Using @ alone
 PUB bad_get(index) : ptr
-  ptr := @str_table[index]               ' Returns address of table entry, not string!
+  ptr := @str_table[index]               ' Returns the address of the table entry, not the string
 
-' CORRECT: Use @@ to resolve
+' CORRECT: Read the entry, then use @@ to resolve it
 PUB good_get(index) : ptr
-  ptr := @@str_table[index]              ' Returns address of string
+  ptr := @@WORD[@str_table][index]       ' Returns the address of the string
 ```
 
 ### Buffer Overflow
 
 ```spin2
-' WRONG: No bounds checking
 VAR
   byte buffer[20]
 
+' WRONG: No bounds checking
 PUB copy_name(src)
-  strcpy(@buffer, src)                   ' Overflow if src > 19 chars!
+  strcopy(@buffer, src, 1000)            ' Overflows if src is longer than 19 characters
 
-' CORRECT: Check bounds
-PUB safe_copy_name(src) | len
-  len := strlen(src)
-  if len < 20
-    strcpy(@buffer, src)
-  else
-    strncpy(@buffer, src, 19)
-    buffer[19] := 0
+' CORRECT: Pass the real limit
+PUB safe_copy_name(src)
+  strcopy(@buffer, src, 19)              ' At most 19 characters, then the terminator
 ```
 
 ### Duplicate String Data
 
 ```spin2
-' WRONG: Same strings in multiple places
+VAR
+  long status
+
+CON
+  OK = 0
+
+' WRONG: Same string in multiple places
 PUB show_status()
   if status == OK
-    debug(@"Operation completed successfully")
+    debug("Operation completed successfully")
 
 PUB log_result()
   if status == OK
-    debug(@"Operation completed successfully")  ' Duplicate storage!
+    debug("Operation completed successfully")  ' Duplicate storage!
 
 ' CORRECT: Centralize strings
 DAT
   msg_success   byte  "Operation completed successfully", 0
 
-PUB show_status()
+PUB show_status_a()
   if status == OK
-    debug(@msg_success)
+    debug(zstr(@msg_success))
 
-PUB log_result()
+PUB log_result_a()
   if status == OK
-    debug(@msg_success)
+    debug(zstr(@msg_success))
 ```
 
 ## Summary Tables
@@ -598,32 +652,69 @@ PUB log_result()
 
 | Method | Syntax | Result |
 |--------|--------|--------|
-| Inline | `@"text"` | Address of "text\0" |
-| STRING | `string("text")` | Address of "text\0" |
-| LSTRING | `lstring("text")` | Address of length + "text" |
+| Inline | `@"text"` | Address of "text" and a zero |
+| Inline with escapes | `@\"text\n"` | The same, with escapes processed |
+| STRING | `string("text", 13, 10)` | Address of "text", CR, LF and a zero |
+| LSTRING | `lstring("text")` | Address of the length byte, then "text" (needs `{Spin2_v43}`) |
 | DAT | `byte "text", 0` | Named string in DAT |
 
 ### Address Operators
 
 | Operator | Context | Returns |
 |----------|---------|---------|
-| `@` | In code | Absolute hub address |
-| `@` | In DAT | Relative offset |
-| `@@` | Any | Absolute from relative |
+| `@` | In a method | Absolute hub address |
+| `@` | In `DAT` | Offset from the start of the object |
+| `@@` | In a method | The value that follows it, plus the object's base address |
 
-### Common Escape Sequences
+### Escape Sequences
 
-| Sequence | Character | Decimal |
-|----------|-----------|---------|
-| `\n` or `,10,` | Newline | 10 |
-| `\r` or `,13,` | Carriage Return | 13 |
-| `\t` or `,9,` | Tab | 9 |
-| `\0` or `,0` | Null | 0 |
-| `\\` | Backslash | 92 |
-| `\"` | Quote | 34 |
+These work only inside `@\"..."`. In `STRING()` and `DAT` data, give the code as a number.
 
-## Related Documentation
+| Sequence | In `STRING()` or `DAT` | Decimal |
+|----------|------------------------|---------|
+| `\a` | `7` | 7 |
+| `\b` | `8` | 8 |
+| `\t` | `9` | 9 |
+| `\n` | `10` | 10 |
+| `\f` | `12` | 12 |
+| `\r` | `13` | 13 |
+| `\\` | `92` | 92 |
+| `\xHH` | the number | `$01` to `$FF` |
+| no escape for a quote | `34` | 34 |
 
-- [Operators-Usage-Guide.md](Operators-Usage-Guide.md) - @ and @@ operators
-- [Lookup-Table-Usage-Guide.md](Lookup-Table-Usage-Guide.md) - String table patterns
-- [Spin2-Object-Patterns-Guide.md](Spin2-Object-Patterns-Guide.md) - DAT section usage
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

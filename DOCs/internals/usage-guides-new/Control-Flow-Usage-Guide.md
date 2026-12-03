@@ -1,20 +1,61 @@
-# Control Flow Usage Guide
+# PNut-TS - Control Flow Usage Guide
+A joint project between Chip Gracey and Stephen M Moraco.
+
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how Spin2 branches and loops: `IF` and its relatives, `CASE` and `CASE_FAST`, the forms of `REPEAT`, and `NEXT`, `QUIT` and `RETURN`. Every rule here was checked against the compiler source (`src/classes/spinResolver.ts`, `src/classes/parseUtils.ts`) and the interpreter (`src/ext/Spin2_interpreter.spin2`), every error message is the text PNut-TS prints, and every code block was compiled with PNut-TS. We have not run these examples on a P2. Where a statement comes from reading the interpreter and not from running it, the text says so.
+
+## Table of Contents
+
+On this Page:
+
+- [Overview](#overview) - the statements this page covers
+- [Blocks and Indentation](#blocks-and-indentation) - how a block starts and ends
+- [Conditionals](#conditionals) - `IF`, `IFNOT`, `ELSEIF`, `ELSEIFNOT`, `ELSE`
+- [CASE](#case) - values, ranges, `OTHER`, and what a match can be
+- [CASE_FAST](#case_fast) - the jump-table form and its limits
+- [REPEAT](#repeat) - the nine forms
+- [NEXT and QUIT](#next-and-quit) - leaving or restarting a loop, including levels
+- [Patterns](#patterns) - state machine, retry, timeout, searching
+- [Common Mistakes](#common-mistakes) - what goes wrong and what to write instead
+- [Summary Tables](#summary-tables) - statements, loop forms, limits
+- [Error Messages](#error-messages) - the exact text
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Operators Usage Guide](Operators-Usage-Guide.md) - the comparison and logical operators used in conditions
+- [Error-Handling Usage Guide](Error-Handling-Usage-Guide.md) - `ABORT` and the `\` trap as another way out of nested calls
+- [Porting Guide](../../../Porting.md) - what PNut-TS accepts that PNut does not
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ## Overview
 
-Spin2 provides three main control flow mechanisms:
-- **Conditionals** - IF/IFNOT/ELSEIF/ELSEIFNOT/ELSE for branching
-- **CASE statements** - CASE and CASE_FAST for multi-way selection
-- **REPEAT loops** - Six forms for different iteration patterns
+| Group | Statements |
+|-------|------------|
+| Conditionals | `IF`, `IFNOT`, `ELSEIF`, `ELSEIFNOT`, `ELSE` |
+| Multi-way selection | `CASE`, `CASE_FAST`, with an optional `OTHER` clause |
+| Loops | `REPEAT` in nine forms |
+| Loop and method exit | `NEXT`, `QUIT`, `RETURN` |
 
-Control flow blocks use indentation-based scoping. A block ends when a line appears at the same or lower indentation level as the control statement.
+None of these needs a `{Spin2_v##}` version directive.
 
-## Basic Usage
+## Blocks and Indentation
 
-### Simple Conditional
+A statement that owns a block (`IF`, `CASE`, `REPEAT` and the rest) ends its block at the first following line that starts in the same column as the statement, or in a column to its left. The compiler compares columns, so keep one indent width per method. A block may be empty: an `IF` whose next line is not indented compiles, and the condition is evaluated for nothing.
+
+## Conditionals
+
+### IF, ELSEIF and ELSE
 
 ```spin2
-PUB check_value(n) | result
+PUB check_value(n) : result
   if n > 0
     result := 1
   elseif n < 0
@@ -23,106 +64,52 @@ PUB check_value(n) | result
     result := 0
 ```
 
-### Simple Loop
+A condition is true when it is not zero and false when it is zero. Any expression can be a condition, including a method call that returns a value and a pointer:
 
 ```spin2
-PUB blink_led(pin, count) | i
-  repeat count
-    pinwrite(pin, 1)
-    waitms(500)
-    pinwrite(pin, 0)
-    waitms(500)
+CON
+  MASK     = $F0
+  EXPECTED = $30
+
+PUB condition_examples(flags, ptr)
+  if flags                     ' true when flags is not zero
+    use_flags(flags)
+
+  if flags & MASK == EXPECTED  ' same as (flags & MASK) == EXPECTED
+    match()
+
+  if check_status()            ' a method's return value
+    ready()
+
+  if ptr                       ' a pointer is valid when it is not zero
+    use_pointer(ptr)
 ```
 
-### Case Selection
+**NOTE:** *`&` binds tighter than `==` in Spin2, so `flags & MASK == EXPECTED` masks first and then compares. The [Operators Usage Guide](Operators-Usage-Guide.md#operator-precedence) has the full precedence table.*
+
+There is no `ELSE IF` on one line. Write `ELSEIF`. An `ELSEIF` or `ELSE` has to follow an `IF`, `IFNOT`, `ELSEIF` or `ELSEIFNOT` block directly, and nothing can follow an `ELSE`.
+
+### IFNOT and ELSEIFNOT
+
+`IFNOT` runs its block when the condition is zero. `ELSEIFNOT` is the same test inside an `IF` chain.
 
 ```spin2
-PUB process_command(cmd)
-  case cmd
-    "S", "s":
-      start_motor()
-    "P", "p":
-      stop_motor()
-    "R":
-      reverse_motor()
-    OTHER:
-      report_error()
-```
-
-## Conditionals
-
-### IF Statement
-
-```spin2
-PUB if_demo(value)
-  if value > 100
-    process_large()
-  elseif value > 50
-    process_medium()
-  elseif value > 0
-    process_small()
-  else
-    process_zero_or_negative()
-```
-
-Conditions evaluate as:
-- **TRUE**: Any non-zero value
-- **FALSE**: Zero only
-
-### IFNOT Statement
-
-IFNOT inverts the condition test. The block executes when the condition is FALSE (zero).
-
-```spin2
-PUB ifnot_demo(sensor_value)
-  ' Execute if sensor_value is zero
-  ifnot sensor_value
+PUB ifnot_demo(sensor_value, a, b)
+  ifnot sensor_value           ' same as: if sensor_value == 0
     handle_no_signal()
 
-  ' Equivalent to:
-  if sensor_value == 0
-    handle_no_signal()
-```
-
-### ELSEIFNOT
-
-```spin2
-PUB complex_check(a, b)
   if a > 0
     handle_positive_a()
-  elseifnot b              ' Execute if b is zero
+  elseifnot b                  ' runs when a is not positive and b is zero
     handle_zero_b()
   else
     handle_other()
 ```
 
-### Condition Expressions
-
-Any expression that produces a value can be a condition:
+### Nesting
 
 ```spin2
-PUB condition_examples(flags, ptr)
-  ' Direct value test
-  if flags
-    process()
-
-  ' Comparison
-  if flags & MASK == EXPECTED
-    match()
-
-  ' Method return value
-  if check_status()
-    ready()
-
-  ' Pointer validity (non-zero means valid)
-  if ptr
-    use_pointer(ptr)
-```
-
-### Nesting Conditionals
-
-```spin2
-PUB nested_demo(x, y)
+PUB quadrant(x, y)
   if x > 0
     if y > 0
       quadrant_1()
@@ -135,9 +122,9 @@ PUB nested_demo(x, y)
       quadrant_3()
 ```
 
-## CASE Statements
+## CASE
 
-### Basic CASE
+`CASE` evaluates its target once and then compares it with each clause from the top. The first clause that matches runs, and then execution continues after the `CASE` block. A clause is one or more match items separated by commas, a colon, and a block. The block can sit on the same line as the colon.
 
 ```spin2
 PUB handle_key(key)
@@ -152,49 +139,73 @@ PUB handle_key(key)
       ignore_key()
 ```
 
-### Multiple Values Per Match
+### Several values and ranges
 
-Separate values with commas:
+`..` makes an inclusive range. The two ends can be written in either order: `9..0` matches the same values as `0..9`.
 
 ```spin2
+CON
+  LETTER = 1
+  DIGIT  = 2
+  WHITESPACE = 3
+  SYMBOL = 4
+
 PUB categorize(char) : category
   case char
     "A".."Z", "a".."z":
       category := LETTER
     "0".."9":
       category := DIGIT
-    " ", 9, 10, 13:           ' Space, tab, newline, carriage return
+    " ", 9, 10, 13:            ' space, tab, newline, carriage return
       category := WHITESPACE
     OTHER:
       category := SYMBOL
-```
 
-### Range Matching
-
-The `..` operator specifies inclusive ranges:
-
-```spin2
 PUB grade_score(score) : grade
   case score
-    90..100:
-      grade := "A"
-    80..89:
-      grade := "B"
-    70..79:
-      grade := "C"
-    60..69:
-      grade := "D"
-    0..59:
-      grade := "F"
-    OTHER:
-      grade := "?"           ' Invalid score
+    90..100: grade := "A"
+    80..89:  grade := "B"
+    70..79:  grade := "C"
+    60..69:  grade := "D"
+    0..59:   grade := "F"
+    OTHER:   grade := "?"      ' score is outside 0..100
 ```
 
-Ranges are inclusive on both ends. The range `90..100` matches 90, 91, 92, ... 100.
+### Match values can be expressions
 
-### CASE_FAST
+`CASE` compares at run time, so a match item may be a variable or an expression. Two clauses may even hold the same value: the first one listed wins and the second never runs. `CASE_FAST` is the form that rejects duplicates.
 
-CASE_FAST generates a jump table for faster dispatch with integer ranges:
+```spin2
+PUB compare_to(x, limit) : r
+  case x
+    limit:
+      r := 1
+    limit + 1:
+      r := 2
+    OTHER:
+      r := 0
+```
+
+### OTHER
+
+`OTHER` runs when nothing else matched. It has to be the last clause. Without it, an unmatched value does nothing and execution continues after the block.
+
+```spin2
+PUB with_other(value)
+  case value
+    1, 2, 3:
+      handle_low()
+    4, 5, 6:
+      handle_mid()
+    OTHER:                     ' must be last
+      handle_everything_else()
+```
+
+A `CASE` takes at most 256 clauses, not counting `OTHER`.
+
+## CASE_FAST
+
+`CASE_FAST` builds a table with one 16-bit entry for every value from the lowest to the highest in the statement, plus one for `OTHER`, so the jump costs the same for every value. Use it for dense integer codes: command bytes, state numbers, menu choices.
 
 ```spin2
 PUB fast_dispatch(cmd)
@@ -211,41 +222,27 @@ PUB fast_dispatch(cmd)
       cmd_unknown()
 ```
 
-**When to use CASE_FAST:**
-- Command dispatch with sequential integer codes
-- State machine transitions
-- Menu selections with numeric choices
+The compiler enforces these rules:
 
-**Constraints:**
-- All case values must be within 255 of each other
-- Works best with dense integer ranges (0, 1, 2, 3...)
-- Generates larger code for sparse values
+- Every match item is a constant the compiler can resolve. A variable is rejected with `Expected a constant, unary operator, or "("`.
+- The highest and lowest values may differ by at most 255. A span of 255 compiles and a span of 256 stops with `CASE_FAST values must be within 255 of each other`.
+- No value may appear twice, including inside ranges: `CASE_FAST index is not unique`.
+- At most 256 clauses, not counting `OTHER`.
+- `OTHER` must be last.
 
-**When to use regular CASE:**
-- Character matching
-- Sparse value sets
-- Ranges spanning more than 255
-
-### OTHER Clause
-
-OTHER handles all unmatched values. It must be the last clause:
+The table size follows the span and not the number of clauses. We compiled three clauses on 0, 1 and 2, then three on 1, 100 and 200, and the image grew by 392 bytes. Use plain `CASE` for sparse values, for spans wider than 255, and when you need a match item that is not a constant.
 
 ```spin2
-PUB with_other(value)
-  case value
-    1, 2, 3:
-      handle_low()
-    4, 5, 6:
-      handle_mid()
-    OTHER:                   ' Must be last
-      handle_everything_else()
+PUB sparse(code)
+  case code                    ' CASE_FAST on these values would cost a table of about 400 bytes
+    1:   handle_1()
+    100: handle_100()
+    200: handle_200()
 ```
 
-If OTHER is omitted and no match occurs, execution continues after the CASE block with no action taken.
+## REPEAT
 
-## REPEAT Loops
-
-### REPEAT (Infinite)
+### Infinite loop
 
 ```spin2
 PUB main_loop()
@@ -255,7 +252,7 @@ PUB main_loop()
     check_commands()
 ```
 
-Exit an infinite loop with QUIT or RETURN:
+Leave it with `QUIT` or `RETURN`:
 
 ```spin2
 PUB wait_for_event() : event
@@ -268,7 +265,7 @@ PUB wait_for_event() : event
 
 ### REPEAT count
 
-Execute a block a specific number of times:
+The count is evaluated once. A count of zero skips the block. Only an exact zero skips it: the compiler emits a test for zero, so a count that can go negative needs a guard of your own.
 
 ```spin2
 PUB flash_warning(times)
@@ -283,21 +280,13 @@ PUB send_header()
     send_byte($FF)
 ```
 
-If count is zero, the block does not execute:
-
-```spin2
-PUB conditional_repeat(n)
-  repeat n                   ' If n=0, skips entirely
-    process()
-```
-
 ### REPEAT var FROM start TO end
 
-Iterate through a range of values:
-
 ```spin2
-PUB sum_range(first, last) : total
-  total := 0
+VAR
+  long buffer[100]
+
+PUB sum_range(first, last) : total | i
   repeat i from first to last
     total += i
 
@@ -306,102 +295,92 @@ PUB init_array() | i
     buffer[i] := 0
 ```
 
-The loop variable takes each value from start to end, inclusive.
+The variable takes every value from the start to the end, inclusive. Three behaviors are easy to miss:
+
+- **Direction is automatic.** If the end is below the start, the loop counts down: `repeat i from 10 to 1` visits 10, 9, ... 1 with no `STEP`.
+- **The body always runs once.** The start value is stored and the block runs before any test, so `repeat i from 3 to 3` runs once and `repeat i from 1 to 0` runs for 1 and for 0.
+- **After a normal finish the variable is one step past the end.** The interpreter (`repvarl`) writes the new value into the variable before it tests the bound, so `repeat i from 0 to 9` leaves `i` at 10. A `QUIT` leaves the value the variable had. We read this from the interpreter and did not run it on a P2.
 
 ### REPEAT var FROM start TO end STEP increment
 
-Control the increment between iterations:
+`STEP` is the size of the step. Its sign is ignored, because the interpreter takes the absolute value and then gives it the sign that points from the start toward the end (`repvari` in the interpreter). These two loops are the same loop:
 
 ```spin2
 PUB count_down() | i
   repeat i from 10 to 1 step -1
     display(i)
-  display_message("Liftoff!")
+  repeat i from 10 to 1 step 1   ' identical: counts down
+    display(i)
 
 PUB every_other() | i
   repeat i from 0 to 100 step 2
     process_even(i)
 
 PUB scan_backwards() | addr
-  repeat addr from $7FFF to 0 step -16
+  repeat addr from $7FFF to 0 step 16
     scan_block(addr)
 ```
 
-STEP can be positive or negative. If omitted, STEP defaults to 1.
+A step that does not land on the end value stops the loop when the next value would pass it: `from 0 to 100 step 30` visits 0, 30, 60, 90.
 
 ### REPEAT count WITH var
 
-Shorthand for counting from 0 to count-1:
+`repeat n with i` counts `i` from 0 to `n - 1`.
 
 ```spin2
+VAR
+  long indices[10]
+
 PUB init_indices() | i
-  repeat 10 with i           ' i = 0, 1, 2, ..., 9
+  repeat 10 with i             ' i = 0, 1, ... 9
     indices[i] := i
 
-' Equivalent to:
-PUB init_indices_long() | i
+PUB init_indices_long() | i    ' the same loop written out
   repeat i from 0 to 9
     indices[i] := i
 ```
 
-Useful for array operations:
+We did not verify what `repeat 0 with i` does when the count is zero. If your count can be zero, guard it with an `IF`.
+
+### REPEAT WHILE and REPEAT UNTIL
+
+The test comes first. `WHILE` loops while the condition is true. `UNTIL` loops while it is false. If the condition already says stop, the block never runs.
 
 ```spin2
+VAR
+  byte buffer[64]
+
 CON
-  BUFFER_SIZE = 256
-
-PUB clear_buffer() | i
-  repeat BUFFER_SIZE with i
-    buffer[i] := 0
-
-PUB fill_pattern() | i
-  repeat 64 with i
-    pattern[i] := i * 4
-```
-
-### REPEAT WHILE condition
-
-Test condition before each iteration:
-
-```spin2
-PUB read_until_zero() : count | value
-  count := 0
-  repeat while (value := read_byte()) <> 0
-    process(value)
-    count++
+  MARKER = $FF
+  BUFFER_SIZE = 64
 
 PUB drain_fifo()
   repeat while fifo_not_empty()
     discard(read_fifo())
-```
 
-If the condition is initially false, the block never executes.
-
-### REPEAT UNTIL condition
-
-Test condition before each iteration; loop while condition is FALSE:
-
-```spin2
 PUB wait_for_ready()
   repeat until device_ready()
     waitms(1)
 
 PUB find_marker() : position | i
   i := 0
-  repeat until buffer[i] == MARKER OR i >= BUFFER_SIZE
+  repeat until buffer[i] == MARKER OR i >= BUFFER_SIZE - 1
     i++
   position := i
 ```
 
-### Post-Condition WHILE/UNTIL
+### Post-condition WHILE and UNTIL
 
-Place WHILE or UNTIL after the block to test after each iteration:
+Put `WHILE` or `UNTIL` on a line of its own after the block, at the same indent as the `REPEAT`. The block runs once before the first test.
 
 ```spin2
+CON
+  END_MARKER = $0D
+
 PUB get_valid_input() : value
   repeat
     value := read_input()
-  while value < 0 OR value > 100     ' Re-prompt if invalid
+  while value < 0 OR value > 100     ' read again if out of range
 
 PUB read_packet() | byte_val
   repeat
@@ -410,57 +389,75 @@ PUB read_packet() | byte_val
   until byte_val == END_MARKER
 ```
 
-The block always executes at least once with post-condition loops.
-
 ## NEXT and QUIT
 
-### NEXT - Continue to Next Iteration
+`NEXT` jumps to the loop's test-and-update step and carries on with the next pass: the increment and bound test for the `FROM` and `WITH` forms, the count for `REPEAT n`, and the `WHILE` or `UNTIL` test for the others. `QUIT` leaves the loop. Both work from inside an `IF` or a `CASE` that is inside the loop.
 
 ```spin2
+VAR
+  long data[100]
+
 PUB process_valid_only() | i, value
   repeat i from 0 to 99
     value := data[i]
     if value < 0
-      next                   ' Skip negative values
+      next                     ' skip negative values
     process(value)
-```
 
-NEXT jumps to the next iteration, re-evaluating the loop condition.
-
-### QUIT - Exit the Loop
-
-```spin2
 PUB find_first(target) : index | i
-  index := -1                ' Not found
+  index := -1                  ' not found
   repeat i from 0 to 99
     if data[i] == target
       index := i
-      quit                   ' Found it, exit loop
+      quit
+
+PUB command_loop() | i, c
+  repeat i from 0 to 99
+    c := next_byte()
+    case c
+      "S":
+        start_motor()
+        next                   ' next pass of the REPEAT, not of the CASE
+      "X":
+        quit                   ' leaves the REPEAT
 ```
 
-QUIT exits the innermost enclosing REPEAT block.
+### Levels
 
-### NEXT and QUIT with Nested Loops
-
-NEXT and QUIT affect only the innermost loop:
+Plain `NEXT` and `QUIT` act on the innermost `REPEAT`. Add a number from 1 to 15 to act on an enclosing loop: the number is how many `REPEAT` blocks to skip outward first. `QUIT 1` from an inner loop leaves the outer loop too.
 
 ```spin2
+VAR
+  long matrix[100]
+
 PUB search_matrix(target) : row, col | i, j
   row := -1
   col := -1
   repeat i from 0 to 9
     repeat j from 0 to 9
-      if matrix[i][j] == target
+      if matrix[i * 10 + j] == target
         row := i
         col := j
-        quit               ' Exits inner loop only
-    if row >= 0
-      quit                 ' Must quit outer loop separately
+        quit 1                 ' leaves both loops
+```
+
+PNut v52a added the level, PNut-TS accepts it without a version directive, and plain `NEXT` or `QUIT` outside any `REPEAT` stops with `NEXT/QUIT is not sufficiently nested within REPEAT block(s)`. A level outside 1 to 15 stops with `NEXT/QUIT level must be from 1 to 15`.
+
+### RETURN
+
+`RETURN` leaves the whole method from any depth. `RETURN value` sets the result and leaves.
+
+```spin2
+PUB first_negative(ptr, count) : index | i
+  repeat i from 0 to count - 1
+    if long[ptr][i] < 0
+      return i
+  return -1
 ```
 
 ## Patterns
 
-### State Machine
+### State machine with CASE_FAST
 
 ```spin2
 CON
@@ -492,40 +489,7 @@ PUB run_state_machine()
         state := STATE_IDLE
 ```
 
-### Menu Dispatch
-
-```spin2
-PUB handle_menu(selection)
-  case selection
-    1:
-      show_status()
-    2:
-      configure_settings()
-    3:
-      run_diagnostics()
-    4:
-      show_help()
-    0:
-      quit_application()
-    OTHER:
-      show_message("Invalid selection")
-```
-
-### Early Exit Pattern
-
-```spin2
-PUB validate_data(ptr, size) : valid | i
-  valid := TRUE
-  repeat i from 0 to size - 1
-    if byte[ptr][i] == 0
-      valid := FALSE
-      quit
-    if byte[ptr][i] > 127
-      valid := FALSE
-      quit
-```
-
-### Timeout Pattern
+### Timeout
 
 ```spin2
 PUB wait_with_timeout(ms) : success | deadline
@@ -534,25 +498,27 @@ PUB wait_with_timeout(ms) : success | deadline
     if condition_met()
       success := TRUE
       quit
-    if getms() >= deadline
+    if getms() - deadline >= 0
       success := FALSE
       quit
     waitms(1)
 ```
 
-### Retry Pattern
+`getms() - deadline >= 0` is the form that stays correct when the millisecond counter wraps. Comparing `getms() >= deadline` fails once `deadline` has wrapped past zero.
+
+### Retry
 
 ```spin2
-PUB send_with_retry(data, max_attempts) : success | attempts
+PUB send_with_retry(data, max_attempts) : success | attempt
   success := FALSE
-  repeat max_attempts with attempts
+  repeat max_attempts with attempt
     if try_send(data)
       success := TRUE
       quit
-    waitms(100)              ' Delay between retries
+    waitms(100)                ' pause between tries
 ```
 
-### Array Search
+### Search an array
 
 ```spin2
 PUB find_value(array_ptr, size, target) : index | i
@@ -563,69 +529,39 @@ PUB find_value(array_ptr, size, target) : index | i
       quit
 ```
 
-### Nested Loop with Early Exit
+### Early exit on a bad byte
 
 ```spin2
-PUB find_in_2d(rows, cols, target) : found_row, found_col | r, c, found
-  found_row := -1
-  found_col := -1
-  found := FALSE
-
-  repeat rows with r
-    repeat cols with c
-      if grid[r * cols + c] == target
-        found_row := r
-        found_col := c
-        found := TRUE
-        quit
-    if found
+PUB validate_data(ptr, size) : valid | i
+  valid := TRUE
+  repeat i from 0 to size - 1
+    if byte[ptr][i] == 0 OR byte[ptr][i] > 127
+      valid := FALSE
       quit
 ```
 
-## Anti-Patterns
+## Common Mistakes
 
-### Missing OTHER in CASE
+### CASE without OTHER
+
+An unmatched value falls through silently. Add an `OTHER` clause when "none of the above" means something went wrong.
 
 ```spin2
-' PROBLEMATIC: No handling for unexpected values
 PUB handle_state(state)
   case state
     0: idle()
     1: running()
     2: stopped()
-  ' What if state is 3? Silent failure!
-
-' BETTER: Always handle unexpected cases
-PUB handle_state_safe(state)
-  case state
-    0: idle()
-    1: running()
-    2: stopped()
     OTHER:
-      log_error("Unknown state")
-      state := 0             ' Reset to known state
+      log_error(string("Unknown state"))
+      state := 0               ' back to a known state
 ```
 
-### Deeply Nested Conditionals
+### Deep nesting
+
+Test the unwanted cases first and `RETURN`, which keeps the main path unindented:
 
 ```spin2
-' PROBLEMATIC: Hard to read and maintain
-PUB process(a, b, c)
-  if a > 0
-    if b > 0
-      if c > 0
-        do_something()
-      else
-        do_other()
-    else
-      if c > 0
-        do_third()
-      else
-        do_fourth()
-  else
-    ' ... more nesting
-
-' BETTER: Use early returns or CASE
 PUB process_flat(a, b, c)
   if a <= 0
     handle_non_positive_a()
@@ -641,16 +577,11 @@ PUB process_flat(a, b, c)
     do_other()
 ```
 
-### Infinite Loop Without Exit
+### An infinite loop with no way out
+
+A bare `REPEAT` needs a `QUIT`, a `RETURN`, or an intent to run for the life of the cog.
 
 ```spin2
-' PROBLEMATIC: No way to exit
-PUB bad_loop()
-  repeat
-    process()
-    ' No QUIT, no condition, no RETURN
-
-' BETTER: Provide exit condition
 PUB good_loop()
   repeat
     process()
@@ -658,114 +589,135 @@ PUB good_loop()
       quit
 ```
 
-### Modifying Loop Variable in FROM..TO
+### Changing the loop variable inside FROM..TO
+
+The interpreter adds the step to whatever the variable holds at the end of the pass, so a change in the body moves the whole sequence. That is defined, we read it in `repvarl`, but it is hard to read and easy to get wrong. When the step is irregular, use a `WHILE` loop and do the arithmetic where a reader can see it:
 
 ```spin2
-' PROBLEMATIC: Undefined behavior
-PUB bad_modify() | i
-  repeat i from 0 to 10
-    i += 2                   ' Don't do this!
-    process(i)
-
-' BETTER: Use WHILE for complex iteration
-PUB good_modify() | i
+PUB irregular_steps() | i
   i := 0
   repeat while i <= 10
     process(i)
     i += 3
 ```
 
-### Using CASE_FAST with Sparse Values
+### Using a post-condition when you need a pre-condition
+
+A post-condition loop runs its block once before it tests anything, so `process()` sees the first value even when it is invalid:
 
 ```spin2
-' PROBLEMATIC: Inefficient - generates large jump table
-PUB bad_case_fast(code)
-  case_fast code
-    1: handle_1()
-    100: handle_100()
-    1000: handle_1000()      ' Error: range > 255
+CON
+  VALID = 1
 
-' BETTER: Use regular CASE for sparse values
-PUB good_sparse(code)
-  case code
-    1: handle_1()
-    100: handle_100()
-    1000: handle_1000()
-```
-
-### Forgetting Post-Condition Executes Once
-
-```spin2
-' PROBLEMATIC: May process invalid data
 PUB risky_post_check() | value
   repeat
     value := read_input()
-    process(value)           ' Processes even if invalid!
+    process(value)             ' runs for the first value, valid or not
   until value == VALID
 
-' BETTER: Check before processing
-PUB safe_post_check() | value
-  repeat
-    value := read_input()
-    if value == VALID
-      process(value)
-  until value == VALID
-
-' OR use pre-condition
 PUB safe_pre_check() | value
-  repeat
+  value := read_input()
+  repeat until value == VALID
     value := read_input()
-  until value == VALID
   process(value)
 ```
 
 ## Summary Tables
 
-### Conditional Statements
+### Conditional statements
 
-| Statement | Executes When |
-|-----------|---------------|
-| `IF cond` | cond is non-zero (TRUE) |
-| `IFNOT cond` | cond is zero (FALSE) |
-| `ELSEIF cond` | Previous conditions FALSE, this TRUE |
-| `ELSEIFNOT cond` | Previous conditions FALSE, this FALSE |
-| `ELSE` | All previous conditions FALSE |
+| Statement | Runs its block when |
+|-----------|---------------------|
+| `IF cond` | cond is not zero |
+| `IFNOT cond` | cond is zero |
+| `ELSEIF cond` | no earlier test in the chain ran, and cond is not zero |
+| `ELSEIFNOT cond` | no earlier test in the chain ran, and cond is zero |
+| `ELSE` | no earlier test in the chain ran |
 
-### CASE Comparison
+### CASE and CASE_FAST
 
-| Feature | CASE | CASE_FAST |
-|---------|------|-----------|
-| Value matching | Yes | Yes |
-| Range matching | Yes | Yes |
-| Character matching | Yes | Yes |
-| Sparse values | Efficient | Inefficient |
-| Dense integers | Good | Optimal |
-| Max value span | Unlimited | 255 |
-| Jump table | No | Yes |
+| Feature | `CASE` | `CASE_FAST` |
+|---------|--------|-------------|
+| Match items | any expression | constants only |
+| Ranges with `..` | yes, either order | yes, either order |
+| Duplicate values | allowed, first wins | error |
+| Span of values | unlimited | 255 at most |
+| Cost of a jump | one comparison per clause tried | one table lookup |
+| Table size | none | about 2 bytes for each value from the lowest to the highest |
+| Clauses | 256 | 256 |
 
-### REPEAT Forms
+### REPEAT forms
 
-| Form | Description | Loop Variable |
-|------|-------------|---------------|
-| `REPEAT` | Infinite loop | None |
-| `REPEAT n` | Execute n times | None |
-| `REPEAT var FROM a TO b` | Iterate a to b | var = a, a+1, ..., b |
-| `REPEAT var FROM a TO b STEP s` | Iterate with step | var = a, a+s, a+2s, ... |
-| `REPEAT n WITH var` | Count with index | var = 0, 1, ..., n-1 |
-| `REPEAT WHILE cond` | Pre-test loop | None |
-| `REPEAT UNTIL cond` | Pre-test (inverted) | None |
-| `REPEAT ... WHILE cond` | Post-test loop | None |
-| `REPEAT ... UNTIL cond` | Post-test (inverted) | None |
+| Form | What it does | Loop variable |
+|------|--------------|---------------|
+| `REPEAT` | loops until `QUIT` or `RETURN` | none |
+| `REPEAT n` | runs the block n times, skips it when n is zero | none |
+| `REPEAT var FROM a TO b` | counts from a to b, up or down as needed | a, then a step each pass |
+| `REPEAT var FROM a TO b STEP s` | same, with a step of the size of s | a, a + s, a + 2s ... |
+| `REPEAT n WITH var` | counts a variable from 0 to n - 1 | 0 ... n - 1 |
+| `REPEAT WHILE cond` | tests first, loops while true | none |
+| `REPEAT UNTIL cond` | tests first, loops while false | none |
+| `REPEAT` ... `WHILE cond` | tests after the block, loops while true | none |
+| `REPEAT` ... `UNTIL cond` | tests after the block, loops while false | none |
 
-### Loop Control
+### Loop control
 
 | Statement | Effect |
 |-----------|--------|
-| `NEXT` | Skip to next iteration |
-| `QUIT` | Exit innermost loop |
-| `RETURN` | Exit method (and loop) |
+| `NEXT` | next pass of the innermost `REPEAT` |
+| `NEXT n` | next pass of the `REPEAT` n levels further out, n from 1 to 15 |
+| `QUIT` | leaves the innermost `REPEAT` |
+| `QUIT n` | leaves the `REPEAT` n levels further out, n from 1 to 15 |
+| `RETURN` | leaves the method |
 
-## Related Documentation
+## Error Messages
 
-- [Operators-Usage-Guide.md](Operators-Usage-Guide.md) - Comparison and logical operators in conditions
-- [Error-Handling-Usage-Guide.md](Error-Handling-Usage-Guide.md) - ABORT as alternative exit mechanism
+| Text | Cause |
+|------|-------|
+| `OTHER must be last case (m470)` | a clause follows `OTHER` in a `CASE` (`m471` in a `CASE_FAST`) |
+| `CASE_FAST values must be within 255 of each other` | the highest and lowest `CASE_FAST` values differ by more than 255 |
+| `CASE_FAST index is not unique` | a value appears twice in one `CASE_FAST` |
+| `Expected a constant, unary operator, or "("` | a `CASE_FAST` match item that is not a constant |
+| `Limit of 256 CASE elements exceeded` | more than 256 `CASE` clauses (`CASE_FAST` says `CASE_FAST elements`) |
+| `NEXT/QUIT is not sufficiently nested within REPEAT block(s)` | `NEXT` or `QUIT` with no enclosing `REPEAT`, or a level larger than the nesting |
+| `NEXT/QUIT level must be from 1 to 15` | a level outside 1 to 15 |
+| `Expected an instruction or variable` | an `ELSEIF` or `ELSE` with no `IF` before it, or an `ELSEIF` after an `ELSE` |
+| `Expected end of line (m281)` | `ELSE IF` written on one line |
+| `No cases encountered (m460)` | a `CASE` with no clause but `OTHER` (`m461` in a `CASE_FAST`) |
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

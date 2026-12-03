@@ -1,104 +1,139 @@
-# Spin2 Object Patterns Guide
+# PNut-TS - Spin2 Object Patterns Guide
+A joint project between Chip Gracey and Stephen M Moraco.
 
-## Overview
+![Project Maintenance][maintenance-shield]
 
-Spin2 objects are the fundamental units of code organization in the P2. Each `.spin2` file defines a single object that encapsulates constants, variables, methods, and data. This guide documents canonical object archetypes and patterns for building well-structured P2 applications.
+[![License][license-shield]](../../../LICENSE)
 
-**Object Capabilities:**
-- **CON** - Named constants, enumerations
-- **VAR** - Instance variables (separate per object instance)
-- **OBJ** - Child object declarations
-- **PUB** - Public methods (callable from parent objects)
-- **PRI** - Private methods (internal only)
-- **DAT** - Shared data, PASM code (shared across all instances)
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
 
-**Key Design Principle:** Each object should have a single, clear responsibility. Combine simpler objects through composition rather than creating monolithic objects.
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
 
-## Object Structure Basics
+On this page you'll learn how a Spin2 object is put together and the nine shapes that most objects take: application, driver, library, singleton, configurable, buffer, state machine, a Spin2 front end on a PASM cog, and PASM only. The rules about what is shared and what is per-instance come from the compiler source (`src/classes/spinResolver.ts`, `src/classes/compiler.ts`), the interpreter (`src/ext/Spin2_interpreter.spin2`) and the map-file documentation. Every code block was compiled with PNut-TS, and the objects that other examples name (`serial_driver`, `configurable_timer`, `fast_crc`) were compiled as the files the examples expect. We have not run any of this on a P2.
 
-### Sections and Their Purpose
+## Table of Contents
+
+On this Page:
+
+- [Object Structure](#object-structure) - sections, instances, and what each section shares
+- [Public and Private Methods](#public-and-private-methods) - what a parent can reach
+- [Object Archetypes](#object-archetypes) - the nine shapes
+- [Data Sharing Patterns](#data-sharing-patterns) - pointers, shared DAT, parameter blocks, locks
+- [Common Mistakes](#common-mistakes) - what goes wrong and what to write instead
+- [Summary Tables](#summary-tables) - archetypes, sections, patterns
+- [Error Messages](#error-messages) - the exact text
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Control Flow Usage Guide](Control-Flow-Usage-Guide.md) - `CASE` for state machines
+- [Multi-Cog Usage Guide](Multi-Cog-Usage-Guide.md) - cog management and locks
+- [Error-Handling Usage Guide](Error-Handling-Usage-Guide.md) - `ABORT` patterns
+- [Clock Configuration Usage Guide](Clock-Configuration-Usage-Guide.md) - top-level clock setup
+- [Pin Operations Usage Guide](Pin-Operations-Usage-Guide.md) - hardware access from a driver
+- [MAP File Format](../MAP-File-Format.md) - how instances and images are laid out
+- [Porting Guide](../../../Porting.md) - what PNut-TS accepts that PNut does not
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
+
+## Object Structure
+
+A `.spin2` file is one object. It can hold six kinds of section, in any order and repeated as you like:
+
+| Section | Holds |
+|---------|-------|
+| `CON` | named constants and enumerations |
+| `VAR` | variables, one set for each instance of the object |
+| `OBJ` | the child objects this object uses |
+| `PUB` | public methods, callable by a parent object |
+| `PRI` | private methods, callable only inside the object |
+| `DAT` | data and PASM code, shared by every instance that compiles to the same image |
 
 ```spin2
-CON                         ' Constants - named values, enums
-  MAX_SIZE = 100
+CON                         ' constants, enumerations
+  MAX_SIZE    = 100
   BUFFER_MASK = MAX_SIZE - 1
 
-VAR                         ' Instance variables - unique per object instance
+VAR                         ' variables, one set per object instance
   long count
   byte buffer[MAX_SIZE]
 
-OBJ                         ' Child objects - composition
+OBJ                         ' child objects
   serial : "serial_driver"
 
-PUB method_name()           ' Public methods - external interface
-  ' Implementation
+PUB method_name()           ' public: a parent can call it
+  count++
 
-PRI helper_method()         ' Private methods - internal implementation
-  ' Implementation
+PRI helper_method()         ' private: only this object can call it
+  count := 0
 
-DAT                         ' Data section - shared across instances, PASM code
-              org     0
-pasm_code     ' ...
+DAT                         ' shared data and PASM code
+  table   long  1, 2, 3, 4
 ```
 
-### VAR vs DAT for State
+**Key design principle:** give each object one clear job, and build bigger things by putting objects inside objects.
 
-| Aspect | VAR | DAT |
-|--------|-----|-----|
-| Scope | Per instance | Shared across all instances |
-| Initialization | Zeroed on object creation | Initialized at compile time |
-| Use case | Instance-specific data | Shared tables, PASM code, singletons |
-| Memory | Allocated per instantiation | Single allocation for all |
+### Instances and images
+
+Each `OBJ` declaration is an instance. Two instances that compile to the same bytes share one **image**: one copy of the code and one copy of the `DAT`. Each instance has its own `VAR`. The [MAP File Format](../MAP-File-Format.md#images) page has the rules. In short:
+
+| Situation | Result |
+|-----------|--------|
+| The same object declared twice, with no overrides or identical overrides | one image, two instances |
+| A constant override that changes a byte of the object | a separate image with its own code and its own `DAT` |
+| An override that changes only the size of the `VAR` | one image, instances with different `VAR` sizes |
+
+### VAR and DAT
+
+| Aspect | `VAR` | `DAT` |
+|--------|-------|-------|
+| Shared | no, one set per instance | yes, by every instance of one image |
+| Starts as | zero. The interpreter clears the whole program's `VAR` space when it starts | the values you wrote, set at compile time |
+| Good for | state that belongs to one instance | tables, PASM code, singletons |
+| Can change at run time | yes | yes, it lives in hub memory |
 
 ```spin2
-' VAR - each instance gets its own copy
 VAR
-  long instance_id           ' Unique per instance
+  long instance_id             ' a copy for each instance
 
-' DAT - shared across all instances
 DAT
-  shared_table    long  1, 2, 3, 4    ' All instances see same data
-  instance_count  long  0             ' Singleton counter
+  shared_table    long  1, 2, 3, 4    ' one copy, every instance of the image sees it
+  instance_count  long  0             ' shared, so it works as a singleton counter
 ```
 
-### PUB/PRI Visibility Design
+### Names
 
-**PUB (Public):** Methods callable by parent objects. These form the object's API.
-- Keep the public interface minimal and stable
-- Document parameters and return values
-- Handle error cases gracefully
+The object's constants, variables and `DAT` labels share one namespace with every method's parameters, results and locals. A parameter that reuses one of those names stops the compile with `Expected a unique parameter name (m220)`, or `m221` when the clash is a `DAT` label. This bites PASM drivers most: label your cog registers so they cannot collide with the names of the Spin2 methods around them.
 
-**PRI (Private):** Internal implementation methods.
-- Use for shared code within the object
-- Can change freely without affecting users
-- Contain implementation details
+## Public and Private Methods
+
+`PUB` methods are the object's API. Keep that surface small and stable, document the parameters and results, and handle error cases. `PRI` methods are the implementation: they can change freely, because a parent cannot call them. A parent that tries gets `Expected an object constant, structure, or method`.
 
 ```spin2
-' Good API design - minimal public interface
 PUB start(pin, rate) : ok
-  ' Public: Initialize and start driver
+  '' Public: set up the hardware and start the driver
+  ok := TRUE
 
 PUB stop()
-  ' Public: Clean shutdown
+  '' Public: shut down cleanly
 
 PUB tx(char)
-  ' Public: Transmit one character
+  '' Public: send one character
 
 PUB rx() : char
-  ' Public: Receive one character
+  '' Public: wait for and return one character
 
 PRI configure_hardware(pin, rate)
-  ' Private: Implementation detail
+  '' Private: an implementation detail
 
-PRI handle_interrupt()
-  ' Private: Internal handler
+PRI handle_overrun()
+  '' Private: internal handler
 ```
 
 ## Object Archetypes
 
-### 1. Top-Level Application
+### 1. Top-level application
 
-The top-level object is the entry point. It defines clock configuration and orchestrates other objects.
+The top-level object is the one you compile by name. It sets the clock and starts the other objects.
 
 ```spin2
 '' ===========================================================================
@@ -112,8 +147,8 @@ CON { system configuration }
 CON { pin assignments }
 
   LED_PIN    = 56                      ' P2 Edge board LED
-  SERIAL_TX  = 62                      ' Debug serial TX
-  SERIAL_RX  = 63                      ' Debug serial RX
+  SERIAL_TX  = 62                      ' programming port TX
+  SERIAL_RX  = 63                      ' programming port RX
   BAUD_RATE  = 115_200
 
 CON { application constants }
@@ -131,18 +166,15 @@ VAR
 PUB main() | ok
   '' Application entry point
 
-  ' Initialize subsystems
   ok := serial.start(SERIAL_TX, SERIAL_RX, BAUD_RATE)
   if not ok
-    repeat                             ' Halt on init failure
+    repeat                             ' stop here when the driver did not start
 
   serial.str(@"LED Blinker Started")
   serial.tx(13)
 
-  ' Configure LED pin
   pinlow(LED_PIN)
 
-  ' Main application loop
   repeat
     pintoggle(LED_PIN)
     blink_count++
@@ -156,25 +188,25 @@ DAT
   app_name    byte  "LED Blinker v1.0", 0
 ```
 
-**Key Characteristics:**
-- Contains `_clkfreq` for clock configuration
-- Owns a `main()` method (called by Spin2 runtime)
-- Instantiates child objects
-- Never instantiated by other objects
+Key characteristics:
 
-### 2. Driver Object
+- It carries `_clkfreq` (or `_clkmode` and `_xtlfreq`) for the clock.
+- The **first `PUB` in the file** runs when the program starts. The name `main` is only a convention. The compiler records the index of the first public method as the start-up method (see `P2InsertInterpreter()` in the [Theory of Operations](../Theory-of-Operations.md)).
+- It declares the child objects in `OBJ` and does not appear in anyone else's `OBJ`.
 
-Driver objects provide hardware abstraction with a lifecycle (start/stop) and buffered I/O.
+### 2. Driver object
+
+A driver wraps hardware, has a `start` and a `stop`, and usually runs a cog of its own. It is saved as `serial_driver.spin2` for the application above.
 
 ```spin2
 '' ===========================================================================
-''  Serial Driver - UART communication with buffering
+''  Serial Driver - UART communication with buffering, run by its own cog
 '' ===========================================================================
 
 CON { driver constants }
 
   NO_COG      = -1
-  BUFFER_SIZE = 256
+  BUFFER_SIZE = 256                    ' a power of two
   BUFFER_MASK = BUFFER_SIZE - 1
 
 VAR { instance state }
@@ -189,47 +221,43 @@ VAR { instance state }
 
 PUB start(txp, rxp, baudrate) : ok
   '' Initialize and start the serial driver
-  '' Returns TRUE if successful
+  '' Returns TRUE if the driver cog started
 
-  stop()                               ' Stop if already running
+  stop()                               ' stop first if already running
 
-  ' Store configuration
   tx_pin := txp
   rx_pin := rxp
   baud := baudrate
 
-  ' Initialize buffers
   rx_head := rx_tail := 0
   tx_head := tx_tail := 0
 
-  ' Start driver COG
   cog_id := cogspin(NEWCOG, driver_loop(), @stack)
   ok := (cog_id >= 0)
 
 PUB stop()
-  '' Stop the driver and release resources
+  '' Stop the driver and release its cog
 
   if cog_id >= 0
     cogstop(cog_id)
     cog_id := NO_COG
 
 PUB tx(char)
-  '' Transmit one character (blocks if buffer full)
+  '' Queue one character (waits while the buffer is full)
 
   repeat while ((tx_head + 1) & BUFFER_MASK) == tx_tail
   tx_buffer[tx_head] := char
   tx_head := (tx_head + 1) & BUFFER_MASK
 
 PUB rx() : char
-  '' Receive one character (blocks until available)
+  '' Receive one character (waits until one is available)
 
   repeat while rx_head == rx_tail
   char := rx_buffer[rx_tail]
   rx_tail := (rx_tail + 1) & BUFFER_MASK
 
 PUB rxcheck() : char
-  '' Check for received character
-  '' Returns character or -1 if none available
+  '' Receive one character, or -1 when none is waiting
 
   if rx_head == rx_tail
     return -1
@@ -237,62 +265,70 @@ PUB rxcheck() : char
   rx_tail := (rx_tail + 1) & BUFFER_MASK
 
 PUB str(ptr)
-  '' Transmit zero-terminated string
+  '' Send a zero-terminated string
 
   repeat while byte[ptr]
     tx(byte[ptr++])
 
-PUB dec(value) | d, i
-  '' Transmit decimal value
+PUB dec(value) | d, started
+  '' Send a signed decimal value. The unsigned operators let -2147483648 print
 
   if value < 0
     tx("-")
     value := -value
-
   d := 1_000_000_000
+  started := FALSE
   repeat 10
-    if value >= d
-      tx(value / d + "0")
-      value //= d
-    elseif d == 1
-      tx("0")
-    d /= 10
+    if value +>= d OR started OR d == 1
+      tx(value +/ d + "0")
+      value := value +// d
+      started := TRUE
+    d := d +/ 10
 
-PRI driver_loop() | char
-  '' Driver COG main loop
+PRI driver_loop() | bitmode, char
+  '' The driver cog: configure the smart pins, then move bytes between
+  '' the buffers and the pins
 
-  ' Configure pins for UART
-  pinstart(tx_pin, P_ASYNC_TX, 7, baud)
-  pinstart(rx_pin, P_ASYNC_RX, 7, baud)
+  bitmode := muldiv64(clkfreq, $1_0000, baud) & $FFFFFC00 | 7   ' bit timing, 8 data bits
+
+  pinfloat(rx_pin)
+  wrpin(rx_pin, P_ASYNC_RX)
+  wxpin(rx_pin, bitmode)
+  pinlow(rx_pin)
+
+  pinfloat(tx_pin)
+  wrpin(tx_pin, P_ASYNC_TX | P_OE)
+  wxpin(tx_pin, bitmode)
+  pinlow(tx_pin)
 
   repeat
-    ' Handle receive
-    if pinread(rx_pin)
-      char := rdpin(rx_pin)
-      if ((rx_head + 1) & BUFFER_MASK) <> rx_tail
+    if pinread(rx_pin)                              ' a byte has arrived
+      char := rdpin(rx_pin) >> 24
+      if ((rx_head + 1) & BUFFER_MASK) <> rx_tail   ' drop it when the buffer is full
         rx_buffer[rx_head] := char
         rx_head := (rx_head + 1) & BUFFER_MASK
 
-    ' Handle transmit
     if tx_head <> tx_tail
-      if not pintestn(tx_pin)          ' TX ready?
+      if pinread(tx_pin)                            ' the transmitter is ready
         wypin(tx_pin, tx_buffer[tx_tail])
         tx_tail := (tx_tail + 1) & BUFFER_MASK
 ```
 
-**Key Characteristics:**
-- `start()` / `stop()` lifecycle methods
-- Tracks COG ID for cleanup
-- Buffered I/O for non-blocking operation
-- Hardware abstraction - callers don't need pin/timing details
+Key characteristics:
 
-### 3. Library Object (Stateless Utilities)
+- `start()` and `stop()` give the object a lifecycle, and `start()` calls `stop()` first so a second `start()` cannot leak a cog.
+- It keeps the cog number so it can stop the cog.
+- The two buffers have one writer each for every index (the caller writes `tx_head` and `rx_tail`, the cog writes `tx_tail` and `rx_head`), so they need no lock.
+- The pin setup follows the same pattern as the working `jm_serial.spin2` driver in `TEST/LARGE-tests/PnlLtMeas`: `pinfloat`, `wrpin`, `wxpin`, `pinlow`, then `rdpin(pin) >> 24` for a received byte, `wypin` to send, and `pinread` as the ready test. Only the compile was checked here.
+- Callers never see pin numbers or timing.
 
-Library objects provide utility functions with no internal state. No initialization required.
+### 3. Library object
+
+A library has no state and needs no start-up. Every method takes what it needs and returns what it computes.
 
 ```spin2
 '' ===========================================================================
-''  Math Library - Stateless mathematical utilities
+''  Math Library - stateless mathematical utilities
 '' ===========================================================================
 
 PUB min(a, b) : result
@@ -306,12 +342,12 @@ PUB max(a, b) : result
   result := a > b ? a : b
 
 PUB clamp(value, low, high) : result
-  '' Constrain value to range [low, high]
+  '' Constrain value to low through high
 
   result := value #> low <# high
 
 PUB abs_val(value) : result
-  '' Return absolute value
+  '' Return the absolute value
 
   result := abs value
 
@@ -321,12 +357,12 @@ PUB map(value, in_min, in_max, out_min, out_max) : result
   result := (value - in_min) * (out_max - out_min) / (in_max - in_min) + out_min
 
 PUB is_power_of_two(n) : result
-  '' Check if n is a power of 2
+  '' Check whether n is a power of 2
 
   result := (n > 0) AND (ones n == 1)
 
 PUB gcd(a, b) : result
-  '' Greatest common divisor using Euclidean algorithm
+  '' Greatest common divisor, Euclid's algorithm
 
   if b == 0
     return abs a
@@ -336,7 +372,7 @@ PUB gcd(a, b) : result
     a := result
 
 PUB crc8(ptr, length) : crc | i, byte_val
-  '' Calculate CRC-8 checksum
+  '' CRC-8 with polynomial $07, starting at 0
 
   crc := 0
   repeat i from 0 to length - 1
@@ -350,19 +386,19 @@ PUB crc8(ptr, length) : crc | i, byte_val
       crc &= $FF
 ```
 
-**Key Characteristics:**
-- No VAR section (no instance state)
-- No initialization required
-- All methods are pure functions
-- Can be used immediately after instantiation
+Key characteristics:
 
-### 4. Singleton / Shared-State Object
+- There is no `VAR`, so an instance holds nothing.
+- Nothing needs initializing before the first call.
+- Every method returns a value computed from its parameters alone.
 
-Uses DAT section for state shared across all instances. Useful for system-wide resources.
+### 4. Singleton and shared-state object
+
+State that lives in `DAT` is shared by every instance of the same image, so it works for a system-wide resource such as a log.
 
 ```spin2
 '' ===========================================================================
-''  Logger - Singleton pattern using DAT for shared state
+''  Logger - singleton pattern, shared state in DAT
 '' ===========================================================================
 
 CON
@@ -377,12 +413,12 @@ CON { log levels }
   LOG_WARNING = 2
   LOG_ERROR   = 3
 
-DAT { shared state - all instances see the same log }
+DAT { shared state - every instance sees the same log }
 
-  log_lock      long  -1               ' Lock for thread safety
-  log_head      long  0                ' Next write position
-  log_count     long  0                ' Total entries written
-  log_level     long  LOG_INFO         ' Minimum level to record
+  log_lock      long  -1               ' lock for multi-cog safety
+  log_head      long  0                ' next write position
+  log_count     long  0                ' entries written
+  log_level     long  LOG_INFO         ' minimum level to record
   log_buffer    byte  0[MAX_LOG_ENTRIES * ENTRY_SIZE]
 
 PUB init() : ok
@@ -393,26 +429,25 @@ PUB init() : ok
   ok := (log_lock >= 0)
 
 PUB shutdown()
-  '' Release logger resources
+  '' Release the logger's lock
 
   if log_lock >= 0
     lockret(log_lock)
     log_lock := -1
 
 PUB set_level(level)
-  '' Set minimum logging level
+  '' Set the minimum level to record
 
   log_level := level
 
-PUB log(level, msg_ptr)
-  '' Log a message if level >= current threshold
+PUB record(level, msg_ptr)
+  '' Record a message when level is at or above the threshold
 
   if level < log_level
     return
 
   repeat until locktry(log_lock)
 
-  ' Copy message to log buffer
   copy_entry(@log_buffer + (log_head * ENTRY_SIZE), msg_ptr, level)
   log_head := (log_head + 1) // MAX_LOG_ENTRIES
   log_count++
@@ -420,7 +455,7 @@ PUB log(level, msg_ptr)
   lockrel(log_lock)
 
 PUB get_entry(index, dest_ptr) : level
-  '' Retrieve a log entry
+  '' Copy a log entry to dest_ptr and return its level, or -1
 
   repeat until locktry(log_lock)
 
@@ -432,7 +467,7 @@ PUB get_entry(index, dest_ptr) : level
   lockrel(log_lock)
 
 PUB get_count() : count
-  '' Return total number of log entries
+  '' Return the number of entries written
 
   count := log_count
 
@@ -452,26 +487,29 @@ PRI retrieve_entry(src, dest) : level | i
       quit
 ```
 
-**Key Characteristics:**
-- Uses DAT for state (shared across instances)
-- Lock-protected for multi-COG safety
-- Single initialization, multiple users
-- Useful for logging, configuration, resource pools
+Key characteristics:
 
-### 5. Configurable Object (Constant Override)
+- The state is in `DAT`, so all instances of the image share it.
+- A lock guards the log against several cogs.
+- `init()` is called once, and the other methods assume it ran.
+- The method is called `record` and not `log` on purpose: with `{Spin2_v51}` or later `LOG` is an operator, and a method of that name no longer compiles.
 
-Objects with overridable constants allow parent objects to customize behavior without code changes.
+**NOTE:** *Sharing needs the same image. If a parent declares this object twice with an override that changes a byte of its code, the two copies are different images, and each has its own `DAT`. Only identical declarations share it.*
+
+### 5. Configurable object
+
+Constants declared in the child's `CON` act as defaults, and the parent can replace them in the `OBJ` declaration with `| NAME = value`. Separate several overrides with commas.
 
 ```spin2
 '' ===========================================================================
-''  Configurable Timer - Constants can be overridden by parent
+''  Configurable Timer - constants a parent can override
 '' ===========================================================================
 
-CON { default configuration - can be overridden }
+CON { default configuration - a parent can override these }
 
-  DEFAULT_PERIOD_MS = 1000             ' Default: 1 second
-  DEFAULT_COUNT     = 0                ' Default: unlimited (0 = forever)
-  LED_PIN           = 56               ' Default: P2 Edge LED
+  DEFAULT_PERIOD_MS = 1000             ' one second
+  DEFAULT_COUNT     = 0                ' 0 means run forever
+  LED_PIN           = 56               ' P2 Edge board LED
 
 VAR
 
@@ -480,7 +518,7 @@ VAR
   long running
 
 PUB start()
-  '' Start the timer with default or overridden values
+  '' Start the timer with the default or overridden values
 
   period_ms := DEFAULT_PERIOD_MS
   remaining := DEFAULT_COUNT
@@ -495,7 +533,8 @@ PUB stop()
   pinfloat(LED_PIN)
 
 PUB tick() : done
-  '' Call periodically - returns TRUE when count exhausted
+  '' Call repeatedly. Toggles the LED, waits one period, and
+  '' returns TRUE when a limited count runs out
 
   if not running
     return FALSE
@@ -503,99 +542,95 @@ PUB tick() : done
   pintoggle(LED_PIN)
   waitms(period_ms)
 
-  if DEFAULT_COUNT > 0                 ' Only count if limit set
+  if DEFAULT_COUNT > 0                 ' count only when a limit is set
     remaining--
     if remaining == 0
       running := FALSE
       done := TRUE
 
 PUB is_running() : status
+  '' TRUE while the timer is running
+
   status := running
 ```
 
-**Parent object using constant override:**
+The parent, which saves the object above as `configurable_timer.spin2`:
 
 ```spin2
-'' ===========================================================================
-''  Application using configurable timer
-'' ===========================================================================
-
 CON
 
   _clkfreq = 200_000_000
 
 OBJ
-  ' Three timers with different configurations
-  fast_timer : "configurable_timer" | DEFAULT_PERIOD_MS = 100
-  slow_timer : "configurable_timer" | DEFAULT_PERIOD_MS = 2000
-  limited    : "configurable_timer" | DEFAULT_PERIOD_MS = 500, DEFAULT_COUNT = 10
+
+  fast_timer : "configurable_timer" | DEFAULT_PERIOD_MS = 100, LED_PIN = 56
+  slow_timer : "configurable_timer" | DEFAULT_PERIOD_MS = 2000, LED_PIN = 57
+  limited    : "configurable_timer" | DEFAULT_PERIOD_MS = 500, DEFAULT_COUNT = 10, LED_PIN = 58
 
 PUB main()
   fast_timer.start()
   slow_timer.start()
   limited.start()
 
-  repeat until limited.tick()         ' Run until limited timer exhausts
-    fast_timer.tick()
-    slow_timer.tick()
+  repeat until limited.tick()          ' ten ticks of 500 ms
+    waitms(1)
 
   fast_timer.stop()
   slow_timer.stop()
 ```
 
-**Key Characteristics:**
-- CON values serve as defaults
-- Parent uses `| CONST = value` syntax to override
-- Each override creates a separate object instance
-- Enables compile-time configuration without preprocessor
+Key characteristics:
 
-### 6. Buffered I/O Object
+- The `CON` values are defaults, and a parent replaces them one declaration at a time.
+- An override that changes a byte of the compiled object makes a separate image, so these three timers each have their own code and constants. Compiled with `-m`, the map for this parent says `The top object and 3 OBJ declarations became 4 instances, built from 4 images; no image is shared.`
+- A name in an override that the child does not declare is ignored with no message. PNut-TS compiled `| NOSUCH = 3` without complaint, so check the spelling.
+- It configures the object at compile time and needs no preprocessor directives.
+- The parent can also read the child's constants as `fast_timer.DEFAULT_PERIOD_MS`.
 
-Circular buffer pattern for producer-consumer communication.
+### 6. Buffered I/O object
+
+A circular buffer for producer and consumer.
 
 ```spin2
 '' ===========================================================================
-''  Ring Buffer - Circular buffer for streaming data
+''  Ring Buffer - circular buffer for streaming data
 '' ===========================================================================
 
-CON { default size - can be overridden }
+CON { default size - a parent can override it }
 
-  BUFFER_SIZE = 512                    ' Must be power of 2
+  BUFFER_SIZE = 512                    ' must be a power of 2
   BUFFER_MASK = BUFFER_SIZE - 1
 
 VAR
 
-  long head                            ' Write position
-  long tail                            ' Read position
+  long head                            ' write position
+  long tail                            ' read position
   long buffer[BUFFER_SIZE]
 
 PUB init()
-  '' Initialize buffer to empty state
+  '' Empty the buffer
 
   head := tail := 0
 
 PUB put(value) : ok
-  '' Add value to buffer
-  '' Returns TRUE if successful, FALSE if buffer full
+  '' Add a value. Returns TRUE if it fit, FALSE if the buffer is full
 
   if ((head + 1) & BUFFER_MASK) == tail
-    return FALSE                       ' Buffer full
+    return FALSE
 
   buffer[head] := value
   head := (head + 1) & BUFFER_MASK
   ok := TRUE
 
 PUB get() : value
-  '' Remove and return value from buffer
-  '' Blocks if buffer empty
+  '' Remove and return a value. Waits while the buffer is empty
 
   repeat while head == tail
   value := buffer[tail]
   tail := (tail + 1) & BUFFER_MASK
 
 PUB try_get() : value, ok
-  '' Try to get value without blocking
-  '' Returns ok=FALSE if buffer empty
+  '' Remove a value without waiting. ok is FALSE when the buffer is empty
 
   if head == tail
     ok := FALSE
@@ -606,8 +641,7 @@ PUB try_get() : value, ok
   ok := TRUE
 
 PUB peek() : value, ok
-  '' View next value without removing
-  '' Returns ok=FALSE if buffer empty
+  '' Look at the next value without removing it
 
   if head == tail
     ok := FALSE
@@ -617,44 +651,43 @@ PUB peek() : value, ok
   ok := TRUE
 
 PUB available() : count
-  '' Return number of items in buffer
+  '' Number of values waiting
 
   count := (head - tail) & BUFFER_MASK
 
 PUB space() : count
-  '' Return space remaining in buffer
+  '' Room left. The buffer holds BUFFER_SIZE - 1 values at most
 
   count := (BUFFER_SIZE - 1) - available()
 
 PUB is_empty() : empty
-  '' Check if buffer is empty
+  '' TRUE when nothing is waiting
 
   empty := (head == tail)
 
 PUB is_full() : full
-  '' Check if buffer is full
+  '' TRUE when no more fits
 
   full := (((head + 1) & BUFFER_MASK) == tail)
 
 PUB flush()
-  '' Discard all buffered data
+  '' Discard everything
 
   tail := head
 ```
 
-**Key Characteristics:**
-- Power-of-2 size enables fast modulo with AND
-- Lock-free for single producer, single consumer
-- Head/tail pointers track state
-- Useful for inter-COG communication
+Key characteristics:
 
-### 7. State Machine Object
+- The size is a power of two, so the wrap is a mask and not a division.
+- One cog writing `head` and one cog reading `tail` need no lock. `flush()` from the producer's side is the exception, because it moves `tail`.
+- It can hold `BUFFER_SIZE - 1` values, because "full" is `head + 1 == tail`.
+- It is a good way to pass data between cogs.
 
-Encapsulates a state machine with explicit states and transitions.
+### 7. State machine object
 
 ```spin2
 '' ===========================================================================
-''  Connection State Machine - TCP-like connection lifecycle
+''  Connection State Machine - connection lifecycle
 '' ===========================================================================
 
 CON { states }
@@ -675,6 +708,14 @@ CON { events }
   EVT_TIMEOUT      = 5
   EVT_ERROR        = 6
 
+CON { error codes }
+
+  ERR_NONE            = 0
+  ERR_TIMEOUT         = -1
+  ERR_CONNECT_FAILED  = -2
+  ERR_CONNECTION_LOST = -3
+  ERR_INVALID_STATE   = -4
+
 VAR
 
   long current_state
@@ -682,14 +723,14 @@ VAR
   long retry_count
 
 PUB init()
-  '' Initialize state machine
+  '' Start in the idle state
 
   current_state := STATE_IDLE
   error_code := 0
   retry_count := 0
 
 PUB process_event(event) : new_state
-  '' Process an event and transition state
+  '' Handle an event and move to the next state
 
   case current_state
     STATE_IDLE:
@@ -720,7 +761,7 @@ PRI handle_idle(event) : next_state
       do_connect()
       next_state := STATE_CONNECTING
     OTHER:
-      next_state := STATE_IDLE         ' Ignore other events
+      next_state := STATE_IDLE         ' ignore other events
 
 PRI handle_connecting(event) : next_state
   case event
@@ -756,24 +797,24 @@ PRI handle_connected(event) : next_state
 
 PRI handle_closing(event) : next_state
   case event
-    EVT_CONNECTED:                     ' Acknowledged close
+    EVT_CONNECTED:                     ' the close was acknowledged
       do_cleanup()
       next_state := STATE_IDLE
     EVT_TIMEOUT:
       do_cleanup()
-      next_state := STATE_IDLE         ' Force close
+      next_state := STATE_IDLE         ' force the close
     OTHER:
       next_state := STATE_CLOSING
 
 PRI handle_error(event) : next_state
   case event
-    EVT_CONNECT:                       ' Retry after error
+    EVT_CONNECT:                       ' retry after an error
       error_code := 0
       retry_count := 0
       do_connect()
       next_state := STATE_CONNECTING
     OTHER:
-      next_state := STATE_ERROR        ' Stay in error
+      next_state := STATE_ERROR        ' stay in the error state
 
 PRI enter_error(code) : state
   error_code := code
@@ -781,43 +822,35 @@ PRI enter_error(code) : state
   state := STATE_ERROR
 
 PRI do_connect()
-  ' Implementation: initiate connection
+  ' implementation: start the connection
 
 PRI do_send()
-  ' Implementation: send data
+  ' implementation: send data
 
 PRI do_receive()
-  ' Implementation: receive data
+  ' implementation: receive data
 
 PRI do_close()
-  ' Implementation: initiate close
+  ' implementation: start the close
 
 PRI do_cleanup()
-  ' Implementation: release resources
-
-CON { error codes }
-
-  ERR_NONE           = 0
-  ERR_TIMEOUT        = -1
-  ERR_CONNECT_FAILED = -2
-  ERR_CONNECTION_LOST = -3
-  ERR_INVALID_STATE  = -4
+  ' implementation: release resources
 ```
 
-**Key Characteristics:**
-- Explicit state enumeration
-- Event-driven transitions
-- Single point of state change (process_event)
-- Error state for recovery
-- Easy to add new states/events
+Key characteristics:
 
-### 8. Dual-COG Object (Spin2 API + PASM Background)
+- States and events are named constants.
+- Every change of state goes through `process_event`.
+- One error state, with one way out.
+- A new state or event is a new constant and a new `CASE` clause.
 
-Provides a Spin2 API while running PASM code in a background COG for performance-critical operations.
+### 8. Dual-cog object: a Spin2 front end on a PASM cog
+
+The Spin2 methods are the API. A PASM cog does the timing-critical work, and the two share a block of longs.
 
 ```spin2
 '' ===========================================================================
-''  PWM Driver - Spin2 API with PASM background COG
+''  PWM Driver - Spin2 API with a PASM background cog
 '' ===========================================================================
 
 CON { driver constants }
@@ -827,20 +860,18 @@ CON { driver constants }
 VAR { instance state }
 
   long cog_id
-  long params[4]                       ' Parameter block for PASM COG
+  long params[4]                       ' [0] pin, [1] period, [2] duty, [3] running flag
 
 PUB start(pin, frequency) : ok
-  '' Start PWM on specified pin at given frequency
+  '' Start PWM on a pin at a frequency
 
-  stop()                               ' Stop if already running
+  stop()                               ' stop first if already running
 
-  ' Set up parameters for PASM COG
   params[0] := pin
-  params[1] := clkfreq / frequency     ' Period in clock ticks
-  params[2] := params[1] / 2           ' Default 50% duty
-  params[3] := TRUE                    ' Running flag
+  params[1] := clkfreq / frequency     ' period in clock ticks
+  params[2] := params[1] / 2           ' 50% duty to begin with
+  params[3] := TRUE                    ' running flag
 
-  ' Start PASM driver
   cog_id := coginit(COGEXEC_NEW, @pwm_driver, @params)
   ok := (cog_id >= 0)
 
@@ -848,26 +879,26 @@ PUB stop()
   '' Stop the PWM driver
 
   if cog_id >= 0
-    params[3] := FALSE                 ' Signal PASM to stop
-    waitms(1)                          ' Allow graceful shutdown
+    params[3] := FALSE                 ' ask the PASM to finish
+    waitms(1)                          ' give it time
     cogstop(cog_id)
     cog_id := NO_COG
 
 PUB set_duty(percent)
-  '' Set duty cycle (0-100%)
+  '' Set the duty cycle, 0 to 100 percent
 
   percent := percent #> 0 <# 100
   params[2] := params[1] * percent / 100
 
 PUB set_frequency(frequency)
-  '' Change PWM frequency while running
+  '' Change the frequency while running
 
   params[1] := clkfreq / frequency
   if params[2] > params[1]
-    params[2] := params[1] / 2         ' Reset to 50% if duty exceeds period
+    params[2] := params[1] / 2         ' duty cannot exceed the period
 
 PUB get_duty() : percent
-  '' Get current duty cycle percentage
+  '' The current duty cycle in percent
 
   if params[1] > 0
     percent := params[2] * 100 / params[1]
@@ -876,115 +907,104 @@ PUB get_duty() : percent
 
 DAT { PASM PWM driver }
 
-              org     0
+        org     0
 
 pwm_driver
-              ' Get parameters from hub
-              mov     ptra, ptra              ' PTRA = @params
-              rdlong  pin, ptra[0]            ' Pin number
-              rdlong  period, ptra[1]         ' PWM period
-              rdlong  duty, ptra[2]           ' Duty cycle
-
-              ' Configure pin for output
-              drvl    pin
-
-              ' Get initial time
-              getct   time
-
+        rdlong  pwm_pin, ptra[0]            ' PTRA is @params
 .loop
-              ' Check if still running
-              rdlong  running, ptra[3]
-              tjz     running, #.stop
+        rdlong  running, ptra[3]
+        tjz     running, #.stop
 
-              ' Update parameters (can change while running)
-              rdlong  period, ptra[1]
-              rdlong  duty, ptra[2]
+        rdlong  period, ptra[1]             ' re-read, so changes take effect
+        rdlong  duty, ptra[2]
 
-              ' High portion
-              drvh    pin
-              addct1  time, duty
-              waitct1
+        drvh    pwm_pin                     ' high for the duty
+        waitx   duty
 
-              ' Low portion
-              drvl    pin
-              mov     temp, period
-              sub     temp, duty
-              addct1  time, temp
-              waitct1
+        drvl    pwm_pin                     ' low for the rest of the period
+        mov     low_time, period
+        sub     low_time, duty
+        waitx   low_time
 
-              jmp     #.loop
+        jmp     #.loop
 
 .stop
-              drvl    pin                     ' Ensure pin low
-              cogid   temp
-              cogstop temp
+        drvl    pwm_pin
+        cogid   low_time
+        cogstop low_time                    ' stop this cog
 
-              ' Variables
-pin           res     1
-period        res     1
-duty          res     1
-running       res     1
-time          res     1
-temp          res     1
+pwm_pin   res   1
+period    res   1
+duty      res   1
+running   res   1
+low_time  res   1
 ```
 
-**Key Characteristics:**
-- Spin2 methods provide easy-to-use API
-- PASM code handles timing-critical operations
-- Parameter block for Spin2-PASM communication
-- Can update parameters while running
+Key characteristics:
 
-### 9. PASM-Only Object
+- Callers use plain Spin2 methods.
+- The PASM cog does the timing. The hub reads of the parameter block add some clocks to every period, so the real frequency is a little under the one requested.
+- The parameter block is how the two sides talk. The PASM re-reads it every pass, so changes apply while it runs.
+- The cog registers are named `pwm_pin`, `period`, `duty` and the rest so they do not collide with `pin`, `frequency` and `percent` in the methods above them.
 
-Contains only DAT section with PASM code, loaded and called by parent.
+### 9. PASM-only object
+
+An object whose work is all PASM in a `DAT`, loaded by its parent with `COGINIT`. It is saved as `fast_crc.spin2`.
+
+A file whose only sections are `CON` and `DAT` is a **PASM program**, and PNut-TS will not let a parent use it in `OBJ`. It stops with `fast_crc.spin2 is a PASM file and cannot be used as a Spin2 object`. Any `PUB`, `PRI`, `VAR` or `OBJ` section makes the file an ordinary object. A parent also cannot reach a child's `DAT` label directly: `@crc_pasm.crc_calc` stops with `Expected an object constant, structure, or method`. So a PASM-only object carries one small method that hands out the address of its code.
 
 ```spin2
 '' ===========================================================================
-''  Fast CRC Calculator - PASM-only for speed
+''  Fast CRC Calculator - PASM only, for speed
 '' ===========================================================================
 
-DAT { PASM CRC calculator - called directly by parent }
+PUB code_address() : addr
+  '' The address of the PASM, for the parent's COGINIT
+
+  addr := @crc_calc
+
+DAT { PASM CRC calculator - the parent starts it with COGINIT }
 
               org     0
 
-' Entry point: PTRA = pointer to parameter block
+' Entry: PTRA points at the parameter block
 ' param[0] = data pointer
 ' param[1] = data length
 ' param[2] = result pointer (output)
 
 crc_calc
-              mov     ptrb, ptra              ' Save param pointer
+              mov     ptrb, ptra              ' keep the parameter pointer
 
-              rdlong  data_ptr, ptrb[0]       ' Get data pointer
-              rdlong  data_len, ptrb[1]       ' Get length
-              rdlong  result_ptr, ptrb[2]     ' Get result pointer
+              rdlong  data_ptr, ptrb[0]       ' data pointer
+              rdlong  data_len, ptrb[1]       ' length
+              rdlong  result_ptr, ptrb[2]     ' result pointer
 
-              mov     crc, #$FF               ' Initialize CRC
+              mov     crc, #$FF               ' initial CRC
 
 .byte_loop
-              tjz     data_len, #.done        ' Exit if no more bytes
+              tjz     data_len, #.done        ' no more bytes
 
-              rdbyte  byte_val, data_ptr      ' Read next byte
+              rdbyte  byte_val, data_ptr      ' next byte
               add     data_ptr, #1
               sub     data_len, #1
 
-              xor     crc, byte_val           ' XOR byte into CRC
+              xor     crc, byte_val           ' fold the byte into the CRC
 
-              ' Process 8 bits
+              ' process 8 bits
               rep     @.bit_end, #8
               shr     crc, #1         wc
-        if_c  xor     crc, #$8C               ' CRC-8 polynomial
+        if_c  xor     crc, #$8C               ' $8C is the reflected form of polynomial $31
 .bit_end
 
               jmp     #.byte_loop
 
 .done
-              wrlong  crc, result_ptr         ' Write result
+              wrlong  crc, result_ptr         ' write the result
 
               cogid   temp
-              cogstop temp                    ' Stop this COG
+              cogstop temp                    ' stop this cog
 
-' Variables
+' variables
 data_ptr      res     1
 data_len      res     1
 result_ptr    res     1
@@ -993,7 +1013,7 @@ byte_val      res     1
 temp          res     1
 ```
 
-**Parent object using PASM-only object:**
+The parent:
 
 ```spin2
 OBJ
@@ -1008,80 +1028,77 @@ PUB calculate_crc(data_ptr, length) : crc_value | cog
   params[1] := length
   params[2] := @result
 
-  cog := coginit(COGEXEC_NEW, @crc_pasm.crc_calc, @params)
+  cog := coginit(COGEXEC_NEW, crc_pasm.code_address(), @params)
   if cog >= 0
-    repeat while cogchk(cog)           ' Wait for completion
+    repeat while cogchk(cog)           ' wait for the cog to finish
     crc_value := result
   else
-    crc_value := -1                    ' Error
+    crc_value := -1                    ' no cog was free
 ```
 
-**Key Characteristics:**
-- No Spin2 methods, only DAT/PASM
-- Parent must use COGINIT to launch
-- Communication via parameter block
-- Maximum performance for compute-intensive tasks
+Key characteristics:
+
+- Its only Spin2 method is `code_address()`, and everything else is `DAT`.
+- The parent starts it with `COGINIT`, using the address the child hands out: `crc_pasm.code_address()`.
+- All communication goes through the parameter block.
+- It is the most direct way to run a compute-heavy loop at full speed.
 
 ## Data Sharing Patterns
 
-### Pointer Passing
+### Pointer passing
 
-Pass data by reference for large data or when modification is needed.
+Pass an address for large data, or when the callee has to change the caller's data.
 
 ```spin2
-PUB process_buffer(buf_ptr, length) | i, sum
-  '' Process buffer passed by pointer
+VAR
+  long local_buffer[2]
 
-  sum := 0
+PUB process_buffer(buf_ptr, length) : sum | i
+  '' Add up a buffer passed by pointer
+
   repeat i from 0 to length - 1
     sum += long[buf_ptr][i]
-  return sum
 
-PUB caller()
+PUB caller() : total
   local_buffer[0] := 10
   local_buffer[1] := 20
-  result := process_buffer(@local_buffer, 2)
+  total := process_buffer(@local_buffer, 2)
 ```
 
-### Shared DAT Singleton
-
-Use DAT for data that must be shared across object instances.
+### Shared DAT
 
 ```spin2
 DAT
-  shared_config   long  0              ' All instances share this
+  shared_config   long  0              ' every instance of the image shares this
 
 PUB set_config(value)
-  shared_config := value               ' All instances see change
+  shared_config := value               ' every instance sees the change
 
 PUB get_config() : value
   value := shared_config
 ```
 
-### Parameter Block Communication
+### Parameter block
 
-For COG-to-COG communication, use a shared memory block.
+For cog to cog communication, write the arguments first and the command last, then signal:
 
 ```spin2
 VAR
   long cmd_block[8]
+  long worker_cog
 
 PUB send_command(cmd, arg1, arg2)
   cmd_block[1] := arg1
   cmd_block[2] := arg2
-  cmd_block[0] := cmd                  ' Write command last (signal)
-  cogatn(1 << worker_cog)              ' Signal worker
+  cmd_block[0] := cmd                  ' the command goes last
+  cogatn(1 << worker_cog)              ' signal the worker
 
-' Worker reads:
-' repeat
-'   waitatn()
-'   cmd := long[block_ptr][0]
-'   arg1 := long[block_ptr][1]
+PRI worker_read(block_ptr) : cmd, arg1
+  cmd := long[block_ptr][0]
+  arg1 := long[block_ptr][1]
 ```
 
-### Lock-Protected Resources
-
-Use locks when multiple COGs access shared data.
+### Lock-protected resources
 
 ```spin2
 VAR
@@ -1102,19 +1119,22 @@ PUB safe_write(index, value)
   lockrel(data_lock)
 ```
 
-## Anti-Patterns
+## Common Mistakes
 
-### Missing Cleanup
+### No cleanup
+
+A `start()` that takes a cog or a lock needs a `stop()` that gives both back:
 
 ```spin2
-' WRONG: Resource leak
+VAR
+  long cog
+  long lock
+  long stack[100]
+
 PUB start()
-  cog := cogspin(...)
+  cog := cogspin(NEWCOG, worker(), @stack)
+  lock := locknew()
 
-PUB stop()
-  ' Forgot to stop COG!
-
-' CORRECT: Always clean up
 PUB stop()
   if cog >= 0
     cogstop(cog)
@@ -1122,19 +1142,26 @@ PUB stop()
   if lock >= 0
     lockret(lock)
     lock := -1
+
+PRI worker()
+  repeat
 ```
 
-### Oversized Public Interface
+### A public interface that shows the plumbing
+
+An object whose parent has to call `init()`, `setup_hardware()` and `start_interrupts()` in the right order exposes things it should hide:
 
 ```spin2
-' WRONG: Too many public methods expose implementation
 PUB init()
 PUB setup_hardware()
 PUB configure_registers()
 PUB start_interrupts()
 PUB internal_state()
+```
 
-' CORRECT: Minimal public interface
+Make the steps private and offer one call:
+
+```spin2
 PUB start() : ok
   setup_hardware()
   configure_registers()
@@ -1146,45 +1173,52 @@ PRI configure_registers()
 PRI start_interrupts()
 ```
 
-### VAR for Shared Data
+### VAR for data that should be shared
+
+`VAR` gives each instance its own copy. If every instance has to see one value, put it in `DAT`:
 
 ```spin2
-' WRONG: VAR is per-instance, not shared
 VAR
-  long shared_counter                  ' Each instance has own copy!
-
-' CORRECT: DAT for shared data
-DAT
-  shared_counter  long  0              ' Single copy for all instances
+  long shared_counter                  ' each instance has its own copy: not shared
 ```
 
-### Missing Error Handling
+```spin2
+DAT
+  shared_counter  long  0              ' one copy for the image
+```
+
+### Ignoring a failed start
 
 ```spin2
-' WRONG: Ignores failures
-PUB start()
-  cogspin(NEWCOG, worker(), @stack)    ' What if no COG available?
+VAR
+  long cog
+  long stack[100]
 
-' CORRECT: Handle errors
+PUB start_unchecked()
+  cogspin(NEWCOG, worker(), @stack)    ' what if no cog was free?
+
 PUB start() : ok
   cog := cogspin(NEWCOG, worker(), @stack)
-  if cog == -1
-    ok := FALSE
-  else
-    ok := TRUE
+  ok := (cog >= 0)                     ' a failed start is negative
+
+PRI worker()
+  repeat
 ```
 
-### Uncontrolled State Access
+### State changes with no checks
 
 ```spin2
-' WRONG: Anyone can corrupt state
+CON
+  STATE_IDLE    = 0
+  STATE_RUNNING = 1
+  STATE_ERROR   = 2
+
 VAR
   long state
 
-PUB set_state(s)
-  state := s                           ' No validation!
+PUB set_state_unchecked(s)
+  state := s                           ' any value gets in
 
-' CORRECT: Validate state transitions
 PUB set_state(new_state) : ok
   case new_state
     STATE_IDLE, STATE_RUNNING, STATE_ERROR:
@@ -1196,46 +1230,86 @@ PUB set_state(new_state) : ok
 
 ## Summary Tables
 
-### Object Archetypes
+### Archetypes
 
-| Archetype | Key Feature | Use Case |
-|-----------|-------------|----------|
-| Top-Level Application | `_clkfreq`, `main()` | Entry point |
-| Driver Object | start/stop lifecycle | Hardware abstraction |
-| Library Object | No state, pure functions | Utility functions |
-| Singleton | DAT for shared state | System-wide resources |
-| Configurable | Overridable constants | Compile-time variants |
-| Buffered I/O | Circular buffer | Producer-consumer |
-| State Machine | Explicit states/events | Protocol handling |
-| Dual-COG | Spin2 API + PASM | Performance + usability |
-| PASM-Only | DAT section only | Maximum performance |
+| Archetype | Key feature | Use |
+|-----------|-------------|-----|
+| Top-level application | clock constants, first `PUB` is the entry | the program you compile |
+| Driver | `start` and `stop`, a cog, buffers | hardware abstraction |
+| Library | no `VAR`, no state | utility functions |
+| Singleton | state in `DAT` | system-wide resources |
+| Configurable | constants overridden by the parent | compile-time variants |
+| Buffered I/O | circular buffer | producer and consumer |
+| State machine | named states and events | protocols |
+| Dual-cog | Spin2 API over a PASM cog | speed with a friendly API |
+| PASM-only | a `DAT` and nothing else | maximum speed |
 
-### Section Purposes
+### Sections
 
-| Section | Purpose | Instance Scope |
-|---------|---------|----------------|
-| CON | Constants, enums | N/A (compile-time) |
-| VAR | Instance variables | Per instance |
-| OBJ | Child objects | Per instance |
-| PUB | Public methods | Per instance |
-| PRI | Private methods | Per instance |
-| DAT | Shared data, PASM | Shared (all instances) |
+| Section | Purpose | Scope |
+|---------|---------|-------|
+| `CON` | constants, enumerations | compile time only |
+| `VAR` | variables | one set per instance |
+| `OBJ` | child objects | each declaration is an instance |
+| `PUB` | public methods | one copy of the code per image |
+| `PRI` | private methods | one copy of the code per image |
+| `DAT` | data and PASM | one copy per image |
 
-### Common Patterns
+### Patterns
 
-| Pattern | When to Use |
-|---------|-------------|
-| Pointer passing | Large data, modify in place |
-| Shared DAT | Singleton state, lookup tables |
-| Parameter block | COG communication |
-| Lock protection | Multi-COG shared access |
-| Constant override | Compile-time configuration |
-| Circular buffer | Streaming data, I/O buffering |
+| Pattern | Use |
+|---------|-----|
+| Pointer passing | large data, or changing the caller's data |
+| Shared `DAT` | singleton state, lookup tables |
+| Parameter block | cog to cog communication |
+| Lock protection | several cogs changing shared data |
+| Constant override | compile-time configuration |
+| Circular buffer | streaming data and I/O buffering |
 
-## Related Documentation
+## Error Messages
 
-- [Control-Flow-Usage-Guide.md](Control-Flow-Usage-Guide.md) - CASE for state machines
-- [Multi-Cog-Usage-Guide.md](Multi-Cog-Usage-Guide.md) - COG management, locks
-- [Error-Handling-Usage-Guide.md](Error-Handling-Usage-Guide.md) - ABORT patterns
-- [Clock-Configuration-Usage-Guide.md](Clock-Configuration-Usage-Guide.md) - Top-level clock setup
-- [Pin-Operations-Usage-Guide.md](Pin-Operations-Usage-Guide.md) - Driver hardware access
+| Text | Cause |
+|------|-------|
+| `Cannot find serial_driver.spin2` | an `OBJ` names a file that is not in the search path (the file name is the one you wrote, with `.spin2` added) |
+| `Expected an object constant, structure, or method` | a parent calling a `PRI` method of a child, reaching for a child's `DAT` label, or using any name the child does not have |
+| `Expected a unique parameter name (m220)` | a parameter named like a `CON` constant or `VAR` variable (`m221` for a `DAT` label) |
+| `Expected end of line (m280)` | `return value` in a method that declares no result |
+| `No PUB method or DAT block found` | an object with no `PUB` and no `DAT` |
+| `fast_crc.spin2 is a PASM file and cannot be used as a Spin2 object` | an `OBJ` names a file whose only sections are `CON` and `DAT` (the file name in the message is the file that was named) |
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

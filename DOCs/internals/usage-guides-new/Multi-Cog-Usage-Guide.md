@@ -1,28 +1,78 @@
-# Multi-Cog Usage Guide
+# PNut-TS - Multi-Cog Usage Guide
+A joint project between Chip Gracey and Stephen M Moraco.
+
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how a Spin2 program starts and stops cogs, runs several tasks inside one cog, shares data safely with locks, signals between cogs with the attention flag, and redirects `SEND` and `RECV`. Compiler behavior was checked against `src/classes/spinResolver.ts` and `src/classes/parseUtils.ts`, and every code block was compiled with PNut-TS. What the P2 does at run time comes from reading the Spin2 interpreter (`src/ext/Spin2_interpreter.spin2`) and, for the hardware instructions, from the P2KB entries for them. We have not run these examples on a P2, and the text says so where it matters.
+
+## Table of Contents
+
+On this Page:
+
+- [Overview](#overview) - what the language gives you
+- [Starting a Spin2 Method in a Cog](#starting-a-spin2-method-in-a-cog) - `COGSPIN`, parameters, stacks
+- [Starting PASM Code in a Cog](#starting-pasm-code-in-a-cog) - `COGINIT`, the mode values, `PTRA` and `PTRB`
+- [Stopping and Checking Cogs](#stopping-and-checking-cogs) - `COGSTOP`, `COGID`, `COGCHK`
+- [Tasks Inside One Cog](#tasks-inside-one-cog) - `TASKSPIN` and the task methods
+- [Locks](#locks) - `LOCKNEW`, `LOCKTRY`, `LOCKREL`, `LOCKRET`, `LOCKCHK`
+- [Attention Signals](#attention-signals) - `COGATN`, `POLLATN`, `WAITATN`
+- [SEND and RECV](#send-and-recv) - redirecting data to a method of your choosing
+- [Patterns](#patterns) - parameters, parameter blocks, command and status, shared data, ring buffer
+- [Common Mistakes](#common-mistakes) - what goes wrong and what to write instead
+- [Summary Tables](#summary-tables) - methods and mode values
+- [Error Messages](#error-messages) - the exact text
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Spin2 Object Patterns Guide](Spin2-Object-Patterns-Guide.md) - driver objects that own a cog
+- [Pin Operations Usage Guide](Pin-Operations-Usage-Guide.md) - pin control from several cogs
+- [Timing Operations Usage Guide](Timing-Operations-Usage-Guide.md) - timing coordination between cogs
+- [Porting Guide](../../../Porting.md) - what PNut-TS accepts that PNut does not
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ## Overview
 
-The Propeller 2 has eight independent processor cores (COGs) that can run simultaneously. Spin2 provides primitives for:
+The P2 has eight cogs, numbered 0 to 7. Each runs its own code on its own registers, and they share hub memory. The program starts in cog 0. The Spin2 methods below start and stop the others.
 
-- **COG Lifecycle** - Starting, stopping, and identifying COGs
-- **Synchronization** - Locks for coordinating shared resource access
-- **Signaling** - Attention mechanism for inter-COG notification
-- **Communication** - SEND/RECV mailbox for data exchange
+| Group | Methods |
+|-------|---------|
+| Cog lifecycle | `COGSPIN`, `COGINIT`, `COGSTOP`, `COGID`, `COGCHK` |
+| Tasks in one cog | `TASKSPIN`, `TASKNEXT`, `TASKSTOP`, `TASKHALT`, `TASKCONT`, `TASKCHK`, `TASKID` |
+| Locks | `LOCKNEW`, `LOCKTRY`, `LOCKREL`, `LOCKRET`, `LOCKCHK` |
+| Attention | `COGATN`, `POLLATN`, `WAITATN` |
+| Data redirect | `SEND`, `RECV` |
 
-Each COG has its own registers and can execute either PASM2 assembly or Spin2 code independently.
+Each one is written with its parentheses, even with no arguments: `cogid()`, `locknew()`. Without them the compiler stops with `Expected "("`.
 
-## Basic Usage
+## Starting a Spin2 Method in a Cog
 
-### Starting a Spin2 Method in a New COG
+`COGSPIN` runs a Spin2 method in another cog. Its form, with placeholder names that you replace:
+
+```text
+cog_id := COGSPIN(cog, method(parameters), stack_address)
+```
+
+| Part | Meaning |
+|------|---------|
+| `cog` | a cog number 0 to 7, or `NEWCOG` to take any free cog |
+| `method(parameters)` | the method to run, called as you would call it here, parentheses and all |
+| `stack_address` | the address of an array of longs that becomes the new cog's stack |
 
 ```spin2
 VAR
   long cog_id
-  long stack[100]            ' Stack space for new COG
+  long stack[100]              ' the new cog's stack
 
 PUB start()
   cog_id := cogspin(NEWCOG, worker_method(), @stack)
-  if cog_id == -1
+  if cog_id < 0
     handle_no_cog_available()
 
 PUB stop()
@@ -35,40 +85,9 @@ PRI worker_method()
     do_work()
 ```
 
-### Starting PASM Code in a New COG
+**The result.** `COGSPIN` gives back the number of the cog it started. When `NEWCOG` finds no free cog the result is negative: the interpreter takes the cog number that `COGINIT` reports and sets bit 31 when the start failed, so the value is not exactly -1. Test it with `< 0`. Used as a statement, the result is thrown away.
 
-```spin2
-VAR
-  long cog_id
-  long parameters[4]
-
-PUB start()
-  parameters[0] := pin_number
-  parameters[1] := baud_rate
-  cog_id := coginit(COGEXEC_NEW, @pasm_driver, @parameters)
-
-DAT
-              org     0
-pasm_driver   mov     ptra, ptra              ' PTRA points to parameters
-              rdlong  pin, ptra[0]
-              rdlong  baud, ptra[1]
-              ' ... PASM code continues
-```
-
-## COG Lifecycle
-
-### COGSPIN - Start Spin2 Method
-
-```spin2
-cog_id := COGSPIN(cog_number, method_call(), @stack)
-```
-
-**Parameters:**
-- `cog_number` - COG ID (0-7) or `NEWCOG` for automatic allocation
-- `method_call()` - Spin2 method to execute (with any parameters)
-- `@stack` - Address of stack array for the COG
-
-**Returns:** COG ID (0-7) if successful, -1 if no COG available
+**The parameters.** They are worked out in the starting cog and copied into the new stack before the cog starts, so they are safe to pass and cannot change under the worker.
 
 ```spin2
 VAR
@@ -76,121 +95,152 @@ VAR
   long cog
 
 PUB start_worker(param1, param2)
-  ' Start method with parameters in next available COG
   cog := cogspin(NEWCOG, process_data(param1, param2), @worker_stack)
 
-PUB start_specific_cog()
-  ' Start in specific COG (COG 3)
-  cog := cogspin(3, worker_task(), @worker_stack)
+PUB start_in_cog_3()
+  cog := cogspin(3, worker_task(), @worker_stack)    ' cog 3 specifically
 
-PRI process_data(a, b)
-  ' This runs in the new COG
+PRI process_data(a, b) | sum
   repeat
-    result := a + b
-    ' ...
+    sum := a + b
+
+PRI worker_task()
+  repeat
 ```
 
-### COGINIT - Start PASM Code
+**The stack.** The array holds everything the new cog's Spin2 needs: a six-long start-up frame first (the interpreter writes `pbase`, `vbase`, `dbase`, the SEND and RECV pointers and a return address there), then the parameters, then the locals and call frames of every method that cog calls. We found no stack-bounds check in the interpreter, so an array that is too small is overrun silently. Size it for the deepest call chain the worker makes and test with room to spare.
 
-```spin2
-cog_id := COGINIT(mode, @pasm_code, @parameters)
+**When the method returns.** The cog stops itself. The interpreter points the method's return at its `task_return` code, which stops the cog when no other task is left.
+
+## Starting PASM Code in a Cog
+
+`COGINIT` starts PASM2 code, in a new cog or in a named one:
+
+```text
+cog_id := COGINIT(mode + cog, code_address, parameter_address)
 ```
 
-**Parameters:**
-- `mode` - Execution mode (see table below)
-- `@pasm_code` - Address of PASM code to execute
-- `@parameters` - Parameter block address (passed via PTRA register)
+The first argument is a mode value, and for a named cog you add the cog number to it. The mode symbols are constants in the language:
 
-**Execution Modes:**
+| Symbol | Value | Starts |
+|--------|-------|--------|
+| `COGEXEC` | `%00_0000` | cog number you add, code loaded into cog RAM from hub |
+| `HUBEXEC` | `%10_0000` | cog number you add, nothing loaded, execution begins at the hub address |
+| `COGEXEC_NEW` | `%01_0000` | any free cog, code loaded into cog RAM |
+| `HUBEXEC_NEW` | `%11_0000` | any free cog, execution begins at the hub address |
+| `COGEXEC_NEW_PAIR` | `%01_0001` | a free pair of cogs (they can share LUT memory), code loaded |
+| `HUBEXEC_NEW_PAIR` | `%11_0001` | a free pair of cogs, execution begins at the hub address |
+| `NEWCOG` | `%01_0000` | the same value as `COGEXEC_NEW`, the name `COGSPIN` uses |
 
-| Mode | Value | Description |
-|------|-------|-------------|
-| `COGEXEC` | %000000 | Execute in current COG (replaces Spin2) |
-| `HUBEXEC` | %100000 | Execute from HUB in current COG |
-| `COGEXEC_NEW` | %010000 | Start new COG, load code to COG RAM |
-| `HUBEXEC_NEW` | %110000 | Start new COG, execute from HUB RAM |
-| `COGEXEC_NEW_PAIR` | %010001 | Start pair of adjacent COGs |
-| `HUBEXEC_NEW_PAIR` | %110001 | Start COG pair from HUB RAM |
+**NOTE:** *`COGEXEC` by itself is cog 0, loaded from hub. It is not "the current cog". Write `COGEXEC + cogid()` to restart the cog you are running in. The mode meanings come from the P2KB COGINIT entry and the symbol values from `src/classes/parseUtils.ts`.*
+
+The second argument is the code address. It reaches the new cog in `PTRB`. The third is a parameter address, and it reaches the cog in `PTRA`: the interpreter issues `SETQ` with it just before the `COGINIT` instruction. The result is the cog number, or a negative value when no cog was free.
 
 ```spin2
 VAR
-  long pasm_cog
   long params[3]
 
-PUB start_pasm_driver(pin, freq)
+PUB start_blinker(pin, hz) : id
   params[0] := pin
-  params[1] := freq
-  params[2] := @shared_buffer
-  pasm_cog := coginit(COGEXEC_NEW, @driver_code, @params)
+  params[1] := clkfreq / hz / 2        ' half a period in clock ticks
+  params[2] := 0
+  id := coginit(COGEXEC_NEW, @blinker, @params)
 
 DAT
-              org     0
-driver_code
-              mov     ptra, ptra        ' Preserve PTRA (parameter block address)
-              rdlong  pin_num, ptra[0]  ' Read parameters
-              rdlong  frequency, ptra[1]
-              rdlong  buffer_ptr, ptra[2]
-              ' ... driver implementation
+        org     0
+blinker
+        rdlong  led_pin, ptra[0]       ' PTRA is @params
+        rdlong  half_ticks, ptra[1]
+.loop   drvnot  led_pin
+        waitx   half_ticks
+        jmp     #.loop
+
+led_pin     res 1
+half_ticks  res 1
 ```
 
-### COGSTOP - Stop a COG
+Names in the `DAT` share a namespace with the method's parameters, locals and the object's constants and variables. The cog registers above are called `led_pin` and `half_ticks` because the method's parameter is `pin`. A `DAT` label spelled `pin` stops the compile with `Expected a unique parameter name (m221)`, and a clash with a `CON` or `VAR` name gives `m220`.
 
-```spin2
-COGSTOP(cog_id)
-```
+## Stopping and Checking Cogs
 
-Stops the specified COG immediately. The COG becomes available for reuse.
+| Method | Does | Result |
+|--------|------|--------|
+| `COGSTOP(cog)` | stops that cog and frees it for reuse | none |
+| `COGID()` | the number of the cog running this code | 0 to 7 |
+| `COGCHK(cog)` | is that cog running? | -1 if it is, 0 if not |
 
 ```spin2
 PUB stop_all_workers() | i
-  repeat i from 1 to 7       ' Don't stop COG 0 (main program)
+  repeat i from 1 to 7         ' leave cog 0, which runs the main program
     cogstop(i)
-```
 
-### COGID - Get Current COG ID
-
-```spin2
-my_cog := COGID()
-```
-
-Returns the ID (0-7) of the COG executing this code.
-
-```spin2
 PUB identify()
-  debug("Running on COG ", udec(cogid()))
-```
+  debug("Running on cog ", udec(cogid()))
 
-### COGCHK - Check if COG is Running
-
-```spin2
-running := COGCHK(cog_id)
-```
-
-Returns non-zero if the specified COG is running, zero if stopped.
-
-```spin2
 PUB wait_for_cog_to_finish(cog)
   repeat while cogchk(cog)
     waitms(1)
 ```
 
-## Task Management
+`cogstop(cogid())` stops the cog that calls it. Locks held by a cog that stops are released (P2KB, the `LOCKREL` entry).
 
-### TASKSPIN - Cooperative Multitasking
+## Tasks Inside One Cog
 
-TASKSPIN enables multiple tasks within a single COG, using cooperative multitasking.
+A task is a second or third Spin2 method sharing one cog. Tasks never run at the same time. One runs until it asks to switch, and then another takes over. The task statements need `{Spin2_v47}` or later.
 
-```spin2
-cog := TASKSPIN(task_id, method_call(), @stack)
+```text
+task := TASKSPIN(task_number, method(parameters), stack_address)
 ```
 
-Unlike COGSPIN which uses separate COGs, TASKSPIN shares one COG among multiple tasks that voluntarily yield control.
+`task_number` is 0 to 31, or `NEWTASK` to take a free one. As a value, `TASKSPIN` gives the task number it used, or -1 when all 32 are in use. Two things come from the interpreter source (`taskspin_`):
 
-## Synchronization with Locks
+- The new task **starts running immediately**. The interpreter saves the caller's context and launches the new method, and the caller continues when the task calls `TASKNEXT()`.
+- A task switch happens in `TASKNEXT()`, when a task stops or halts itself, and when `TASKSPIN` launches a task. Nothing else in the interpreter switches tasks, so a task that never calls `TASKNEXT()` keeps the cog to itself.
 
-The P2 provides 16 hardware locks (0-15) for coordinating access to shared resources between COGs.
+```spin2
+{Spin2_v47}
+VAR
+  long task_stack[50]
 
-### Lock Lifecycle
+PUB run_two_tasks() | t, i
+  t := taskspin(NEWTASK, ticker(5), @task_stack)    ' runs until its first tasknext()
+  if t < 0
+    return                                          ' all 32 tasks in use
+  repeat i from 1 to 5
+    do_main_work()
+    tasknext()                                      ' let the ticker run
+  taskstop(t)
+
+PRI ticker(count)
+  repeat count
+    do_tick()
+    tasknext()
+```
+
+| Method | Does |
+|--------|------|
+| `TASKNEXT()` | switch to the next task that is enabled and not halted |
+| `TASKSTOP(task)` | end that task |
+| `TASKHALT(task)` | pause that task |
+| `TASKCONT(task)` | resume a halted task |
+| `TASKCHK(task)` | 0 if the task is not running, 1 if it is, 2 if it is halted |
+| `TASKID()` | the number of the calling task |
+
+`THISTASK` (also -1, like `NEWTASK`) means the calling task in `TASKSTOP`, `TASKHALT`, `TASKCONT` and `TASKCHK`.
+
+## Locks
+
+The P2 has 16 hardware locks, numbered 0 to 15, that cogs use to take turns at a shared resource. A lock is taken with `LOCKTRY`, which never waits. If it is not yours, you try again.
+
+| Method | Does | Result |
+|--------|------|--------|
+| `LOCKNEW()` | allocate a lock | its number 0 to 15, or negative when none is free |
+| `LOCKRET(lock)` | give the lock back to the pool | none |
+| `LOCKTRY(lock)` | take the lock if it is free | -1 if you took it, 0 if not |
+| `LOCKREL(lock)` | release a lock you hold | none |
+| `LOCKCHK(lock)` | read the lock's state | bit 31 set if taken, low bits the owner cog |
+
+`LOCKNEW` reports failure the same way `COGSPIN` does, so test `< 0`.
 
 ```spin2
 VAR
@@ -198,140 +248,40 @@ VAR
 
 PUB init_shared_resource()
   lock_id := locknew()
-  if lock_id == -1
+  if lock_id < 0
     handle_no_locks()
+
+PUB access_shared_resource()
+  repeat until locktry(lock_id)
+    waitms(1)                  ' do other work here if you have any
+  modify_shared_data()         ' critical section
+  lockrel(lock_id)
 
 PUB cleanup()
   lockret(lock_id)
 ```
 
-### LOCKNEW - Allocate a Lock
+Nothing queues and nothing is blocked. `LOCKRET` returns the lock to the pool and does not wake anyone. Per the P2KB `LOCKREL` entry only the cog that took a lock can release it, so take and release in the same cog.
+
+**LOCKCHK is not a harmless peek in every case.** The interpreter builds `LOCKCHK` on the `LOCKREL` instruction with the `WC` effect (`lockchk_` in the interpreter), and the P2KB `LOCKREL` entry says that when the cog running it holds the lock, the lock is released. We have not run `LOCKCHK` on hardware. Until we have, do not call it from the cog that owns the lock and expect the lock to stay taken.
+
+## Attention Signals
+
+Each cog has one attention flag. `COGATN` sets the flag of every cog named in a bit mask, and the target reads it with `POLLATN` or waits for it with `WAITATN`. The flag carries no data, and it is a flag and not a count: two `COGATN` calls before the target looks are seen as one.
+
+| Method | Does | Result |
+|--------|------|--------|
+| `COGATN(mask)` | set the flag of each cog whose bit is set: bit 0 is cog 0 ... bit 7 is cog 7 | none |
+| `POLLATN()` | read this cog's flag and clear it | -1 if it was set, 0 if not |
+| `WAITATN()` | wait until the flag is set, then clear it | none |
 
 ```spin2
-lock_id := LOCKNEW()
-```
-
-Returns lock ID (0-15) if available, -1 if all 16 locks are in use.
-
-### LOCKRET - Return a Lock
-
-```spin2
-LOCKRET(lock_id)
-```
-
-Returns the lock to the pool for reuse. Any COG waiting on this lock will be unblocked.
-
-### LOCKTRY - Try to Acquire Lock
-
-```spin2
-acquired := LOCKTRY(lock_id)
-```
-
-Attempts to acquire the lock:
-- Returns non-zero (TRUE) if lock acquired
-- Returns zero (FALSE) if lock held by another COG
-
-**Non-blocking** - returns immediately whether successful or not.
-
-```spin2
-PUB access_shared_resource()
-  repeat until locktry(lock_id)
-    ' Optionally do other work while waiting
-    waitms(1)
-
-  ' Critical section - exclusive access
-  modify_shared_data()
-
-  lockrel(lock_id)
-```
-
-### LOCKREL - Release Lock
-
-```spin2
-LOCKREL(lock_id)
-```
-
-Releases the lock, allowing other COGs to acquire it.
-
-### LOCKCHK - Check Lock Status
-
-```spin2
-owned := LOCKCHK(lock_id)
-```
-
-Returns non-zero if lock is currently owned, zero if available.
-
-### Lock Usage Pattern
-
-```spin2
-CON
-  NO_LOCK = -1
-
-VAR
-  long shared_counter
-  long counter_lock
-
-PUB init()
-  counter_lock := locknew()
-  shared_counter := 0
-
-PUB increment_counter() | acquired
-  ' Spin until lock acquired
-  repeat until locktry(counter_lock)
-
-  ' Critical section
-  shared_counter++
-
-  ' Release lock
-  lockrel(counter_lock)
-
-PUB get_counter() : value
-  repeat until locktry(counter_lock)
-  value := shared_counter
-  lockrel(counter_lock)
-
-PUB cleanup()
-  if counter_lock <> NO_LOCK
-    lockret(counter_lock)
-    counter_lock := NO_LOCK
-```
-
-## Inter-COG Signaling
-
-The attention (ATN) mechanism provides lightweight signaling between COGs without data transfer.
-
-### COGATN - Send Attention Signal
-
-```spin2
-COGATN(cog_mask)
-```
-
-Sends attention signal to COGs specified by bitmask:
-- Bit 0 = COG 0
-- Bit 1 = COG 1
-- ...
-- Bit 7 = COG 7
-
-```spin2
-PUB signal_cog(cog_id)
-  cogatn(1 << cog_id)        ' Signal specific COG
+PUB signal_cog(cog)
+  cogatn(1 << cog)             ' one cog
 
 PUB signal_all_workers()
-  cogatn(%11111110)          ' Signal COGs 1-7 (not COG 0)
-```
+  cogatn(%1111_1110)           ' cogs 1 to 7
 
-### POLLATN - Poll for Attention
-
-```spin2
-pending := POLLATN()
-```
-
-Checks for pending attention signal:
-- Returns non-zero if attention signal received
-- Returns zero if no signal pending
-- **Clears** the signal after reading
-
-```spin2
 PRI worker_loop()
   repeat
     if pollatn()
@@ -340,25 +290,15 @@ PRI worker_loop()
       do_normal_work()
 ```
 
-### WAITATN - Wait for Attention
+`WAITATN` is not a low-power sleep. The interpreter implements it as a loop on `POLLATN` (`waitatn_`), so the cog stays busy while it waits. Use it when the method has nothing else to do, and `POLLATN` when it does.
 
 ```spin2
-WAITATN()
-```
+CON
+  CMD_IDLE = 0
+  CMD_START = 1
+  CMD_STOP = 2
+  CMD_EXIT = 3
 
-Blocks until attention signal received. More power-efficient than polling.
-
-```spin2
-PRI wait_for_command()
-  repeat
-    waitatn()                ' Sleep until signaled
-    process_command()
-```
-
-### ATN Signaling Pattern
-
-```spin2
-' Main COG (coordinator)
 VAR
   long worker_cog
   long command
@@ -369,146 +309,121 @@ PUB start()
   worker_cog := cogspin(NEWCOG, worker_task(), @worker_stack)
 
 PUB send_command(cmd)
-  command := cmd
-  cogatn(1 << worker_cog)    ' Signal worker
+  command := cmd               ' write the data first
+  cogatn(1 << worker_cog)      ' then signal
 
-' Worker COG
 PRI worker_task()
   repeat
-    waitatn()                ' Wait for signal
+    waitatn()
     case command
       CMD_START: do_start()
       CMD_STOP:  do_stop()
       CMD_EXIT:  return
 ```
 
-## Mailbox Communication
+The flag stays set until the worker polls it, so a signal sent before the worker reaches `waitatn()` is not lost. Write the data before you signal. When `worker_task()` returns, its cog stops.
 
-SEND and RECV provide a simple mailbox mechanism for data exchange. These are typically used with a custom send method pointer.
+## SEND and RECV
 
-### SEND - Send Data
-
-```spin2
-SEND(value)
-SEND(byte1, byte2, byte3, ...)
-```
-
-Sends one or more values through the configured send mechanism.
-
-### RECV - Receive Data
-
-```spin2
-value := RECV()
-```
-
-Receives a value from the configured receive mechanism.
-
-### Mailbox Setup
-
-```spin2
-PUB setup_mailbox()
-  SEND := @my_send_method
-  RECV := @my_recv_method
-
-PRI my_send_method(value)
-  ' Custom send implementation
-  shared_mailbox := value
-  cogatn(worker_mask)
-
-PRI my_recv_method() : value
-  ' Custom receive implementation
-  waitatn()
-  value := shared_mailbox
-```
-
-## COG Parameter Block Pattern
-
-When starting COGs, use parameter blocks to pass configuration data.
-
-### Spin2 COG with Configuration
+`SEND` and `RECV` are not a mailbox. Each cog has two method pointers, set with `SEND := @method` and `RECV := @method`. After that, `SEND(value)` calls your send method with the value, and `RECV()` calls your receive method and returns what it returns. It is how code that only says `SEND(...)` is pointed at a serial driver, a buffer, or a debug console.
 
 ```spin2
 VAR
-  long config[4]
+  byte out_buf[64]
+  long out_len
+
+PUB capture_demo() | c
+  send := @capture             ' from here on SEND(x) calls capture(x), in this cog
+  send("O", "K", 13)           ' three calls
+  send(65 + 1)                 ' a computed value
+  recv := @next_char
+  c := recv()                  ' calls next_char() and gives back its result
+
+PRI capture(ch)
+  if out_len < 64
+    out_buf[out_len++] := ch
+
+PRI next_char() : ch
+  ch := 0
+```
+
+Rules the compiler and interpreter enforce:
+
+- `SEND` is an instruction only, and `RECV` is a term only. `\SEND(1)` stops with `SEND() can be used only as an instruction and \SEND() is not allowed`, and `RECV()` as a statement stops with `RECV() can be used only as a term and \RECV() is not allowed`.
+- `SEND()` with nothing inside stops with `Expected SEND data (m140)`.
+- `SEND(a, b, c)` calls the send method once per value. Two or more constants from 0 to 255 in a row are stored as one byte list.
+- If the pointer is not set, `SEND` does nothing and `RECV()` gives 0.
+- The pointers belong to one cog. A cog started with `COGSPIN` begins with both cleared, so set them again in the new cog.
+
+## Patterns
+
+### Hand a worker its configuration
+
+For a few values, pass them as parameters. They are copied onto the worker's stack when it starts:
+
+```spin2
+VAR
   long worker_stack[200]
   long worker_cog
 
 PUB start_worker(pin, rate, buffer_ptr, buffer_size)
-  ' Pack configuration into first elements of stack
-  ' Worker method will read these on startup
-  config[0] := pin
-  config[1] := rate
-  config[2] := buffer_ptr
-  config[3] := buffer_size
-
-  worker_cog := cogspin(NEWCOG, worker_init(@config), @worker_stack)
-
-PRI worker_init(cfg_ptr) | pin, rate, buf, size
-  ' Unpack configuration
-  pin := long[cfg_ptr][0]
-  rate := long[cfg_ptr][1]
-  buf := long[cfg_ptr][2]
-  size := long[cfg_ptr][3]
-
-  ' Now run main loop with configuration
-  worker_loop(pin, rate, buf, size)
+  worker_cog := cogspin(NEWCOG, worker_loop(pin, rate, buffer_ptr, buffer_size), @worker_stack)
 
 PRI worker_loop(pin, rate, buf_ptr, buf_size)
   repeat
-    ' ... use configuration
+    use_configuration(pin, rate, buf_ptr, buf_size)
 ```
 
-### PASM COG with Parameter Block
+### A parameter block for a PASM cog
+
+For data the cog reads or changes while it runs, pass the address of a block of longs. The PASM sees it in `PTRA`.
 
 ```spin2
 VAR
   long pasm_params[4]
   long pasm_cog
+  byte rx_buffer[64]
 
-PUB start_driver(tx_pin, rx_pin, baud)
-  pasm_params[0] := tx_pin
-  pasm_params[1] := rx_pin
-  pasm_params[2] := baud
+PUB start_driver(tx, rx, baud_rate)
+  pasm_params[0] := tx
+  pasm_params[1] := rx
+  pasm_params[2] := baud_rate
   pasm_params[3] := @rx_buffer
-
   pasm_cog := coginit(COGEXEC_NEW, @uart_driver, @pasm_params)
 
 DAT
-              org     0
+        org     0
 uart_driver
-              ' PTRA contains address of pasm_params
-              rdlong  tx_pin, ptra[0]
-              rdlong  rx_pin, ptra[1]
-              rdlong  baud_rate, ptra[2]
-              rdlong  buffer_addr, ptra[3]
+        rdlong  tx_pin, ptra[0]        ' PTRA holds @pasm_params
+        rdlong  rx_pin, ptra[1]
+        rdlong  baud_div, ptra[2]
+        rdlong  buffer_addr, ptra[3]
+        ' ... driver code using these values
 
-              ' ... driver code using these parameters
+tx_pin       res 1
+rx_pin       res 1
+baud_div     res 1
+buffer_addr  res 1
 ```
 
-### Command/Status Block Pattern
-
-For ongoing communication between COGs:
+### A command and status block
 
 ```spin2
 CON
-  ' Command block offsets
-  CMD_COMMAND  = 0
-  CMD_PARAM1   = 1
-  CMD_PARAM2   = 2
-  CMD_STATUS   = 3
-  CMD_RESULT   = 4
+  CMD_COMMAND = 0
+  CMD_PARAM1  = 1
+  CMD_PARAM2  = 2
+  CMD_STATUS  = 3
+  CMD_RESULT  = 4
 
-  ' Commands
-  CMD_IDLE     = 0
-  CMD_START    = 1
-  CMD_STOP     = 2
-  CMD_READ     = 3
+  CMD_IDLE    = 0
+  CMD_START   = 1
+  CMD_STOP    = 2
+  CMD_READ    = 3
 
-  ' Status values
-  STAT_IDLE    = 0
-  STAT_BUSY    = 1
-  STAT_DONE    = 2
-  STAT_ERROR   = 3
+  STAT_IDLE   = 0
+  STAT_BUSY   = 1
+  STAT_DONE   = 2
 
 VAR
   long cmd_block[5]
@@ -521,93 +436,34 @@ PUB start()
   worker_cog := cogspin(NEWCOG, worker_main(@cmd_block), @worker_stack)
 
 PUB send_command(cmd, p1, p2) : result
-  ' Wait for worker to be idle
-  repeat while cmd_block[CMD_STATUS] == STAT_BUSY
+  repeat while cmd_block[CMD_STATUS] == STAT_BUSY    ' wait for the worker to be free
 
-  ' Set up command
   cmd_block[CMD_PARAM1] := p1
   cmd_block[CMD_PARAM2] := p2
   cmd_block[CMD_STATUS] := STAT_BUSY
   cmd_block[CMD_COMMAND] := cmd
-
-  ' Signal worker
   cogatn(1 << worker_cog)
 
-  ' Wait for completion
-  repeat while cmd_block[CMD_STATUS] == STAT_BUSY
-
+  repeat while cmd_block[CMD_STATUS] == STAT_BUSY    ' wait for completion
   result := cmd_block[CMD_RESULT]
 
 PRI worker_main(block_ptr) | cmd
   repeat
     waitatn()
-
     cmd := long[block_ptr][CMD_COMMAND]
     case cmd
       CMD_START:
         do_start(long[block_ptr][CMD_PARAM1])
         long[block_ptr][CMD_STATUS] := STAT_DONE
-
       CMD_READ:
         long[block_ptr][CMD_RESULT] := do_read()
         long[block_ptr][CMD_STATUS] := STAT_DONE
-
       CMD_STOP:
         long[block_ptr][CMD_STATUS] := STAT_IDLE
         return
 ```
 
-## Patterns
-
-### Driver Object Pattern
-
-```spin2
-' serial_driver.spin2
-CON
-  NO_COG = -1
-
-VAR
-  long cog_id
-  long rx_head, rx_tail
-  long tx_head, tx_tail
-  byte rx_buffer[256]
-  byte tx_buffer[256]
-  long stack[100]
-
-PUB start(rx_pin, tx_pin, baud) : ok
-  stop()                     ' Stop if already running
-
-  ' Initialize state
-  rx_head := rx_tail := 0
-  tx_head := tx_tail := 0
-
-  ' Start driver COG
-  cog_id := cogspin(NEWCOG, driver_loop(rx_pin, tx_pin, baud), @stack)
-  ok := (cog_id >= 0)
-
-PUB stop()
-  if cog_id >= 0
-    cogstop(cog_id)
-    cog_id := NO_COG
-
-PUB tx(char)
-  ' Add to TX buffer (with flow control)
-  repeat while ((tx_tail + 1) & $FF) == tx_head
-  tx_buffer[tx_tail] := char
-  tx_tail := (tx_tail + 1) & $FF
-
-PUB rx() : char
-  repeat while rx_head == rx_tail
-  char := rx_buffer[rx_head]
-  rx_head := (rx_head + 1) & $FF
-
-PRI driver_loop(rxp, txp, baud)
-  ' Configure pins and run TX/RX loop
-  repeat
-    ' ... handle TX/RX
-```
-
-### Lock-Protected Shared Data
+### Lock-protected shared data
 
 ```spin2
 VAR
@@ -634,7 +490,9 @@ PUB atomic_increment(index) : old_value
   lockrel(data_lock)
 ```
 
-### Producer-Consumer with Circular Buffer
+### Ring buffer with one producer and one consumer
+
+Each index has exactly one writer, so the two cogs need no lock. The buffer size has to be a power of two for the mask to work.
 
 ```spin2
 CON
@@ -655,57 +513,39 @@ PUB start()
 PRI producer() | item
   repeat
     item := generate_item()
-
-    ' Wait for space in buffer
-    repeat while ((head + 1) & BUFFER_MASK) == tail
-
+    repeat while ((head + 1) & BUFFER_MASK) == tail   ' wait for space
     buffer[head] := item
     head := (head + 1) & BUFFER_MASK
 
 PRI consumer() | item
   repeat
-    ' Wait for item in buffer
-    repeat while head == tail
-
+    repeat while head == tail                         ' wait for an item
     item := buffer[tail]
     tail := (tail + 1) & BUFFER_MASK
-
     process_item(item)
 ```
 
-## Anti-Patterns
+## Common Mistakes
 
-### Missing Stack Space
+### Too small a stack
 
 ```spin2
-' WRONG: Insufficient stack
 VAR
-  long tiny_stack[10]        ' Too small!
-
-PUB start()
-  cogspin(NEWCOG, complex_method(), @tiny_stack)  ' Stack overflow!
-
-' CORRECT: Adequate stack
-VAR
-  long adequate_stack[200]   ' Size based on method needs
+  long tiny_stack[10]          ' too small for anything that calls other methods
+  long adequate_stack[200]     ' size it for the deepest chain the worker runs
 
 PUB start()
   cogspin(NEWCOG, complex_method(), @adequate_stack)
 ```
 
-### Forgetting to Track COG ID
+### Throwing away the cog number
+
+Without it you cannot stop the cog later. Keep it in a variable:
 
 ```spin2
-' WRONG: Can't stop the COG later
-PUB start()
-  cogspin(NEWCOG, worker(), @stack)  ' COG ID discarded!
-
-PUB stop()
-  ' Can't stop - don't know which COG!
-
-' CORRECT: Track COG ID
 VAR
   long worker_cog
+  long stack[100]
 
 PUB start()
   worker_cog := cogspin(NEWCOG, worker(), @stack)
@@ -714,24 +554,16 @@ PUB stop()
   if worker_cog >= 0
     cogstop(worker_cog)
     worker_cog := -1
+
+PRI worker()
+  repeat
 ```
 
-### Race Condition - Missing Lock
+### Shared data with no lock
+
+Two cogs doing `counter++` on the same long can both read the old value and both write the new one, losing an increment. Take a lock around the read-modify-write:
 
 ```spin2
-' WRONG: Unprotected shared access
-VAR
-  long counter
-
-PRI worker1()
-  repeat
-    counter++              ' Race condition!
-
-PRI worker2()
-  repeat
-    counter++              ' Both COGs modify simultaneously
-
-' CORRECT: Lock-protected access
 VAR
   long counter
   long counter_lock
@@ -746,111 +578,128 @@ PRI worker1()
     lockrel(counter_lock)
 ```
 
-### Deadlock - Lock Ordering
+### Taking two locks in different orders
+
+If one cog takes A and then B while another takes B and then A, each can end up waiting for the other forever. Take locks in one agreed order everywhere:
 
 ```spin2
-' WRONG: Potential deadlock
+VAR
+  long lock_a, lock_b
+
+PUB init()
+  lock_a := locknew()
+  lock_b := locknew()
+
 PRI cog1()
-  repeat until locktry(lock_a)
-  repeat until locktry(lock_b)    ' COG2 may hold lock_b waiting for lock_a
-  ' ...
+  repeat until locktry(lock_a)         ' always A first
+  repeat until locktry(lock_b)
+  update_both()
   lockrel(lock_b)
   lockrel(lock_a)
 
 PRI cog2()
+  repeat until locktry(lock_a)         ' the same order as cog1
   repeat until locktry(lock_b)
-  repeat until locktry(lock_a)    ' Deadlock!
-  ' ...
-
-' CORRECT: Consistent lock ordering
-PRI cog1()
-  repeat until locktry(lock_a)    ' Always acquire A first
-  repeat until locktry(lock_b)
-  ' ...
+  update_both()
   lockrel(lock_b)
   lockrel(lock_a)
-
-PRI cog2()
-  repeat until locktry(lock_a)    ' Same order as cog1
-  repeat until locktry(lock_b)
-  ' ...
 ```
 
-### Not Returning Locks
+### Forgetting to return a lock
+
+The P2 has 16. Return each one you allocate:
 
 ```spin2
-' WRONG: Lock leak
+VAR
+  long my_lock
+
 PUB start()
   my_lock := locknew()
 
-PUB stop()
-  ' Forgot to return lock - now unavailable!
-
-' CORRECT: Always return locks
 PUB stop()
   if my_lock >= 0
     lockret(my_lock)
     my_lock := -1
 ```
 
-### Polling Instead of Waiting
+### Assuming WAITATN saves power
 
-```spin2
-' WRONG: Wastes power busy-polling
-PRI worker()
-  repeat
-    if pollatn()
-      process_command()
-    ' Constantly checking - inefficient
-
-' BETTER: Use WAITATN when appropriate
-PRI worker()
-  repeat
-    waitatn()              ' COG sleeps until signaled
-    process_command()
-```
+`WAITATN()` loops in the interpreter. If the method has other work, use `POLLATN()` and do it between checks, as in `worker_loop` above.
 
 ## Summary Tables
 
-### COG Lifecycle
+### Cog lifecycle
 
-| Function | Parameters | Returns | Description |
-|----------|------------|---------|-------------|
-| `COGSPIN` | cog, method(), @stack | COG ID or -1 | Start Spin2 method |
-| `COGINIT` | mode, @code, @params | COG ID | Start PASM code |
-| `COGSTOP` | cog_id | - | Stop a COG |
-| `COGID` | - | COG ID (0-7) | Get current COG |
-| `COGCHK` | cog_id | 0 or non-zero | Check if running |
+| Method | Parameters | Result |
+|--------|------------|--------|
+| `COGSPIN` | cog, method(), stack address | cog number, negative on failure |
+| `COGINIT` | mode + cog, code address, parameter address | cog number, negative on failure |
+| `COGSTOP` | cog | none |
+| `COGID` | none | 0 to 7 |
+| `COGCHK` | cog | -1 if running, 0 if not |
 
-### Lock Functions
+### Locks
 
-| Function | Parameters | Returns | Description |
-|----------|------------|---------|-------------|
-| `LOCKNEW` | - | Lock ID (0-15) or -1 | Allocate lock |
-| `LOCKRET` | lock_id | - | Return lock |
-| `LOCKTRY` | lock_id | 0 or non-zero | Try to acquire |
-| `LOCKREL` | lock_id | - | Release lock |
-| `LOCKCHK` | lock_id | 0 or non-zero | Check if owned |
+| Method | Parameters | Result |
+|--------|------------|--------|
+| `LOCKNEW` | none | 0 to 15, negative when none is free |
+| `LOCKRET` | lock | none |
+| `LOCKTRY` | lock | -1 if taken, 0 if not |
+| `LOCKREL` | lock | none |
+| `LOCKCHK` | lock | bit 31 if taken, low bits the owner cog |
 
-### Signaling Functions
+### Attention
 
-| Function | Parameters | Returns | Description |
-|----------|------------|---------|-------------|
-| `COGATN` | cog_mask | - | Send attention |
-| `POLLATN` | - | 0 or non-zero | Poll for attention |
-| `WAITATN` | - | - | Wait for attention |
+| Method | Parameters | Result |
+|--------|------------|--------|
+| `COGATN` | cog mask | none |
+| `POLLATN` | none | -1 if set, 0 if not; clears the flag |
+| `WAITATN` | none | none; waits for the flag |
 
-### COGINIT Modes
+## Error Messages
 
-| Mode | Binary | Description |
-|------|--------|-------------|
-| `COGEXEC` | %000000 | Current COG, COG RAM |
-| `HUBEXEC` | %100000 | Current COG, HUB RAM |
-| `COGEXEC_NEW` | %010000 | New COG, COG RAM |
-| `HUBEXEC_NEW` | %110000 | New COG, HUB RAM |
+| Text | Cause |
+|------|-------|
+| `Expected "("` | `cogid`, `locknew` and the other methods written without parentheses |
+| `Expected an expression term (m172)` | `TASKSPIN`, `NEWTASK` and the other task names used without `{Spin2_v47}`, or any undefined name |
+| `Expected a unique parameter name (m220)` | a parameter named like a `CON` constant or `VAR` variable (`m221` for a `DAT` label) |
+| `Expected SEND data (m140)` | `SEND()` with nothing inside |
+| `SEND() can be used only as an instruction and \SEND() is not allowed` | `SEND` used as a value or with the `\` trap |
+| `RECV() can be used only as a term and \RECV() is not allowed` | `RECV()` used as a statement or with the `\` trap |
 
-## Related Documentation
+## How to Contribute
 
-- [Pin-Operations-Usage-Guide.md](Pin-Operations-Usage-Guide.md) - Pin control from multiple COGs
-- [Timing-Operations-Usage-Guide.md](Timing-Operations-Usage-Guide.md) - Timing coordination between COGs
-- [Spin2-Object-Patterns-Guide.md](Spin2-Object-Patterns-Guide.md) - Driver object architecture
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

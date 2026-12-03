@@ -327,21 +327,21 @@
         "preprocessor",
         "diagnostics"
       ],
-      "verified": "1.55.3"
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides-new/Clock-Configuration-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides-new/Control-Flow-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides-new/Error-Handling-Usage-Guide.md": {
       "class": "governed",
@@ -349,7 +349,7 @@
         "compiler-core",
         "diagnostics"
       ],
-      "verified": "1.55.12",
+      "verified": "1.55.13",
       "note": "ABORT/trap semantics rewritten 2026-09-14 against v55 interpreter source + compiled examples; hardware-confirmed 69/69 on P2 (TEST/HW-probes/abort-trap/logs)"
     },
     "DOCs/internals/usage-guides-new/Floating-Point-Usage-Guide.md": {
@@ -357,42 +357,42 @@
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides-new/Lookup-Table-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides-new/Multi-Cog-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides-new/Operators-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides-new/Pin-Operations-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides-new/Random-Number-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides-new/Spin2-Object-Patterns-Guide.md": {
       "class": "governed",
@@ -400,21 +400,21 @@
         "compiler-core",
         "object-format"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides-new/String-Constants-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides-new/Timing-Operations-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/Addressing-Usage-Guide.md": {
       "class": "governed",
