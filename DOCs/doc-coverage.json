@@ -152,23 +152,23 @@
     },
     "BUILD-RUN.md": {
       "class": "process",
-      "verified": null
+      "verified": "1.55.13"
     },
     "PACKAGING.md": {
       "class": "process",
-      "verified": null
+      "verified": "1.55.13"
     },
     "Testing.md": {
       "class": "process",
-      "verified": null
+      "verified": "1.55.13"
     },
     "Coverage.md": {
       "class": "process",
-      "verified": null
+      "verified": "1.55.13"
     },
     "Goals.md": {
       "class": "process",
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/README.md": {
       "class": "process",
@@ -187,15 +187,15 @@
     },
     "TEST/MAP-tests/README.md": {
       "class": "process",
-      "verified": null
+      "verified": "1.55.13"
     },
     "scripts/gold/README.md": {
       "class": "process",
-      "verified": null
+      "verified": "1.55.13"
     },
     "tools/README.md": {
       "class": "process",
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/Theory-of-Operations.md": {
       "class": "governed",

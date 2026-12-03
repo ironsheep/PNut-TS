@@ -1,296 +1,261 @@
-# PNut-TS Repository Build and test Notes
-A re-implementation of PNut for Windows in a platform agnostic language.
+# PNut-TS - Repository Build and Test Notes
+A joint project between Chip Gracey and Stephen M Moraco.
 
 ![Project Maintenance][maintenance-shield]
 
 [![License][license-shield]](LICENSE)
 
+![NodeJS][node-badge]
+
 [![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
 
 [![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
 
-
-Creating and using your own copy of this repository.
+Creating and using your own copy of this repository: clone it, build the compiler, run the regression suite, and get your changes back to us.
 
 ## Table of Contents
 
 On this Page:
 
-- [Starting with this Repository](#starting-with-this-repository) - creating your own local copy of this repo so you can build and test the compiler and any changes you make.<br>(See also [Contributing...]() below.)
-- [Reference: Container Built-in Commands](#reference-container-built-in-commands) - the build and test commands used in this container.
-- [Reminder: getting latest from repository](#reminder-getting-latest-from-repository) - steps to updating your local copy from the main repostory.
-- [Contributing changes to PNut-TS](#contributing-changes-to-pnut-ts) - how to contribute changes you've made back to the PNut-TS project.
+- [Starting with this Repository](#starting-with-this-repository) - creating your own local copy of this repo so you can build and test the compiler and any changes you make
+- [Reference: npm Commands](#reference-npm-commands) - the build, test and maintenance commands used in this container
+- [Reminder: getting latest from repository](#reminder-getting-latest-from-repository) - steps to updating your local copy from the main repository
+- [Preparing a pull request](#preparing-a-pull-request) - how to get the changes you've made back to the PNut-TS project
+- [How to Contribute](#how-to-contribute)
 
 Additional pages:
 
 - [Repository README](README.md) - top level page
-- [Pnut-TS Command-line](CommandLine.md) - command line reference
-- [Pnut-TS Preprocessor](Preprocessor.md) - conditional compilation support
+- [PNut-TS Command-line](CommandLine.md) - command line reference
+- [PNut-TS Preprocessor](Preprocessor.md) - conditional compilation support
 - [PNut-TS coverage notes](Coverage.md) - how to run coverage
-- [P2\_PNut_Public](https://github.com/parallaxinc/P2_PNut_Public) - Pnut (for Windows) source is currently found in the Parallax Repo
+- [PNut-TS packaging](PACKAGING.md) - how a release is built and published
+- [P2\_PNut_Public](https://github.com/parallaxinc/P2_PNut_Public) - PNut (for Windows) source is currently found in the Parallax Repo
 
 ## Starting with this Repository
 
-
-This repository uses a docker container as the work environment. Make sure you have docker desktop installed and running.
+This repository uses a Docker container as the work environment (see **.devcontainer/devcontainer.json**). Make sure you have Docker Desktop installed and running.
 
 ### Step 1
 
-Make work local copy of the PNut-TS repository. Here are the overall steps:
+Make a local copy of the PNut-TS repository. Here are the overall steps:
 
-- Clone this [repository](https://github.com/ironsheep/PNut-TS).  
-- Open root directory in VSCode. 
-- When prompted by VSCode, press [Reopen in container] and [Install] extensions.
-- Lastly, run build and regression suite to make sure everying is running.
+- Clone this [repository](https://github.com/ironsheep/PNut-TS). (If you plan to send us changes, fork it first and clone your fork.)
+- Open the root directory in VSCode.
+- When prompted by VSCode, press [Reopen in Container].
+- Lastly, run the build and the regression suite to make sure everything is running.
 
 ...and here are the actual commands I use (as an example):
 
 ```bash
-$ mkdir {workingFolder} # folder in which to place new cloneFolder
-$ cd {workingFolder}
-$ git clone git@github.com:ironsheep/PNut-TS.git.
-$ cd {workingFolder}/{cloneFolder}
-$ code .  # to open cloneFolder
-# then in VSCode press [**Reopen in Container**]
-# npm install will start # loads all needed npm packages
+# folder in which to place the clone
+mkdir {workingFolder}
+cd {workingFolder}
+git clone https://github.com/ironsheep/PNut-TS.git
+cd PNut-TS
+# open the clone folder in VSCode
+code .
+# then in VSCode press [Reopen in Container]
+# npm install starts by itself and loads all needed npm packages
 ```
 
-After starting VScode then you will be prompted first for [**Reopen in Container**] - **Yes, you need to do this**.  
+After starting VSCode you will be prompted first for [**Reopen in Container**] - **Yes, you need to do this**.
 
-Once you reopen in the new container, If it's the first time (the container was just created,) then `npm install` will run automatically which installes the supporting npm modules.
+Once you reopen in the new container, if it's the first time (the container was just created) then `npm install` runs automatically, which installs the supporting npm modules.
 
-Next you will be prompted to install suggested extensions in the new container with a dialog presenting an [**Install**] button. - **Yes, you also want to do this**.
+The container also installs the extensions listed in **.devcontainer/devcontainer.json**. VSCode may then offer the workspace recommendations in **.vscode/extensions.json** with an [**Install**] button - **Yes, you also want to do this**.
 
 ### Step 2
-Occasionally, npm itself will be updated. If this happens before you install this repository the terminal output from the `npm install` command will end with a line suggesting that a new version of `npm` is available. When this happens just update npm itself with the following command:
+
+Occasionally npm itself will be updated. If this happens before you install this repository, the terminal output from the `npm install` command ends with a line suggesting that a new version of `npm` is available. When this happens, update npm itself with the following command:
 
 ```bash
-$ npm install -g npm@10.8.2 # (this is an example, use version shown in terminal output, instead.)
+# this is an example: use the version shown in your terminal output instead
+npm install -g npm@10.8.2
 ```
 
 ### Step 3
-Do a test lint & build on the project. 
+
+Do a test build of the project:
 
 ```bash
-$ npm run build
+npm run build
+```
 
-> p2-pnut-ts@1.55.6 prebuild
+```text
+> p2-pnut-ts@1.55.12 prebuild
 > mkdir -p dist/ext && ./scripts/prepExt
 
 
-> p2-pnut-ts@1.55.6 build
+> p2-pnut-ts@1.55.12 build
 > tsc
 
 
-> p2-pnut-ts@1.55.6 postbuild
+> p2-pnut-ts@1.55.12 postbuild
 > chmod +x dist/pnut-ts.js
 
 ```
 
-You can see available scripts in the package.json by entering: <BR>(**NOTE**: *names starting with pre\* or post\* are NOT menat to be run by themselves. The run automatically with the actual \* part of the command is run!*):
+(The first time, **prepExt** also prints one `* cp` line for each external object it copies into **dist/ext**.) To lint the TypeScript on its own, run `npm run lint`.
 
-```bash
-$ npm run
-Lifecycle scripts included in p2-pnut-ts@1.55.6:
-  prepack
-    npm run esbuild-base -- --minify
-  pretest
-    npm run build && npm run lint
-  test
-    npm run build && jest -c smm.jestconfig.js
-available via `npm run`:
-  esbuild-base
-    npm run copy-ext && esbuild ./src/pnut-ts.ts  --bundle --outdir=./out --entry-names=[dir]/../out/[name] --format=cjs --platform=node && node scripts/insertBuildDate.js
-  esbuild
-    npm run esbuild-base -- --sourcemap
-  esbuild-watch
-    npm run esbuild-base -- --sourcemap --watch
-  prebuild
-    mkdir -p dist/ext && ./scripts/prepExt
-  precoverage
-    npm run jest-clear && npm run build
-  copy-ext
-    mkdir -p out/ext && ./scripts/prepExt out/ext
-  build
-    tsc
-  postbuild
-    chmod +x dist/pnut-ts.js
-  help
-    npm run build && dist/pnut-ts.js --help
-  test-full
-    npm run build && jest -c jest-config/jest-full-config.json
-  test-datpasm
-    npm run build && jest -c jest-config/jest-datpasm-only-config.json
-  test-encoding
-    npm run build && jest -c jest-config/jest-encoding-only-config.json
-  test-dbg
-    npm run build && jest -c jest-config/jest-dbg-only-config.json
-  test-ext
-    npm run build && jest -c jest-config/jest-ext-only-config.json
-  test-con
-    npm run build && jest -c jest-config/jest-con-only-config.json
-  test-cov
-    npm run build && jest -c jest-config/jest-cov-only-config.json
-  test-lrg
-    npm run build && jest --verbose -c jest-config/jest-large-only-config.json
-  test-lang
-    npm run build && jest --verbose -c jest-config/jest-lang-only-config.json
-  test-pre
-    npm run build && jest --verbose -c jest-config/jest-preproc-only-config.json
-  test-exc
-    npm run build && jest -c jest-config/jest-except-only-config.json
-  test-cleanup
-    npm run build && jest --runInBand -c jest-config/jest-cleanup-only-config.json
-  test-obj
-    npm run build && jest -c jest-config/jest-obj-only-config.json
-  test-inc
-    npm run build && jest -c jest-config/jest-include-only-config.json
-  test-cache
-    npm run build && jest -c jest-config/jest-cache-only-config.json
-  test-cache-sweep
-    npm run build && jest --runInBand -c jest-config/jest-cache-sweep-only-config.json
-  cache-fuzz
-    npm run build && sh scripts/cache-order-fuzz.sh
-  test-var
-    npm run build && jest -c jest-config/jest-var-only-config.json
-  test-loader
-    npm run build && jest -c jest-config/jest-loader-only-config.json
-  test-spin
-    npm run build && jest -c jest-config/jest-spin-only-config.json
-  test-map
-    npm run build && jest -c jest-config/jest-map-only-config.json
-  test-wummi
-    npm run build && jest -c jest-config/jest-wummi-only-config.json
-  test-langfeat
-    npm run build && jest -c jest-config/jest-langfeat-only-config.json
-  test-v52a
-    npm run build && jest -c jest-config/jest-v52a-only-config.json
-  test-full-only
-    npm run build && jest -c jest-config/jest-full-only-config.json
-  test-short-only
-    npm run build && jest -c jest-config/jest-short-only-config.json
-  coverage
-    node scripts/coverage/run-coverage.js
-  jest-clear
-    jest --clearCache
-  jest-show
-    jest -c smm.jestconfig.js --showConfig
-  jest-only
-    jest -c smm.jestconfig.js
-  watch
-    tsc -b -w
-  lint
-    eslint ./src --ext .ts,.tsx
-  prettier-format
-    prettier --config .prettierrc.json 'src/**/*.ts' --write
-  audit-errors
-    npx ts-node scripts/audit-error-codes.ts
-  perf
-    npm run build && node dist/tests/PERF/perf-benchmark.js
-  perf-compare
-    node dist/tests/PERF/perf-compare.js
-  bld-dist
-    npm run build && npm run esbuild && npm pack && npx @yao-pkg/pkg .
-  gen-regold-tarball
-    ./scripts/gold/bundle.sh
-  apply-regold-tarball
-    ./scripts/gold/apply.sh
-  p2kb-verify
-    npm run build && ./scripts/p2kb-dedup-verify
-  docs-check
-    node scripts/docs-check.js
-```
-
-Commands in this list are described in more detail below. See the "**Container Built-in Commands**" reference.
+You can see the available scripts by entering `npm run`. (**NOTE**: *names starting with pre\* or post\* run automatically around the command they are named for. They are not meant to be run by themselves.*) The reference below groups them.
 
 ### Step 4
-lastly make sure you have a working repo copy. Run the entire regression test suite:
+
+Lastly, make sure you have a working repo copy by running the entire regression test suite:
 
 ```bash
-$ npm test
+# pretest builds and lints, then jest runs the whole gated suite in band (one test file at a time)
+npm test
 ```
 
-The regression test output should end with somthing like this:
+`npm test` lints first, so a lint error stops it before any test runs. It then builds again and runs `jest --runInBand -c smm.jestconfig.js` over every test root listed in **jest-config/jest-coverage-config.json**. The run ends with Jest's own summary, and every test suite and every test should be reported as passed.
 
-![Patreon](./DOCs/images/v1.43.0-regressionTestResult.png)
-<br>**FIGURE 1**: example Regression Test output.
+If the whole run is too heavy for your machine, run it in chunks. Build once, then name the test directories you want. Jest matches each name against the test file paths:
 
-NOTE: the last test `Compile file: TOF/demo_180degrFOV.spin2 (11056 ms)` actually takes a long time to compile. The test suite has a built-in max time for a test to run. On slower machines this test will fail with exceeded timeout of 20000 ms. If this happens you are just on a slower machine, you should not have to worry about this failure.  *The time on 11056 ms cited above is on my 26-core Mac Studio. Most of us do not have this kind of machine!*
+```bash
+npm run build
+# one chunk: the object cache and command line suites
+npx jest --runInBand -c smm.jestconfig.js CACHE-tests CLI-tests
+```
 
-## Reference: Container Built-in Commands
+The **LARGE-tests** compile big projects, and each test there has a 60 second limit (`TEST_TIMEOUT_MS` in **src/tests/LARGE-tests/pnut-ts-large.test.ts**). On a slow machine one of them can still time out. If that is the only failure, you are just on a slower machine and the compiler is fine. Run that directory by itself with `npm run test-lrg` to confirm.
+
+## Reference: npm Commands
 
 We have a number of built-in commands we use to build code, lint our code, format our code, run tests, etc.
 
- These commands are run with `npm {command}`.
+Lifecycle script, run with `npm test`:
 
-Lifecycle Scripts:
-
-| Command | Description
+| Command | Description |
 | --- | --- |
-| start | compile and run pnut-ts.js
-| build | lighter-weight build
-| test | run the regression tests to ensure all the files still build and the results are correct as compared against the golden files
+| test | build and lint, then build again and run the regression suite (`jest --runInBand -c smm.jestconfig.js`) |
 
+Build, lint and format, run with `npm run {command}`:
 
- These commands are run with `npm run {command}`.
-
-| Command | Description
+| Command | Description |
 | --- | --- |
-| build | compile all the typescript source in project
-| watch | watch for typescript files and recompile when any change
-| prettier-format | reformat all the typescript source in project<br>We will keep this list up-to-date as more commands are added.
-| build-dist | build the distribution packages
-| lint | run lint against all the typescript source in project
+| build | compile all the TypeScript source in the project (`tsc`) |
+| watch | watch the TypeScript files and recompile when any change |
+| lint | run ESLint against all the TypeScript source in **src/** |
+| prettier-format | reformat all the TypeScript source in **src/** |
+| esbuild | bundle the compiler into **out/** with sourcemaps |
+| esbuild-watch | same, rebuilding when any file changes |
+| help | build, then print the compiler's `--help` |
+| bld-dist | build the two Linux binaries (x64 and arm64) for local sanity-testing. Real release packaging is done only by the release workflow, see [PNut-TS packaging](PACKAGING.md) |
 
-### Internal Commands
+Test categories, run with `npm run {command}`. Each builds first and runs one group of test directories, so you can check one area of the compiler without the whole suite:
 
-These are used by other commands:
-
-| Internal Commands | Description
+| Command | Test directories |
 | --- | --- |
-| pretest | runs compile and lint before the tests start
-| prepack | runs the builder to minify the distribution before the package run happens
-| prebuild | makes folder for external parts and places them there before the build starts
-| precoverage | clears the jest coverage cache before coverage is run
+| test-datpasm | **DAT-PASM-tests** |
+| test-encoding | **ENCODING-tests** |
+| test-dbg | **DBG-tests** |
+| test-ext | **EXT-tests** |
+| test-con | **CON-tests** |
+| test-cov | **COV-tests** |
+| test-lrg | **LARGE-tests** |
+| test-lang | **LANG-VER-tests** |
+| test-langfeat | **LANG-FEAT-tests** |
+| test-pre | **PREPROC-tests** |
+| test-exc | **EXCEPT-tests** |
+| test-cleanup | **CLEANUP-tests** (in band) |
+| test-obj | **OBJ-tests** |
+| test-inc | **INCLUDE-tests** |
+| test-cache | **CACHE-tests** |
+| test-cache-sweep | **CACHE-SWEEP-tests** (in band; not one of the roots `npm test` runs) |
+| test-var | **VAR-tests** |
+| test-loader | **LOADER-tests** |
+| test-spin | **SPIN-tests** |
+| test-map | **MAP-tests** |
+| test-wummi | **WUMMI-tests** (not one of the roots `npm test` runs) |
+| test-v52a | **V52A-tests** |
+| test-full-only | **FULL** (in band) |
+| test-short-only | **SHORT** |
+| test-full | **FULL**, **SHORT** and **V52A-tests** (in band). Despite the name this is not the whole suite: `npm test` is |
+
+The **COL-tests**, **DBG-CROP-tests**, **FLASH-tests** and **CLI-tests** directories have no category command. Run them by name as shown in Step 4.
+
+Maintenance and checks, run with `npm run {command}`:
+
+| Command | Description |
+| --- | --- |
+| cache-fuzz | build, then run the object cache's order-permutation check (**scripts/cache-order-fuzz.sh**) after any change to the cache |
+| map-fuzz | build, then run seeded random object trees through the `.map` ground-truth checks |
+| perf | build, then run the compile-time benchmark |
+| perf-compare | compare two benchmark runs: `npm run perf-compare -- before.json after.json` |
+| audit-errors | check the compiler's error codes for duplicates |
+| p2kb-verify | build, then re-measure the P2 Knowledge Base's object-image dedup entry against this compiler |
+| docs-check | report which tracked documents are out of date against the code they cover |
+| jest-clear | clear Jest's cache |
+| jest-show | print the Jest configuration the suite uses |
+| jest-only | run Jest with the suite configuration, with no build first |
+| gen-rebuild-scripts | regenerate the per-suite Windows GOLD scripts (see [GOLD File Regeneration Workflow](scripts/gold/README.md)) |
+| gen-regold-tarball | build the folder that goes to Windows for GOLD regeneration (same page) |
+| apply-regold-tarball | take the returned folder and apply the new GOLD files (same page) |
 
 ### Coverage Testing
 
 Coverage needs no special setup. For what the results mean, see [Running coverage](Coverage.md#running-coverage).
 
-| Coverage Commands | Description
+| Coverage Commands | Description |
 | --- | --- |
-| npm run coverage | measure which compiler lines the regression suite executes and write the report
-| npm run coverage -- --check | also check every unexecuted line against the maintainers' review list
+| npm run coverage | build, then measure which compiler lines the regression suite executes and write the report |
+| npm run coverage -- --check | also check every unexecuted line against the maintainers' review list |
+| npm run coverage-report | regenerate the measured block in [Regression Test Coverage Report](DOCs/Regression-Test-Coverage-Report.md) |
+| npm run coverage-report-check | build, then check that block is current (exits 1 if regenerating would change it) |
 
+### Lifecycle Hooks
 
+These run on their own around the commands above:
 
+| Hook | Description |
+| --- | --- |
+| pretest | builds and lints before the tests start |
+| prebuild | makes the folder for the external objects and copies them there before the build starts |
+| postbuild | marks **dist/pnut-ts.js** executable |
+| precoverage | builds before coverage is measured |
+| prepack | bundles and minifies before an npm pack |
 
 ## Reminder: getting latest from repository
 
-Assuming you don't havve any uncommitted changes in your workspace then the following steps will make sure you have the latest and greatest contents.
+Assuming you don't have any uncommitted changes in your workspace, the following steps will make sure you have the latest contents.
 
 1. Ensure you have VSCode shut down (all instances)
-2. From the top of the local repository run `git pull`
-3. From the same top run `code .`
-4. Once VSCode opens, wait for the [**Reopen in Container**] button to appear. Press it when it does. Wait for the environment to settle down again...
-5. In the VSCode terminal window, run `npm test` to ensure the latest code is building and all the tests are running
-6. You are ready to resume work with the newest repo content
+1. From the top of the local repository run `git pull`
+1. From the same top run `code .`
+1. Once VSCode opens, wait for the [**Reopen in Container**] button to appear. Press it when it does. Wait for the environment to settle down again...
+1. In the VSCode terminal window, run `npm test` to ensure the latest code is building and all the tests are running
+1. You are ready to resume work with the newest repo content
 
-## Contributing changes to PNut-TS
+## Preparing a pull request
 
-There are conventional procedures to follow when preparing then contributing changes to an open source project:
+There are conventional procedures to follow when preparing and then contributing changes to an open source project.
 
-Please refer to GitHub Document: [Contributing to a project](https://docs.github.com/en/get-started/exploring-projects-on-github/contributing-to-a-project) - an easy to follow process for creating your own local copy of this code, making changes, then filing a "pull-request" (PR) informing the authors the you have a working change-set to be merged into the compiler.
+Please refer to the GitHub document [Contributing to a project](https://docs.github.com/en/get-started/exploring-projects-on-github/contributing-to-a-project) - an easy to follow process for creating your own local copy of this code, making changes, then filing a "pull request" (PR) to tell us you have a working change-set to be merged into the compiler. Before you file it, run `npm test` and make sure it passes.
 
 We're excited to see what changes you would like to contribute!
 
-\- Chip & Stephen
+\- *Chip and Stephen*
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](#preparing-a-pull-request)
 
 ---
 
-> If you like my work and/or this has helped you in some way then feel free to help me out for a couple of :coffee:'s or :pizza: slices or support my work by contributing at Patreon!
+> If you like my work and/or this has helped you in some way then feel free to help me out for a couple of :coffee:'s or :pizza: slices!
 >
 > [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](./DOCs/images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
 
 ---
 
@@ -309,3 +274,5 @@ Follow these links for more information:
 [Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
 
 [Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg
+
+[node-badge]: https://img.shields.io/badge/node.js-6DA55F?style=for-the-badge&logo=node.js&logoColor=white
