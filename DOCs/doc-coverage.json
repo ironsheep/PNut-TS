@@ -172,18 +172,18 @@
     },
     "DOCs/README.md": {
       "class": "process",
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/RELEASE-PROCESS.md": {
       "class": "governed",
       "covers": [
         "packaging"
       ],
-      "verified": "1.55.5"
+      "verified": "1.55.13"
     },
     "DOCs/DEV/README-dist.md": {
       "class": "process",
-      "verified": null
+      "verified": "1.55.13"
     },
     "TEST/MAP-tests/README.md": {
       "class": "process",
@@ -304,7 +304,7 @@
       "covers": [
         "compiler-core"
       ],
-      "verified": "1.55.4",
+      "verified": "1.55.13",
       "note": "SPEC_DOC in .claude/skill-conventions.md"
     },
     "DOCs/language-specification/ide-integration/README.md": {
@@ -312,14 +312,14 @@
       "covers": [
         "compiler-core"
       ],
-      "verified": "1.55.4"
+      "verified": "1.55.13"
     },
     "DOCs/language-specification/REQUESTS/PNUT-TS-MISSING-EFFECTS.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": "1.55.8"
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides-new/Preprocessor-Usage-Guide.md": {
       "class": "governed",
@@ -626,7 +626,7 @@
         "object-cache",
         "compiler-core"
       ],
-      "verified": "1.55.4",
+      "verified": "1.55.13",
       "note": "Living cache-correctness analysis; amended by each cache sprint. Reclassified from historical 2026-08-21 after row A8 was disproven."
     }
   }

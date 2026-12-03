@@ -1,58 +1,41 @@
-# PNut-TS Documentation
+# DOCs - PNut-TS Documentation
 
-This directory contains comprehensive documentation for the PNut-TS SPIN2/PASM2 compiler.
+This folder holds the PNut-TS documentation that sits behind the top-level README: how the compiler works, how a release is made, and the language-specification package.
 
-## 📁 Directory Structure
+| Filename | Purpose | Description |
+|---|---|---|
+| **[internals/](internals/)** | How the compiler works | Theory-of-operations pages, format specifications, debug-window references and usage guides. Listed file by file in the next table. |
+| **[language-specification/](language-specification/README.md)** | Language data for tool builders | JSON language databases and editor-integration files extracted from the compiler source in 2025. The extraction scripts no longer run, so treat the data as a snapshot. |
+| **[roadmaps/](roadmaps/)** | Long-running analyses | Holds **[Object-Cache-Correctness-Analysis.md](roadmaps/Object-Cache-Correctness-Analysis.md)**, the living analysis behind the object cache's correctness work. |
+| **[DEV/](DEV/README-dist.md)** | Maintainer working files | The distribution page **[README-dist.md](DEV/README-dist.md)**, plus two diagram sources (`.graffle`) and a TODO list (`.taskpaper`). |
+| **[images/](images/)** | Pictures | Screenshots and the Patreon badge used by the repository's pages. |
+| **[RELEASE-PROCESS.md](RELEASE-PROCESS.md)** | Release checklist | The steps and quality gates before a release is tagged, the error-code convention and the release history. |
+| **[Regression-Test-Coverage-Report.md](Regression-Test-Coverage-Report.md)** | Test coverage | What the regression suite exercises, with generated fixture counts. |
+| **[doc-coverage.json](doc-coverage.json)** | Documentation manifest | The list of tracked documents, the source each one covers and when it was last verified. `npm run docs-check` reads it. |
 
-### `/internals/` - Current System Documentation
-Documents that explain how the existing compiler works:
+## internals
 
-**Compiler and output formats**
+Each page below sits in **[internals/](internals/)**.
 
-- **[Theory-of-Operations.md](internals/Theory-of-Operations.md)** - Comprehensive compilation flow from source files to binary output
-- **[SPIN2-BIN-Format.md](internals/SPIN2-BIN-Format.md)** - Complete specification of the .bin file format and object organization
-- **[MAP-File-Format.md](internals/MAP-File-Format.md)** - Specification of the `.map` file, including the instance model - read this before writing a `.map` parser
-- **[Object-Cache-Theory-of-Operations.md](internals/Object-Cache-Theory-of-Operations.md)** - How the persistent object cache works: key composition, the on-disk entry, the dependency manifest, `--cache-verify`, and why every sidecar is subtree-scoped
-- **[Distiller-Theory-of-Operations.md](internals/Distiller-Theory-of-Operations.md)** - How the object distillation mechanism works
-- **[TECHNICAL-DEBT.md](internals/TECHNICAL-DEBT.md)** - Known debt in the compiler source
+| Filename | Purpose | Description |
+|---|---|---|
+| **[Theory-of-Operations.md](internals/Theory-of-Operations.md)** | Compiler flow | The compilation flow from source files to binary output. |
+| **[SPIN2-BIN-Format.md](internals/SPIN2-BIN-Format.md)** | Output format | The `.bin` file format and object organization. |
+| **[MAP-File-Format.md](internals/MAP-File-Format.md)** | Output format | The `.map` file, including the instance model. Read it before writing a `.map` parser. |
+| **[Object-Cache-Theory-of-Operations.md](internals/Object-Cache-Theory-of-Operations.md)** | Object cache | Key composition, the on-disk entry, the dependency manifest, `--cache-verify`, and why every sidecar is subtree-scoped. |
+| **[Distiller-Theory-of-Operations.md](internals/Distiller-Theory-of-Operations.md)** | Object distiller | How byte-identical child objects are found and removed. |
+| **[TECHNICAL-DEBT.md](internals/TECHNICAL-DEBT.md)** | Known debt | Open debt in the compiler source, what we carry to stay identical to PNut, and what is resolved. |
+| **[Spin2-Interpreter-v55-Theory-of-Operations.md](internals/Spin2-Interpreter-v55-Theory-of-Operations.md)** | Runtime | How the Spin2 bytecode interpreter works. |
+| **[SingleStep-Debugger-Theory-of-Operations.md](internals/SingleStep-Debugger-Theory-of-Operations.md)** | Runtime | How the single-step debugger works. |
+| **[Flash-Loader-Theory-of-Operations.md](internals/Flash-Loader-Theory-of-Operations.md)** | Runtime | How the flash loader works. |
+| **[PASM2-ASSEMBLY-LABELS.md](internals/PASM2-ASSEMBLY-LABELS.md)** | Language rules | Global and local label scope in a DAT block. |
+| **[PLL-Clock-Mode-Selection.md](internals/PLL-Clock-Mode-Selection.md)** | Language rules | How the compiler determines and applies the clock configuration. |
+| **[DEBUG-WINDOW-DIRECTIVE-MATRIX.md](internals/DEBUG-WINDOW-DIRECTIVE-MATRIX.md)** | DEBUG windows | Which directives each DEBUG display window accepts. |
+| **[theory-of-operations/](internals/theory-of-operations/)** | DEBUG windows | One theory-of-operations page per window: BITMAP, FFT, LOGIC, MIDI, PLOT, SCOPE, SCOPE_XY, SPECTRO and TERM. |
+| **[usage-guides/](internals/usage-guides/)** | Usage guides | Task-oriented guides for writing Spin2 and PASM2. |
+| **[usage-guides-new/](internals/usage-guides-new/)** | Usage guides | The newer set of task-oriented guides. |
+| **[MANUAL-FEATURE-DISTRIBUTION-GUIDE.md](internals/MANUAL-FEATURE-DISTRIBUTION-GUIDE.md)** | Planning guide | Where each language feature belongs across the different manual types. Written for manual authors, not about the compiler. |
 
-**Runtime and silicon**
+**NOTE:** *`npm run docs-check` reports which documents cover source that has changed since they were last verified.*
 
-- **[Spin2-Interpreter-v55-Theory-of-Operations.md](internals/Spin2-Interpreter-v55-Theory-of-Operations.md)** - How the Spin2 bytecode interpreter works
-- **[SingleStep-Debugger-Theory-of-Operations.md](internals/SingleStep-Debugger-Theory-of-Operations.md)** - How the single-step debugger works
-- **[Flash-Loader-Theory-of-Operations.md](internals/Flash-Loader-Theory-of-Operations.md)** - How the flash loader works
-- **[PASM2-ASSEMBLY-LABELS.md](internals/PASM2-ASSEMBLY-LABELS.md)** - Assembly label conventions
-- **[PLL-Clock-Mode-Selection.md](internals/PLL-Clock-Mode-Selection.md)** - Clock mode selection
-
-**DEBUG windows**
-
-- **[DEBUG-WINDOW-DIRECTIVE-MATRIX.md](internals/DEBUG-WINDOW-DIRECTIVE-MATRIX.md)** - Which directives each debug window accepts
-- Per-window theories of operation live in **[internals/theory-of-operations/](internals/theory-of-operations/)** (BITMAP, FFT, LOGIC, MIDI, PLOT, SCOPE, SCOPE_XY, SPECTRO, TERM)
-
-**Usage guides** - task-oriented guides for writing Spin2/PASM2 live in
-**[internals/usage-guides/](internals/usage-guides/)** and
-**[internals/usage-guides-new/](internals/usage-guides-new/)**.
-
-### `/language-specification/` - PASM2/SPIN2 Language Specification Package
-Complete language specification and IDE integration package for Parallax Propeller 2 development:
-
-- **[README.md](language-specification/README.md)** - Complete language specification package overview
-- **234 total language elements** extracted from PNut-TS compiler source
-- **IDE integration files** for VS Code, Sublime, Atom, Vim, Emacs
-- **Automated extraction pipeline** for maintaining sync with compiler changes
-
-### `/roadmaps/` - Object Cache Analysis
-
-- **[Object-Cache-Correctness-Analysis.md](roadmaps/Object-Cache-Correctness-Analysis.md)** - The living analysis behind the cache's correctness work
-
-## 🎯 Usage Guide
-
-**Understanding the Current System:**
-→ Start with `/internals/` documents to learn how the compiler works
-
-**Cache correctness:**
-→ Read `/roadmaps/Object-Cache-Correctness-Analysis.md` for the analysis behind the cache's correctness work
-
-**Checking a document is current:** `npm run docs-check` reports which documents
-cover source that has changed since they were last verified. `DOCs/doc-coverage.json`
-is what it reads.
+- [Top README](../README.md) - Return to the top-level README for this repository
