@@ -1,0 +1,6 @@
+' A14 doubly nested: the inner include the test edits (INNER_VALUE = 1 -> 2).
+CON
+  INNER_VALUE = 1
+
+PUB inner() : r
+  r := INNER_VALUE

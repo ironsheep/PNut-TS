@@ -1,0 +1,5 @@
+' A14 doubly nested: the grandchild, which includes only the outer file.
+#include "inc_nest_outer.spin2"
+
+PUB go()
+  outer()

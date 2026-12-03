@@ -1,0 +1,6 @@
+' N1 regression: the cached child. Its text is the same with or without -U.
+OBJ
+  g : "undef_gc"
+
+PUB p()
+  g.p()

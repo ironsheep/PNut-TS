@@ -1,0 +1,8 @@
+' N1 regression: the grandchild whose export -U UNDEF_SYM blocks.
+CON
+  GC_VALUE = 1
+
+#pragma exportdef UNDEF_SYM
+
+PUB p() : r
+  r := GC_VALUE

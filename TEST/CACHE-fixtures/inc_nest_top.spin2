@@ -1,0 +1,8 @@
+' A14 regression, doubly nested: the grandchild includes inc_nest_outer, which
+' includes inc_nest_inner. Editing the inner file must invalidate the child,
+' so the include list has to carry nested includes up through the outer one.
+OBJ
+  c : "inc_nest_child"
+
+PUB main()
+  c.go()

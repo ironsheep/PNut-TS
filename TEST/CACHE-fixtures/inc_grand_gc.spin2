@@ -1,0 +1,5 @@
+' A14 regression: the grandchild, which keeps one #include.
+#include "inc_grand_inc.spin2"
+
+PUB go()
+  extra()

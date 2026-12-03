@@ -6,7 +6,7 @@ import path from 'path';
 import { spawnSync } from 'child_process';
 import { Context } from '../../utils/context';
 import { PreprocessorError, SpinDocument } from '../../classes/spinDocument';
-import { patchBrkSite, recomputeChildChecksum } from '../../classes/objectCache';
+import { hashBytes, patchBrkSite, recomputeChildChecksum } from '../../classes/objectCache';
 
 // Message text of the diagnostics that have no source line, so no .spin2 fixture row
 // can carry them: command-line argument errors, the preprocessor's summary
@@ -14,7 +14,7 @@ import { patchBrkSite, recomputeChildChecksum } from '../../classes/objectCache'
 //
 // -D / -U name errors are asserted in pnut-ts-cli-symbols.test.ts; the missing
 // .dbg and .sym sidecar errors in CACHE-tests (objectCache.test.ts,
-// cacheLayoutPayload.test.ts).
+// cacheLayoutPayload.test.ts, cacheManifestIntegrity.test.ts).
 //
 // Every compile runs in an OS temp directory. The compiler is spawned as its own
 // process where the behaviour depends on the process (exit status, argv handling,
@@ -214,11 +214,11 @@ describe('object-cache hit on a damaged or oversized cache', () => {
     return { status: result.status, output: `${result.stdout}${result.stderr}`, stderr: result.stderr };
   }
 
-  test('a .dbg sidecar whose brkSite names a record it does not hold is refused on the hit', () => {
+  /** Cold-fill a debug build, then give every .dbg a brkSite naming record 9999. */
+  function fillAndBreakBrkSites(redeclare: boolean): void {
     fs.writeFileSync(path.join(workDir, 'parent.spin2'), 'CON\n  _clkfreq = 200_000_000\nOBJ\n  child : "child"\nPUB main()\n  child.greet(1)\n');
     fs.writeFileSync(path.join(workDir, 'child.spin2'), 'PUB greet(value)\n  debug("value=", uhex_(value))\n');
-    const cacheFlags: string[] = ['--cache', '--cache-dir', cacheDir];
-    const cold = runCompiler(['-q', '-d', '--cache-clear', ...cacheFlags, 'parent.spin2']);
+    const cold = runCompiler(['-q', '-d', '--cache-clear', '--cache', '--cache-dir', cacheDir, 'parent.spin2']);
     expect(cold.status).toBe(0);
     const dbgFiles: string[] = fs.readdirSync(cacheDir).filter((name) => name.endsWith('.dbg'));
     expect(dbgFiles.length).toBeGreaterThan(0);
@@ -226,11 +226,32 @@ describe('object-cache hit on a damaged or oversized cache', () => {
       const fileSpec: string = path.join(cacheDir, name);
       const sidecar = JSON.parse(fs.readFileSync(fileSpec, 'utf8'));
       sidecar.brkSites = [{ o: 0, k: 0, i: 9999 }];
-      fs.writeFileSync(fileSpec, JSON.stringify(sidecar));
+      const edited: Buffer = Buffer.from(JSON.stringify(sidecar), 'utf8');
+      fs.writeFileSync(fileSpec, edited);
+      if (redeclare) {
+        // Declare the edited bytes in the entry's .dep, so the manifest check
+        // passes and only the brkSite guard behind it can refuse the hit.
+        const depSpec: string = path.join(cacheDir, `${name.slice(0, -'.dbg'.length)}.dep`);
+        const dep = JSON.parse(fs.readFileSync(depSpec, 'utf8'));
+        dep.sidecars.dbg = hashBytes(edited);
+        fs.writeFileSync(depSpec, JSON.stringify(dep));
+      }
     }
-    const warm = runCompiler(['-q', '-d', ...cacheFlags, 'parent.spin2']);
+  }
+
+  test('a .dbg sidecar whose brkSite names a record it does not hold is refused on the hit', () => {
+    fillAndBreakBrkSites(true);
+    const warm = runCompiler(['-q', '-d', '--cache', '--cache-dir', cacheDir, 'parent.spin2']);
     expect(warm.status).toBe(1);
     expect(warm.output).toContain('Object cache: brkSite origIndex 9999 not in records map for [');
+    expect(warm.output).toContain('Run with --cache-clear to rebuild.');
+  });
+
+  test('an edited .dbg sidecar that its .dep does not declare is refused on the hit', () => {
+    fillAndBreakBrkSites(false);
+    const warm = runCompiler(['-q', '-d', '--cache', '--cache-dir', cacheDir, 'parent.spin2']);
+    expect(warm.status).toBe(1);
+    expect(warm.output).toContain('Object cache: .dbg sidecar does not match its manifest for [child.spin2] (key=');
     expect(warm.output).toContain('Run with --cache-clear to rebuild.');
   });
 

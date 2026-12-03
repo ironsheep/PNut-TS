@@ -1,0 +1,12 @@
+' N1 regression: -U is part of the cache key.
+' undef_gc exports UNDEF_SYM; undef_sib tests it. A build with -U UNDEF_SYM
+' blocks the export, so undef_sib compiles its #else branch. A warm -U build
+' that hit undef_mid's entry stored WITHOUT -U replayed the blocked export onto
+' undef_sib and produced a binary no uncached -U build produces.
+OBJ
+  a : "undef_mid"
+  b : "undef_sib"
+
+PUB main()
+  a.p()
+  b.p()

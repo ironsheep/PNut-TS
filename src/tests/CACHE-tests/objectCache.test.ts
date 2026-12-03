@@ -972,12 +972,14 @@ describe('ObjectCache Integration Tests', () => {
       // Delete every .dbg sidecar in the PRIVATE cache — simulates a
       // partial-write scenario where .bin survived but .dbg didn't. Compiler
       // must refuse the hit instead of silently producing a broken binary.
+      // The .dep declares the .dbg (format 11), so its absence is caught
+      // there, before the payload is read.
       for (const f of dbgFiles) fs.rmSync(path.join(tree.cacheDir, f));
 
       cleanupOutputFiles(tree.dir, 'spin_dbg_cache_parent');
       expect(() => {
         compileSpin2(tree.dir, 'spin_dbg_cache_parent.spin2', `-d --cache --cache-dir ${tree.cacheDir}`);
-      }).toThrow(/missing or invalid \.dbg sidecar/);
+      }).toThrow(/\.dbg sidecar does not match its manifest/);
     } finally {
       tree.cleanup();
     }

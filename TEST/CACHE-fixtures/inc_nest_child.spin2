@@ -1,0 +1,6 @@
+' A14 doubly nested: the cached child. Its own text has no #include.
+OBJ
+  g : "inc_nest_gc"
+
+PUB go()
+  g.go()

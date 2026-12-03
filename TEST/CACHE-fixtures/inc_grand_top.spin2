@@ -1,0 +1,9 @@
+' A14 regression: the #include sits two levels down, in the grandchild.
+' Editing inc_grand_inc.spin2 changes the grandchild's own cache key, but not
+' the child's -- the child's text never mentions the include -- so the child
+' must list the include in its manifest or it hits with the old bytes.
+OBJ
+  c : "inc_grand_child"
+
+PUB main()
+  c.go()

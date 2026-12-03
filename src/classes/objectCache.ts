@@ -3,7 +3,8 @@
 // Persistent object cache for avoiding recompilation of identical child objects.
 // Content-addressed storage. The key is the SHA-256 of, in order:
 //   preprocessed_source + overrides + compiler_version + enable_debug
-//   + cache_format_version + defSymbols (v1.54.5) + resolution context (v1.55.4)
+//   + cache_format_version + defSymbols (v1.54.5) + undefSymbols (-U, format 11)
+//   + resolution context (v1.55.4)
 // "Resolution context" is the top-level file's directory plus the ordered -I
 // list, stored relative to the cache directory's parent (see scopedPath). It is
 // part of the key because a `DAT ... FILE` name resolves against the top-level
@@ -23,12 +24,19 @@
 //   <key>.meta — human-readable JSON diagnostic (optional, never required by
 //                the hit path)
 //   <key>.dep  — dependency manifest: {resolvedPath, contentHash} for EVERY
-//                source file in this child's whole subtree, plus every file it
-//                embeds with `DAT ... FILE` (load-bearing; read and re-validated
-//                BEFORE the .bin is handed back). It is validated beside the key,
-//                never hashed into it. This is what makes a cache hit safe to
-//                prune the recursion with: the entry vouches for its descendants,
+//                source file in this child's whole subtree, every file those
+//                sources kept with `#include`, plus every file it embeds with
+//                `DAT ... FILE` (load-bearing; read and re-validated BEFORE the
+//                .bin is handed back). It is validated beside the key, never
+//                hashed into it. This is what makes a cache hit safe to prune
+//                the recursion with: the entry vouches for its descendants,
 //                which are never visited on a hit.
+//                Since format 11 it also declares the entry's own sidecars:
+//                `sidecars: { bin, sym?, dbg? }`, the SHA-256 of the exact
+//                bytes set() wrote. A hit whose .bin, .sym or .dbg does not
+//                match that declaration -- or a .sym/.dbg present but not
+//                declared -- is CORRUPTION and fails loudly; it is never served
+//                and never silently recompiled. .meta is not declared.
 //
 // Why .dbg exists: each debug() call bakes a brkCode (an index into the
 // compile's shared DebugData table) into the child's binary. The actual
@@ -59,8 +67,9 @@
 //
 // IMPORTANT: any compile option that can change a child object's bytes MUST be
 // folded into computeKey(). Today that means enableDebug, defSymbols (the
-// propagated `#pragma exportdef` + CLI `-D` symbol set), and the resolution
-// context (top-level directory + -I list). If you add a new flag that affects
+// propagated `#pragma exportdef` + CLI `-D` symbol set), undefSymbols (CLI
+// `-U`, which blocks an exportdef in the subtree), and the resolution context
+// (top-level directory + -I list). If you add a new flag that affects
 // code generation (e.g. an optimization level), add it to CacheKeyInputs and
 // hash it in computeKey, AND bump CACHE_FORMAT_VERSION.
 //
@@ -94,7 +103,20 @@ import { BrkSite } from './objectImage';
  * Bumping this invalidates every existing cache entry by changing every key.
  * Old <key>.bin files become unreachable and are cleaned by --cache-clear.
  */
-export const CACHE_FORMAT_VERSION = 10;
+export const CACHE_FORMAT_VERSION = 11;
+// v11 (2026-12-03), one bump for four changes:
+//  - the .dep manifest lists every file a source in the subtree kept with
+//    `#include`. Before, editing a grandchild's include changed only the
+//    grandchild's key; the child above it hit and served the old bytes.
+//  - `-U` symbols are hashed into the key (`U:`). A -U that blocks a
+//    grandchild's `#pragma exportdef` changes what its siblings compile to,
+//    but a warm -U build hit the entry stored without it.
+//  - the .dep declares the entry's own sidecars (hash of .bin, .sym, .dbg).
+//    A .sym or .dbg swapped in from another entry, or damaged, was served.
+//  - the .dbg payload carries `removedBytes` (the distiller's share).
+// The bump is load-bearing: a format-10 entry has no include list and no
+// sidecar declaration, so under its old key it would be served stale or
+// refused as corrupt. A new key makes it unreachable instead.
 // v10 (2026-09-16): the .sym sidecar carries every compiled variant in the
 // subtree — raw symbols, VAR symbol sizes and own VAR size — attached to the
 // instance that compiled it, replacing per-source-file descendant symbols; each
@@ -144,6 +166,15 @@ export interface CacheKeyInputs {
    */
   defSymbols: string[];
   /**
+   * The CLI `-U` symbols. A `-U` stops a `#pragma exportdef` anywhere in the
+   * compile, so it changes what a subtree hands to its siblings and what its
+   * own descendants compile to -- while this child's own preprocessed text,
+   * and `defSymbols` at the moment of its lookup, can be identical with and
+   * without it. Hashed sorted and deduplicated, like `defSymbols`. Absent is
+   * the same as empty.
+   */
+  undefSymbols?: string[];
+  /**
    * Absolute directory of the TOP-LEVEL source file — the root every logical
    * name resolves against. Not this object's own directory.
    */
@@ -171,10 +202,38 @@ export interface ManifestEntry {
   hash: string;
 }
 
+/**
+ * The sidecars an entry was stored with: SHA-256 hex of the exact bytes set()
+ * wrote for each. `bin` is always declared; `sym` and `dbg` are declared
+ * exactly when set() wrote them (the compiler always writes both; a direct
+ * set() may omit either). `.meta` is diagnostic only and never declared.
+ */
+interface SidecarDeclaration {
+  bin: string;
+  sym?: string;
+  dbg?: string;
+}
+
 interface SerializedDepFile {
   cacheFormatVersion: number;
   entries: ManifestEntry[];
+  /** Required in format 11; a .dep without it can only have been hand-edited. */
+  sidecars?: SidecarDeclaration;
 }
+
+/** A cache file whose bytes are checked against the entry's declaration. */
+export type CacheSidecar = '.bin' | '.sym' | '.dbg' | '.dep';
+
+/**
+ * What a hit-path lookup found.
+ *  - `{ binary }`: the entry is current and every sidecar matches its
+ *    declaration. Counted as a hit.
+ *  - `{ corrupt }`: the entry's inputs are current, but the named file does
+ *    not match the declaration (or `.dep` declares nothing). Counted as
+ *    neither; the caller must refuse the build.
+ * A miss -- a changed input, or no `.bin` -- is `undefined`, not a result.
+ */
+export type CacheLookup = { binary: Uint8Array; corrupt?: undefined } | { corrupt: CacheSidecar; binary?: undefined };
 
 export interface CacheStoreOptions {
   metadata?: CacheMetadata;
@@ -471,6 +530,13 @@ export class ObjectCache {
     for (const sym of sortedDefs) {
       hash.update(`D:${sym}`);
     }
+    // CLI -U symbols, the same way. A -U blocks an exportdef anywhere in the
+    // subtree, so a warm -U build that hit an entry stored without it replayed
+    // the blocked export onto the siblings (N1).
+    const sortedUndefs = [...new Set((inputs.undefSymbols ?? []).map((s) => s.toUpperCase()))].sort();
+    for (const sym of sortedUndefs) {
+      hash.update(`U:${sym}`);
+    }
     // Resolution context. Which file a logical name reaches — `OBJ k : "kid"`,
     // or the `"blob.dat"` of a `DAT ... FILE` — is decided by the TOP-LEVEL
     // file's directory and the -I search list, not by this object's own
@@ -529,20 +595,81 @@ export class ObjectCache {
   }
 
   /**
-   * The hit path: return the cached binary only if the entry is still valid.
+   * The hit path: return the cached binary only if the entry is still valid
+   * and is the entry it claims to be.
    *
-   * Validation happens before the lookup so an entry whose inputs have changed
-   * is accounted as a MISS, which is what it is — the caller is about to
-   * compile. Keeping that here rather than in the caller means hit/miss
-   * statistics stay truthful without the compiler touching the counters.
+   * Two different questions, with two different answers:
+   *  - Are the entry's INPUTS current? Every file in the `.dep` manifest is
+   *    re-hashed. A change, or an absent `.bin` (an interrupted first store:
+   *    set() writes `.dep` before `.bin`), is a MISS -- `undefined`, counted
+   *    as a miss -- because the caller is about to compile, which is the
+   *    right response. Keeping that here means hit/miss statistics stay
+   *    truthful without the compiler touching the counters.
+   *  - Is the entry INTACT? The `.bin` is read once and its bytes hashed
+   *    against the `.dep`'s sidecar declaration, then `.sym` and `.dbg` are
+   *    checked by {@link verifySidecars}. A mismatch is not a changed input;
+   *    it is a damaged or spliced cache, and recompiling over it would hide
+   *    that. It returns `{ corrupt }`, counted as neither, and the caller
+   *    refuses the build.
    */
-  getIfValid(key: string): Uint8Array | undefined {
+  getIfValid(key: string): CacheLookup | undefined {
     if (!this.enabled) return undefined;
-    if (!this.isEntryValid(key)) {
+    const dep = this.readDepFile(key);
+    if (dep === undefined || !this.manifestIsCurrent(dep.entries)) {
       this._misses++;
       return undefined;
     }
-    return this.get(key);
+    let binary: Buffer;
+    try {
+      binary = fs.readFileSync(this.binPath(key));
+    } catch {
+      this._misses++;
+      return undefined;
+    }
+    const declared = sidecarDeclarationOf(dep);
+    if (declared === undefined) return { corrupt: '.dep' };
+    if (hashBytes(binary) !== declared.bin) return { corrupt: '.bin' };
+    const corrupt = this.checkDeclaredSidecars(key, declared);
+    if (corrupt !== undefined) return { corrupt };
+    this._hits++;
+    return { binary: new Uint8Array(binary) };
+  }
+
+  /**
+   * Does every `.sym` and `.dbg` for this key match the entry's declaration?
+   *
+   * Returns the first file that does not, or undefined when all do. A
+   * declared sidecar that is missing or whose bytes differ fails; so does a
+   * `.sym` or `.dbg` present for the key but not declared (it was not written
+   * by the set() that wrote this entry). A `.dep` that is missing, unreadable
+   * or declares nothing fails as `.dep`. The `.bin` is checked by getIfValid,
+   * which has its bytes in hand.
+   */
+  verifySidecars(key: string): CacheSidecar | undefined {
+    if (!this.enabled) return undefined;
+    const dep = this.readDepFile(key);
+    const declared = dep === undefined ? undefined : sidecarDeclarationOf(dep);
+    if (declared === undefined) return '.dep';
+    return this.checkDeclaredSidecars(key, declared);
+  }
+
+  private checkDeclaredSidecars(key: string, declared: SidecarDeclaration): CacheSidecar | undefined {
+    const checks: [CacheSidecar, string, string | undefined][] = [
+      ['.sym', this.symPath(key), declared.sym],
+      ['.dbg', this.dbgPath(key), declared.dbg]
+    ];
+    for (const [name, filePath, expected] of checks) {
+      let bytes: Buffer | undefined;
+      try {
+        bytes = fs.readFileSync(filePath);
+      } catch {
+        bytes = undefined;
+      }
+      if (expected === undefined ? bytes !== undefined : bytes === undefined || hashBytes(bytes) !== expected) {
+        return name;
+      }
+    }
+    return undefined;
   }
 
   /** Retrieve cached hit-replay info for a key. Returns undefined if the .dbg
@@ -582,13 +709,18 @@ export class ObjectCache {
    */
   getManifest(key: string): ManifestEntry[] | undefined {
     if (!this.enabled) return undefined;
+    return this.readDepFile(key)?.entries;
+  }
+
+  /** The parsed `.dep`, or undefined when missing, malformed or another format. */
+  private readDepFile(key: string): SerializedDepFile | undefined {
     const depPath = this.depPath(key);
     if (!fs.existsSync(depPath)) return undefined;
     try {
       const parsed = JSON.parse(fs.readFileSync(depPath, 'utf8')) as SerializedDepFile;
       if (parsed.cacheFormatVersion !== CACHE_FORMAT_VERSION) return undefined;
       if (!Array.isArray(parsed.entries)) return undefined;
-      return parsed.entries;
+      return parsed;
     } catch {
       return undefined;
     }
@@ -616,6 +748,11 @@ export class ObjectCache {
     if (!this.enabled) return false;
     const manifest = this.getManifest(key);
     if (manifest === undefined) return false;
+    return this.manifestIsCurrent(manifest);
+  }
+
+  /** Does every recorded file still hold the bytes it held at store time? */
+  private manifestIsCurrent(manifest: ManifestEntry[]): boolean {
     for (const entry of manifest) {
       let bytes: Buffer;
       try {
@@ -629,12 +766,16 @@ export class ObjectCache {
   }
 
   /** Store a compiled object in the cache. Writes sidecars first, binary
-   *  last, so an interrupted run never leaves a `.bin` without companions. */
+   *  last, so an interrupted run never leaves a `.bin` without companions.
+   *  Every payload is serialized before anything is written, so the `.dep`
+   *  can declare the hash of the exact bytes each sidecar receives while the
+   *  write order stays as it was. */
   set(key: string, binary: Uint8Array, options: CacheStoreOptions = {}): void {
     if (!this.enabled) return;
     if (!fs.existsSync(this.cacheDir)) {
       this.makeCacheDir();
     }
+    let symBytes: Buffer | undefined;
     if (options.symbols !== undefined) {
       const payload: SerializedSymFile = {
         cacheFormatVersion: CACHE_FORMAT_VERSION,
@@ -644,8 +785,9 @@ export class ObjectCache {
         variants: (options.variants ?? []).map(serializeVariant),
         instances: options.instances ?? []
       };
-      this.writeCacheFile(this.symPath(key), JSON.stringify(payload));
+      symBytes = Buffer.from(JSON.stringify(payload), 'utf8');
     }
+    let dbgBytes: Buffer | undefined;
     if (options.debugInfo !== undefined) {
       const payload: SerializedDbgFile = {
         cacheFormatVersion: CACHE_FORMAT_VERSION,
@@ -661,12 +803,22 @@ export class ObjectCache {
         subtreeExports: options.debugInfo.subtreeExports,
         removedBytes: options.debugInfo.removedBytes ?? 0
       };
-      this.writeCacheFile(this.dbgPath(key), JSON.stringify(payload));
+      dbgBytes = Buffer.from(JSON.stringify(payload), 'utf8');
+    }
+    if (symBytes !== undefined) {
+      this.writeCacheFile(this.symPath(key), symBytes);
+    }
+    if (dbgBytes !== undefined) {
+      this.writeCacheFile(this.dbgPath(key), dbgBytes);
     }
     if (options.manifest !== undefined) {
+      const sidecars: SidecarDeclaration = { bin: hashBytes(binary) };
+      if (symBytes !== undefined) sidecars.sym = hashBytes(symBytes);
+      if (dbgBytes !== undefined) sidecars.dbg = hashBytes(dbgBytes);
       const payload: SerializedDepFile = {
         cacheFormatVersion: CACHE_FORMAT_VERSION,
-        entries: options.manifest
+        entries: options.manifest,
+        sidecars
       };
       this.writeCacheFile(this.depPath(key), JSON.stringify(payload));
     }
@@ -727,6 +879,22 @@ export class ObjectCache {
   private depPath(key: string): string {
     return path.join(this.cacheDir, `${key}.dep`);
   }
+}
+
+/**
+ * The `.dep`'s sidecar declaration when it is well formed: `bin` a string,
+ * `sym` and `dbg` each absent or a string. Anything else -- including no
+ * declaration at all -- is undefined, which the hit path reports as a corrupt
+ * `.dep`: a format-11 `.dep` without one can only have been edited by hand.
+ */
+function sidecarDeclarationOf(dep: SerializedDepFile): SidecarDeclaration | undefined {
+  const declared: unknown = dep.sidecars;
+  if (typeof declared !== 'object' || declared === null) return undefined;
+  const { bin, sym, dbg } = declared as Record<string, unknown>;
+  if (typeof bin !== 'string') return undefined;
+  if (sym !== undefined && typeof sym !== 'string') return undefined;
+  if (dbg !== undefined && typeof dbg !== 'string') return undefined;
+  return { bin, sym, dbg };
 }
 
 // --- Variant serialization helpers -------------------------------------------

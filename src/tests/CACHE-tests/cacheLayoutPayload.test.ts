@@ -101,7 +101,7 @@ describe('layout payload: ObjectCache unit', () => {
     expect(cache.getLayoutPayload('1'.repeat(64))).toBeUndefined();
     expect(cache.getLayoutPayload('2'.repeat(64))).toBeUndefined();
     expect(cache.getLayoutPayload('3'.repeat(64))).toBeUndefined();
-    expect(CACHE_FORMAT_VERSION).toBe(10);
+    expect(CACHE_FORMAT_VERSION).toBe(11);
   });
 });
 
@@ -151,7 +151,9 @@ describe('layout payload: a cache filled without -m', () => {
         for (const name of fs.readdirSync(stage.cacheDir).filter((file) => file.endsWith('.sym'))) {
           fs.rmSync(path.join(stage.cacheDir, name));
         }
-        expect(() => compileSpin2(stage.dir, 'direct.spin2', `-q ${cacheFlags}`)).toThrow('missing or invalid .sym sidecar');
+        // The .dep declares the .sym (format 11), so its absence is caught
+        // there, before the payload is read.
+        expect(() => compileSpin2(stage.dir, 'direct.spin2', `-q ${cacheFlags}`)).toThrow('.sym sidecar does not match its manifest');
       } finally {
         stage.cleanup();
       }

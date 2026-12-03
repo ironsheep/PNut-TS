@@ -1,0 +1,10 @@
+' N1 regression: the sibling that compiles differently when the export is blocked.
+CON
+#ifdef UNDEF_SYM
+  SIB_VALUE = 2
+#else
+  SIB_VALUE = 3
+#endif
+
+PUB p() : r
+  r := SIB_VALUE

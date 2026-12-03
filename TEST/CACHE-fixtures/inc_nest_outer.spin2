@@ -1,0 +1,5 @@
+' A14 doubly nested: the outer include, which includes the inner one.
+#include "inc_nest_inner.spin2"
+
+PUB outer() : r
+  r := inner()

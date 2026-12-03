@@ -355,6 +355,10 @@ export class Compiler {
           // distinguishes contexts that produce different grandchild content
           // even when this child's own preprocessedLines is identical.
           defSymbols: this.context.preProcessorOptions.defSymbols,
+          // -U blocks an exportdef anywhere in this subtree, which changes
+          // what the subtree hands to later siblings without changing this
+          // child's own text or the defSymbols seen at this lookup.
+          undefSymbols: this.context.preProcessorOptions.undefSymbols,
           // The resolution root is the TOP-LEVEL file's directory, not this
           // child's — `DAT ... FILE` and OBJ names both resolve from there.
           // Two apps in one project reach the same library object through
@@ -364,8 +368,17 @@ export class Compiler {
         });
         // getIfValid re-hashes every file this entry was built from before
         // handing the binary back. An entry whose subtree changed is counted a
-        // miss and we fall through to a normal compile.
-        const cachedBinary = this.objectCache.getIfValid(cacheKey);
+        // miss and we fall through to a normal compile. An entry whose own
+        // files do not match what its .dep declares is a damaged cache, not a
+        // changed input: refuse it rather than compile over it.
+        const lookup = this.objectCache.getIfValid(cacheKey);
+        if (lookup?.corrupt !== undefined) {
+          throw new Error(
+            `Object cache: ${lookup.corrupt} sidecar does not match its manifest for [${srcFile.fileName}] ` +
+              `(key=${cacheKey.substring(0, 12)}...). Run with --cache-clear to rebuild.`
+          );
+        }
+        const cachedBinary = lookup?.binary;
         if (cachedBinary) {
           // Cache hit — inject cached binary into childImages, skip full compilation
           if (this.isLoggingOutline) this.logMessageOutline(`  -- CACHE HIT -- [${srcFile.fileName}], key=${cacheKey.substring(0, 12)}...`);
@@ -722,7 +735,18 @@ export class Compiler {
           // would make the next hit validate clean against an input that no
           // longer exists.
           const blobEntries: ManifestEntry[] = datFileList.map((datFile) => manifestEntryFor(datFile.fileSpec));
-          const subtreeManifest: ManifestEntry[] = mergeManifests(...descendantManifests, [manifestEntryFor(srcFile.fileSpec)], blobEntries);
+          // Every file this source kept with #include, nested ones included. Its
+          // text is in this object's own key, but NOT in the key of any parent
+          // that embeds this object's bytes, so editing a grandchild's include
+          // used to leave the parent hitting with the old bytes (A14). A file
+          // included more than once is listed more than once; hash it once.
+          const includeEntries: ManifestEntry[] = [...new Set(srcFile.includedFileSpecs)].map(manifestEntryFor);
+          const subtreeManifest: ManifestEntry[] = mergeManifests(
+            ...descendantManifests,
+            [manifestEntryFor(srcFile.fileSpec)],
+            includeEntries,
+            blobEntries
+          );
           if (depth > 0) {
             this.subtreeManifests.push(subtreeManifest);
           }
@@ -804,7 +828,8 @@ export class Compiler {
             };
             // Always store .dbg in v1.54.6+. Its absence on a future hit
             // unambiguously signals corruption (partial write or stale entry
-            // that slipped through key-version protection).
+            // that slipped through key-version protection); since format 11
+            // the .dep declares its hash, so getIfValid reports that first.
             // Relativise this subtree's instances so they can be replanted
             // under a different parent on a later hit.
             // Each descendant carries the variant ITS compile (or replay)
