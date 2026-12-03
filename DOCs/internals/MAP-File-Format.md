@@ -1,8 +1,47 @@
-# PNut-TS `.map` File Format
+# PNut-TS - `.map` File Format
+A joint project between Chip Gracey and Stephen M Moraco.
 
-**Status:** specification of the `.map` format written by PNut-TS 1.55.8. The
-format changed in 1.55.8; maps from earlier releases use different sections and
-columns.
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll find the specification of the `.map` file: the concepts, the exact section and column grammar, and a worked example, in enough detail to write a parser against.
+
+## Table of Contents
+
+On this Page:
+
+- [Overview](#overview) - images, instances and the example's rules
+- [Requesting a map, and what it is called](#requesting-a-map-and-what-it-is-called) - `-m`, the file name, and what happens when a map cannot be written
+- [Concepts](#concepts) - images, instances, paths, addresses
+- [Lexical conventions](#lexical-conventions) - lines, tables, tokens, ordering
+- [File skeleton](#file-skeleton) - the six sections
+- [Header](#header) - the banner
+- [`=== SUMMARY ===`](#-summary-) - counts, totals and the legend
+- [`=== OBJECT TREE ===`](#-object-tree-) - one row per instance
+- [`=== MEMORY LAYOUT ===`](#-memory-layout-) - images and VAR blocks
+- [`=== OBJECT DETAILS ===`](#-object-details-) - methods, DAT, labels, slots, VAR
+- [`=== ADDRESS INDEX ===`](#-address-index-) - find a symbol from an address
+- [`=== SYMBOL INDEX ===`](#-symbol-index-) - find the addresses of a name
+- [Arrays](#arrays), [Shared images and forks](#shared-images-and-forks), [PASM-only programs](#pasm-only-programs), [Cache parity](#cache-parity)
+- [Worked example](#worked-example) - four source files and the map they produce
+- [Notes for parser authors](#notes-for-parser-authors)
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Theory of Operations](Theory-of-Operations.md) - Phase 7.3 summarizes the map
+- [Object Cache Theory of Operations](Object-Cache-Theory-of-Operations.md) - why a warm build writes the same map
+- [PNut-TS documentation index](../README.md) - the rest of the documentation
+
+**Status:** specification of the `.map` format written by PNut-TS 1.55.8 and
+since. The format changed in 1.55.8; maps from earlier releases use different
+sections and columns. One entry has changed since 1.55.8: a hub `DAT STRUCT` is
+listed as DAT data (see the `DAT` table).
 
 ## Overview
 
@@ -11,7 +50,7 @@ written to teach two ideas, and every section is organized around them:
 
 - An **image** is compiled code plus DAT. When several instances compile to the
   same bytes, the compiler keeps one image and every one of those instances runs
-  it — so they also share its DAT.
+  it - so they also share its DAT.
 - An **instance** is the top object, or one `OBJ` declaration or array element
   beneath it. **Each instance has its own VAR**, even when it shares its image
   with other instances.
@@ -43,6 +82,15 @@ The file is assembled in memory and written with one synchronous write, so a
 tool that reads it after the compiler reports `Wrote <name>.map` sees the
 complete file.
 
+The map is PNut-TS's own explanatory output, not part of the build. A map that
+cannot be built or written is reported as
+`WARNING: memory map not written: <reason>` and the build continues: the
+listing and the binary are still written. A `.map` left by an earlier build is
+removed, so a map beside the new binary always describes it
+(`Compiler.mapStepOrWarn()`, `src/classes/compiler.ts`). A cog label whose
+object offset is past `$40000` is not such a case: the full 20-bit offset is
+decoded.
+
 ---
 
 ## Concepts
@@ -51,8 +99,8 @@ complete file.
 
 Every distinct compiled object occupies one region of the image. Regions are
 laid end to end from address `$00000`; each is padded with 0 to 3 bytes to a
-long boundary before the next one starts. An image's **size** is its own bytes —
-header, DAT and method code — without that padding and without its children,
+long boundary before the next one starts. An image's **size** is its own bytes
+(header, DAT and method code), without that padding and without its children,
 which are separate images.
 
 Images are numbered `#1`, `#2`, … in ascending address order. `#1` is always the
@@ -65,9 +113,9 @@ That is decided by the bytes, not by the declaration:
 |---|---|
 | The same object declared twice with no overrides, or with identical overrides | one image, two instances |
 | Elements of one `OBJ` array | one image, one instance per element |
-| An override that changes any byte — a DAT layout, a constant pushed by code, a method's size | a **fork**: separate images, each with its own method entries and DAT offsets |
+| An override that changes any byte - a DAT layout, a constant pushed by code, a method's size | a **fork**: separate images, each with its own method entries and DAT offsets |
 | An override that changes only the VAR size, when no byte of code depends on it | one image; the instances' VAR blocks differ in size |
-| Two differently named source files that compile to the same bytes | one image; its `Source` cell lists both files (the compiler also warns `Duplicate source`) |
+| Two source files that compile to the same bytes, whether named differently or sharing a name in two folders | one image; its `Source` cell lists each distinct file name once, in ordinal order (so two copies sharing a name show that name once). Files are told apart by resolved path, not by name, so two same-named files in two folders are two files. When their source bytes are identical the compiler also warns `Duplicate source` |
 
 Because a shared image holds its DAT once, every instance of that image reads
 and writes the same DAT bytes. That is the **shared DAT** the legend names.
@@ -79,7 +127,7 @@ instance per parent instance, and an array declaration `d[3]` contributes one
 instance per element. A declaration inside an object that is itself used twice
 therefore produces two instances.
 
-Every instance of a Spin program has its own VAR block — its **own VAR**. The
+Every instance of a Spin program has its own VAR block - its **own VAR**. The
 first long of each block is reserved for the interpreter, so the block is at
 least 4 bytes and the first VAR symbol sits at offset `+$00004`. VAR symbols
 follow in declaration order with no padding between them, and the block is then
@@ -106,7 +154,7 @@ never appears as a prefix of another path.
 ### Addresses
 
 Every address in the map is an **offset from the first byte of the top object's
-image** — the same numbering as the hex dump in the `.lst` listing and the image
+image** - the same numbering as the hex dump in the `.lst` listing and the image
 bytes of the `.obj` file.
 
 The `.bin` written by the same compile holds other bytes before the image, so
@@ -212,8 +260,8 @@ require it.
 
 ### Lists and array runs
 
-In a list cell, consecutive items that are elements of **one** array —
-identical text up to the final `[index]`, with indices ascending by one — are
+In a list cell, consecutive items that are elements of **one** array
+(identical text up to the final `[index]`, with indices ascending by one) are
 written as a run when there are three or more of them: `D[0],D[1],D[2],D[3]`
 becomes `D[0..3]`. Two elements stay as `D[0],D[1]`. Runs are never formed
 across different parents: `A[0].L[0],A[0].L[1],A[1].L[0],A[1].L[1]` has no run
@@ -335,7 +383,7 @@ For a PASM-only program (see PASM-only programs):
 ### Totals
 
 `Code/DAT bytes` is the image length: every image plus its padding. `VAR bytes`
-is the sum of every instance's VAR block — `0` for a PASM-only program.
+is the sum of every instance's VAR block - `0` for a PASM-only program.
 `Total bytes` is their sum. `Hub base` is the image's offset in the `.bin`
 written by the same compile (see Addresses), as an address token. Labels are
 padded to 16 characters; the three byte counts are right-aligned to the width of
@@ -483,7 +531,9 @@ table is always present for a Spin program.
   BYTE  BUFFER  +$00008  $000BC
 ```
 
-DAT labels assembled in hub mode — every DAT label not under an `ORG`.
+DAT labels assembled in hub mode (every DAT label not under an `ORG`), and DAT
+`STRUCT` symbols. A hub `DAT STRUCT` is DAT data of type `STRUCT`, never a
+`PASM labels` row: it is declared in hub mode only, so it is always hub data.
 
 | Column | Content |
 |---|---|
@@ -731,7 +781,7 @@ same offset. Both indexes carry the same distinct rows.
 A top file with no `PUB` compiles in PASM mode: the image is its DAT bytes with
 no object header, no methods, no child objects and no VAR.
 
-- `SUMMARY` prints the PASM-only sentence, `VAR bytes 0`, and the hub base —
+- `SUMMARY` prints the PASM-only sentence, `VAR bytes 0`, and the hub base,
   `$00000` unless a clock setting or `-d` puts code before the image.
 - `OBJECT TREE` holds `  (none)`.
 - `MEMORY LAYOUT` has one Images row for `#1`, with `Instances` `-`, and no VAR
@@ -1096,7 +1146,7 @@ Generated: 2026-09-16T20:00:00.000Z
   `demo_motor.spin2` one: 5 declarations. `led[3]` gives three instances, and
   `log` gives one under each of `LEFT` and `RIGHT`; with the top, 9 instances.
 - **The array.** `LED[0..2]` run image `#2`, 31 bytes at `$00074`. Each element
-  has its own 8-byte VAR block — the reserved long, then `STATE` at `+$00004` —
+  has its own 8-byte VAR block - the reserved long, then `STATE` at `+$00004`,
   at `$00124`, `$0012C` and `$00134`.
 - **Identical copies.** `LEFT` and `RIGHT` share `#3`: `GO` has one address,
   `$000A4`. Their VAR blocks are 12 bytes: `SPEED` at `+$00004`, `LIMIT` at
@@ -1116,7 +1166,7 @@ Generated: 2026-09-16T20:00:00.000Z
   block, and its instruction sits at `$0008A`, inside `TOGGLE`'s code.
 - **Padding.** Image `#2` ends at `$00092` and `#3` starts at `$00094`: one
   byte of padding. The images and padding end at `$0011B`, so the first VAR
-  block starts at `$0011C` — `Code/DAT bytes` 284.
+  block starts at `$0011C` - `Code/DAT bytes` 284.
 - **Hub base.** The image starts `$01888` bytes into `map_demo.bin`, after the
   interpreter, so `MAIN` runs at hub `$0004A` + `$01888` = `$018D2`. A `-d`
   build of the same source prints a different hub base.
@@ -1151,3 +1201,40 @@ Generated: 2026-09-16T20:00:00.000Z
   - for every instance `P` and child slot `k`, the child's VAR block starts at
     `P`'s VAR block start plus slot `k`'s `VAR` offset;
   - an image's `Instances` list is exactly the tree rows naming that image.
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../copyright) | [License](../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

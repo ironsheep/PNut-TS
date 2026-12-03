@@ -201,60 +201,67 @@
       "class": "governed",
       "covers": [
         "compiler-core",
-        "preprocessor"
+        "preprocessor",
+        "cli"
       ],
-      "verified": "1.55.8"
+      "verified": "1.55.13"
     },
     "DOCs/internals/Distiller-Theory-of-Operations.md": {
       "class": "governed",
       "covers": [
-        "distiller"
+        "distiller",
+        "compiler-core"
       ],
-      "verified": "1.55.8"
+      "verified": "1.55.13"
     },
     "DOCs/internals/Flash-Loader-Theory-of-Operations.md": {
       "class": "governed",
       "covers": [
-        "flash-loader"
+        "flash-loader",
+        "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/SingleStep-Debugger-Theory-of-Operations.md": {
       "class": "governed",
       "covers": [
         "debug"
       ],
-      "verified": null
+      "verified": "1.55.13",
+      "note": "Sections 2 to 8 and 10 to 11 describe PNut's Pascal and P2 stub sources, which this sprint did not touch; section 9 (the compiler side) was checked against the current source."
     },
     "DOCs/internals/Spin2-Interpreter-v55-Theory-of-Operations.md": {
       "class": "governed",
       "covers": [
         "interpreter"
       ],
-      "verified": "1.55.0"
+      "verified": "1.55.13",
+      "note": "Version-pinned to the v55 interpreter, whose source is unchanged since 2026-05-13. Re-checked 2026-12-03: the banner, the layout constants, the cited line numbers that were sampled, and the slot counts."
     },
     "DOCs/internals/SPIN2-BIN-Format.md": {
       "class": "governed",
       "covers": [
         "object-format"
       ],
-      "verified": "1.55.8",
-      "note": "Re-verified 2026-09-17 (punch list 13a): all line-number citations replaced with symbol/routine names, every claim re-checked against current source and a real compiled .bin."
+      "verified": "1.55.13",
+      "note": "Cites symbols, not line numbers. Re-verified 2026-12-03 against the current source and a real compiled .bin."
     },
     "DOCs/internals/Object-Cache-Theory-of-Operations.md": {
       "class": "governed",
       "covers": [
-        "object-cache"
+        "object-cache",
+        "compiler-core"
       ],
-      "verified": "1.55.8",
-      "note": "Describes the SHIPPED cache mechanism. The roadmap and analysis documents kept as local process records argue decisions; this one describes behavior."
+      "verified": "1.55.13",
+      "note": "Describes the SHIPPED cache mechanism, cache format 11. The roadmap and analysis documents kept as local process records argue decisions; this one describes behavior."
     },
     "DOCs/internals/MAP-File-Format.md": {
       "class": "governed",
       "covers": [
-        "map-file"
+        "map-file",
+        "compiler-core"
       ],
-      "verified": "1.55.8",
+      "verified": "1.55.13",
       "note": "Parser-grade .map spec. Previously the map-file area had ZERO covering documents, so mapGenerator.ts could change without staling anything."
     },
     "DOCs/internals/TECHNICAL-DEBT.md": {
@@ -262,33 +269,35 @@
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/PASM2-ASSEMBLY-LABELS.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": "1.55.4"
+      "verified": "1.55.13"
     },
     "DOCs/internals/DEBUG-WINDOW-DIRECTIVE-MATRIX.md": {
       "class": "governed",
       "covers": [
         "debug"
       ],
-      "verified": "1.55.0"
+      "verified": "1.55.13",
+      "note": "Cites REF-V52A/DebugDisplayUnit.pas, which this sprint did not touch. About 25 of its line citations were re-checked against that file on 2026-12-03 and one range was corrected; the rest were not re-read."
     },
     "DOCs/internals/MANUAL-FEATURE-DISTRIBUTION-GUIDE.md": {
       "class": "governed",
       "covers": [],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/PLL-Clock-Mode-Selection.md": {
       "class": "governed",
       "covers": [
-        "flash-loader"
+        "flash-loader",
+        "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/language-specification/README.md": {
       "class": "governed",

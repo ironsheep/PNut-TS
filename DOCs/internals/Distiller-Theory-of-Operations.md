@@ -1,4 +1,38 @@
-# PNut-TS Object Distiller Theory of Operations
+# PNut-TS - Object Distiller Theory of Operations
+A joint project between Chip Gracey and Stephen M Moraco.
+
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how the object distiller finds byte-identical child objects in a compiled image, removes the extra copies, and reconnects the object table. Every claim cites the source routine it comes from.
+
+## Table of Contents
+
+On this Page:
+
+- [Overview](#overview) - what the distiller removes, and when it runs
+- [Purpose and Benefits](#purpose-and-benefits) - what it saves and what it leaves alone
+- [Architecture Overview](#architecture-overview) - the classes and files
+- [Distiller Record Structure](#distiller-record-structure) - the per-object record
+- [Distiller Process Flow](#distiller-process-flow) - the five phases, and what the removed-byte total counts
+- [DistillerList API](#distillerlist-api) - the record collection
+- [Integration Points](#integration-points) - where the distiller sits in the compile
+- [Performance Characteristics](#performance-characteristics) - time and space per phase
+- [Error Handling](#error-handling) - the one internal check
+- [Map Generation Integration](#map-generation-integration) - why the `.map` does not read the distiller
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Theory of Operations](Theory-of-Operations.md) - the compile flow this routine sits in
+- [Object Cache Theory of Operations](Object-Cache-Theory-of-Operations.md) - how a cache hit carries its subtree's removed bytes
+- [SPIN2 .bin format](SPIN2-BIN-Format.md) - the object layout the distiller walks
+- [PNut-TS documentation index](../README.md) - the rest of the documentation
 
 ## Overview
 
@@ -6,7 +40,7 @@ The **Object Distiller** (`ObjectDistiller.distillObjects()`,
 `src/classes/objectDistiller.ts`) removes byte-identical duplicate child
 object images from the compiled binary. It runs from
 `SpinResolver.distill_obj_blocks()`, called after `compile_obj_blocks()` has
-already assembled every child into the parent's `objImage` — see "Distiller
+already assembled every child into the parent's `objImage` - see "Distiller
 Process Flow" below for exactly how much it removes and when.
 
 ## Purpose and Benefits
@@ -15,7 +49,7 @@ Process Flow" below for exactly how much it removes and when.
 1. **Binary Size Optimization**: `eliminateRedundantObjects()` drops a
    redundant object's bytes outright (Phase 3/4 below); `distillObjects()`
    returns the exact count removed
-2. **Memory Efficiency**: reduces the compiled **code** footprint only — see
+2. **Memory Efficiency**: reduces the compiled **code** footprint only - see
    "Performance Impact" below for what it does not touch
 3. **Code Deduplication**: `areRecordsEquivalent()` requires identical size,
    identical sub-object-ID list and identical binary content before two
@@ -27,18 +61,21 @@ Process Flow" below for exactly how much it removes and when.
 ### Performance Impact
 - **Size Reduction**: `distillObjects()`'s return value
   (`startingOffset - objImage.offset`, added into `this.distilledBytes`) is
-  the exact byte count removed — see "Optimization Impact" below; there is no
+  the exact byte count removed from that one object's image. The listing's
+  `Redundant OBJ bytes removed:` line is the running total of those values over
+  every object compiled, plus the share a cache hit adds back - see "What the
+  removed-byte total counts" below and "Optimization Impact"; there is no
   fixed or typical percentage
 - **Memory Savings**: **code/program memory only.** The distiller compares
   and removes object **code** bytes; it never reads or writes a VAR offset
   (VAR offsets are the second LONG of each sub-object table slot, backpatched
-  by `compile_obj_blocks()` before distillation runs — see
+  by `compile_obj_blocks()` before distillation runs - see
   [Theory-of-Operations.md](Theory-of-Operations.md) §4.2 "Object Instance
   Spacing"). Each surviving reference to a deduplicated object still gets its
   own VAR allocation; distillation does not reduce VAR memory.
 - **Runtime Efficiency**: eliminated objects are removed outright (Phase 4),
-  so the surviving, deduplicated object's own bytes — and thus its runtime
-  behavior — are unchanged from before distillation
+  so the surviving, deduplicated object's own bytes - and thus its runtime
+  behavior - are unchanged from before distillation
 
 ## Architecture Overview
 
@@ -89,7 +126,7 @@ class DistillerRecord {
 // still what dedup compares. It is NO LONGER how the `.map` file's hierarchy is
 // derived; that changed again in v1.55.8.
 //
-// NOTE (v1.55.8): `mapGenerator` no longer reads distiller records at all — by
+// NOTE (v1.55.8): `mapGenerator` no longer reads distiller records at all - by
 // RECORD index or otherwise. The `.map` file is built from `ObjectLayout`
 // (`src/classes/objectLayout.ts`), which walks the compiled image's own object
 // header tables directly, following the Spin2 interpreter's object-call rule.
@@ -116,10 +153,11 @@ Record Structure:
 ### Entry Point
 
 The distiller is invoked from `SpinResolver.distill_obj_blocks()`, which only
-runs in SPIN2 mode (`this.pasmMode == false` — a PASM2-only top object has no
+runs in SPIN2 mode (`this.pasmMode == false` - a PASM2-only top object has no
 object tree to distill) and accumulates bytes removed across calls:
 
 ```typescript
+// logging lines omitted
 private distill_obj_blocks() {
   if (this.pasmMode == false) {
     const bytesRemoved = this.objectDistiller.distillObjects(this.objImage);
@@ -127,6 +165,33 @@ private distill_obj_blocks() {
   }
 }
 ```
+
+### What the removed-byte total counts
+
+`SpinResolver.distilledBytes` is one running total for the whole compile
+(`src/classes/spinResolver.ts`, read through `removedBytes`). The listing
+writer, `P2List()` in `src/classes/spin2Parser.ts`, prints
+`Redundant OBJ bytes removed:` only when that total is greater than zero, so a
+tree with nothing shared prints no such line. Two rules keep the total true:
+
+- **Each object starts with empty per-object tables.** In
+  `Compiler.compileRecursively()` (`src/classes/compiler.ts`) the shared
+  `objectData` (child object bytes) and `datFileData` (`DAT ... FILE` bytes)
+  buffers are cleared for **every** object, not only for one that has children
+  or `FILE` statements. Before this was fixed, an object with neither read the
+  previous object's offsets and `FILE` data, and the listing counted bytes
+  nothing had removed. A child's `FILE` data no longer leaks into its
+  parent's either. The comment above the `Redundant` line in `P2List()` records
+  the case that exposed it: `LARGE-tests/TOF/isp_180degrFOV_TOFsensor` printed
+  1,676 where PNut prints no line, with identical `OBJ bytes`.
+- **A cached subtree carries its share.** When a child is stored in the object
+  cache, `compileRecursively()` records the difference between the total after
+  its compile and the total before it (`removedBytes`, covering the child and
+  its descendants) in the entry's `.dbg` sidecar. On a hit the compile that
+  would have removed those bytes is skipped, so the hit calls
+  `Spin2Parser.addRemovedBytes()` with the stored share, and the warm listing
+  agrees with the cold one. An entry written before the field existed reads as
+  0. See [Object Cache Theory of Operations](Object-Cache-Theory-of-Operations.md).
 
 ### Five-Phase Algorithm
 
@@ -237,7 +302,10 @@ Rebuild Process:
    ├── Copy object binary data to new position
    ├── Update record offset to new location
    └── Maintain object alignment
-3. Replace original objImage content with compacted version
+3. Move each break-site (`brkSites`) recorded in the image to its object's new
+   position, and drop any site inside a removed object (the surviving twin
+   carries its own sites for the identical content)
+4. Replace original objImage content with compacted version
 ```
 
 ### Phase 5: Reconnect (`reconnectReferences()`)
@@ -264,8 +332,10 @@ The `DistillerList` class provides collection management:
 | `removeRecordAt(index)` | Remove record at index |
 | `findRecordIndexByObjectId(id)` | Find record by object ID (masks bit 31) |
 | `replaceSubObjectId(oldId, newId)` | Bulk update all sub-object references |
+| `requireRecordAt(index)` | Get record by index, or throw when absent |
+| `recordCount` | Number of records held |
+| `clear()` | Empty the list (the start of every `distillObjects()` call) |
 | `records()` | Generator for iteration with index |
-| `forEach(callback)` | Iteration helper |
 
 ## Integration Points
 
@@ -277,10 +347,11 @@ compile_var_blocks() / compile_sub_blocks_id()   (symbol/method IDs)
 compile_dat_blocks() / compile_sub_blocks()       (bytecode/PASM2 generation)
 compile_obj_blocks()                              (child binaries copied in, VAR offsets patched)
 distill_obj_blocks() → ObjectDistiller.distillObjects()   ← this document
+collapse_debug_data()                             (debug builds, top object only: compresses the debug data)
 compile_final()                                   (checksum + symbol table, this object only)
 ```
 `ComposeRam()`'s final `.bin`/`.obj` writes happen later still, once every
-object in the tree has been through this sequence — see
+object in the tree has been through this sequence - see
 [Theory-of-Operations.md](Theory-of-Operations.md) Phase 6.
 
 ### Location in Code
@@ -305,7 +376,7 @@ private logMessage(message: string): void {
 |-------|------------|-------|
 | Build | O(n) | n = number of objects |
 | Scrub | O(n×m) | m = average sub-objects |
-| Eliminate | O(n²) | Object comparison loop |
+| Eliminate | O(n²) per pass | Object comparison loop; `distillObjects()` repeats the pass until it removes nothing |
 | Rebuild | O(n) | Single pass copy |
 | Reconnect | O(n×m) | Recursive reference fixup |
 
@@ -317,7 +388,7 @@ private logMessage(message: string): void {
 ### Optimization Impact
 `distillObjects()` returns the exact byte count it removed
 (`startingOffset - objImage.offset`); how much that is depends entirely on how
-many byte-identical child object instances a given source tree compiles —
+many byte-identical child object instances a given source tree compiles;
 there is no fixed or typical percentage to cite. Eliminated objects are
 removed from the image outright (Phase 4), so runtime behavior for the
 surviving, deduplicated object is identical to the pre-distillation copy.
@@ -338,7 +409,7 @@ if (matchIndex < 0) {
 **As of v1.55.8, the map generator does not use the distiller at all.** The
 `.map` file is built from `ObjectLayout` (`src/classes/objectLayout.ts`), which
 derives every image and instance fact from the compiled image's own object
-header tables — see `DOCs/internals/MAP-File-Format.md`. The distiller still
+header tables - see `DOCs/internals/MAP-File-Format.md`. The distiller still
 exposes its record list (below) for dedup's own use; nothing in map generation
 reads it.
 
@@ -351,7 +422,7 @@ public get records(): DistillerList {
 ## Conclusion
 
 `ObjectDistiller.distillObjects()` runs its five phases (Build, Scrub,
-Eliminate, Rebuild, Reconnect — detailed above) once per SPIN2-mode object,
+Eliminate, Rebuild, Reconnect - detailed above) once per SPIN2-mode object,
 from `SpinResolver.distill_obj_blocks()`, and removes byte-identical
 duplicate child object **code** from that object's compiled image before
 `compile_final()` appends the checksum and symbol table (see
@@ -359,3 +430,40 @@ duplicate child object **code** from that object's compiled image before
 affect VAR memory (see "Performance Impact" above) and, as of v1.55.8, its
 records are not read by map generation (see "Map Generation Integration"
 above).
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../copyright) | [License](../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

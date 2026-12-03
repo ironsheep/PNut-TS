@@ -1,14 +1,27 @@
-# Single-Step Debugger: Theory of Operations
+# PNut-TS - Single-Step Debugger Theory of Operations
+A joint project between Chip Gracey and Stephen M Moraco.
+
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how the PNut single-step debugger works end to end, from the P2-side debug stub and the serial protocol to the host window and the compiler's debug data. The host side is PNut's Pascal code, which PNut-TS does not reimplement; the compiler side is PNut-TS's own, and section 9 describes it.
 
 > **Scope**: This document covers the PNut single-step debugger for the Parallax Propeller 2 (P2) microcontroller. It describes the complete debug system: the P2-side debug stub, the host-side debugger window, the serial communications protocol, the screen layout, user interaction, and breakpoint handling.
 >
-> **Reference Source**: `REF-V52A/` directory — PNut v52a Pascal and x86 assembly source. Key files: `DebuggerUnit.pas` (host UI), `DebugUnit.pas` (dispatcher), `Spin2_debugger.spin2` (P2 stub, embedded in `p2com.asm`), `GlobalUnit.pas` (shared state), `SerialUnit.pas` (serial layer).
+> **Reference Source**: `REF-V52A/` directory - PNut v52a Pascal and x86 assembly source. Key files: `DebuggerUnit.pas` (host UI), `DebugUnit.pas` (dispatcher), `Spin2_debugger.spin2` (P2 stub, embedded in `p2com.asm`), `GlobalUnit.pas` (shared state), `SerialUnit.pas` (serial layer).
 >
 > **Upstream Repository**: https://github.com/parallaxinc/P2_PNut_Public
 
 ---
 
 ## Table of Contents
+
+On this Page:
 
 1. [Architecture Overview](#1-architecture-overview)
 2. [P2-Side Debug Stub](#2-p2-side-debug-stub)
@@ -91,6 +104,13 @@
     - [SFR Register Names](#113-sfr-register-names)
     - [Event Names](#114-event-names)
     - [Debug ROM Disassembly Strings](#115-debug-rom-disassembly-strings)
+12. [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Theory of Operations](Theory-of-Operations.md) - Phase 6.2.3 covers how the compiler inserts the debugger
+- [Debug display window directive matrix](DEBUG-WINDOW-DIRECTIVE-MATRIX.md) - the nine display windows this page leaves out
+- [PNut-TS documentation index](../README.md) - the rest of the documentation
 
 ---
 
@@ -267,7 +287,7 @@ The `rdreg`/`rwreg` routines handle reading/writing any cog register address, ac
 The debugger uses an overlay strategy to fit its code within the cog's 496-register program space (`$004`-`$1F7`):
 
 - **Static portion**: Core debug entry, exit, serial TX/RX, state capture
-- **Overlay portions**: Breakpoint handler, normal DEBUG message handler — loaded from hub as needed via `RDLONG` with `SETQ`
+- **Overlay portions**: Breakpoint handler, normal DEBUG message handler - loaded from hub as needed via `RDLONG` with `SETQ`
 
 When a breakpoint occurs, the breakpoint handler overlay is loaded into the overlay area, overwriting the normal-message handler.
 
@@ -399,7 +419,7 @@ P2 ----[64 pins: smart data]---> Host
 
 7. **COGBRK request**: 1 long via `TLong`. Bit N = 1 to force an asynchronous break in cog N. Cleared to 0 after sending.
 
-8. **STALL/BRK command**: 1 long via `TLong`. Either `$00000800` (stall — keep cog halted) or a break condition word (resume execution with these break triggers).
+8. **STALL/BRK command**: 1 long via `TLong`. Either `$00000800` (stall - keep cog halted) or a break condition word (resume execution with these break triggers).
 
 #### Phase 3: P2 Sends Requested Data
 
@@ -517,13 +537,13 @@ Running (no break) --[250ms timeout]--> Dimmed display, "Break" button shown
 When the user presses SPACE (single Go) with `BreakValue = $001` (break on MAIN):
 
 1. Host sets `StallBrk := BreakValue` ($001)
-2. Protocol sends `TLong(StallBrk)` to P2 — the P2 receives $001
+2. Protocol sends `TLong(StallBrk)` to P2 - the P2 receives $001
 3. Host immediately sets `StallBrk := StallCmd` ($800)
 4. P2 exits debug ISR with condition $001 (break on every MAIN instruction)
 5. P2 executes one MAIN instruction
 6. BRK fires, P2 re-enters debug ISR, sends new state
 7. Host receives state, renders display
-8. Protocol sends `TLong(StallBrk)` — now $800 — P2 stays halted
+8. Protocol sends `TLong(StallBrk)` - now $800 - P2 stays halted
 9. Display shows the result of one instruction step
 
 ### 4.4 Repeat Mode Throttling
@@ -562,12 +582,12 @@ Three `TBitmap` objects (24-bit RGB) eliminate flicker:
 
 | Bitmap | Purpose |
 |---|---|
-| `Bitmap[2]` | **Base template** — drawn once at window creation with all static elements (boxes, labels, button outlines). Restored at the start of each breakpoint. |
-| `Bitmap[0]` | **Working frame** — starts as a copy of `Bitmap[2]`, then dynamic data (values, highlights) is drawn on top. |
-| `Bitmap[1]` | **Display copy** — `Bitmap[0]` is copied here, then to the screen canvas. Prevents tearing during draw. |
+| `Bitmap[2]` | **Base template** - drawn once at window creation with all static elements (boxes, labels, button outlines). Restored at the start of each breakpoint. |
+| `Bitmap[0]` | **Working frame** - starts as a copy of `Bitmap[2]`, then dynamic data (values, highlights) is drawn on top. |
+| `Bitmap[1]` | **Display copy** - `Bitmap[0]` is copied here, then to the screen canvas. Prevents tearing during draw. |
 
 Per-breakpoint sequence:
-1. `Bitmap[0].Canvas.Draw(0, 0, Bitmap[2])` — restore from base
+1. `Bitmap[0].Canvas.Draw(0, 0, Bitmap[2])` - restore from base
 2. Draw all dynamic content onto `Bitmap[0]`
 3. Copy `Bitmap[0]` to `Bitmap[1]`, then `Bitmap[1]` to screen
 
@@ -707,7 +727,7 @@ On each breakpoint, the display is redrawn in this order:
 11. Draw STACK values (8 x 8 hex digits)
 12. Draw interrupt status (INT1/INT2/INT3: event name + idle/wait/busy)
 13. Draw pointer data (FPTR, PTRA, PTRB: hex bytes + ASCII)
-14. Draw status indicators (INIT, STALLI, STR, MOD, LUTS — highlighted if active)
+14. Draw status indicators (INIT, STALLI, STR, MOD, LUTS - highlighted if active)
 15. Draw pin registers (DIR/OUT/IN: 64-bit binary, split by bytes)
 16. Draw hub data (8 rows of 16 bytes: address + hex + ASCII)
 17. Draw disassembly (16 lines with PC highlight and breakpoint markers)
@@ -786,7 +806,7 @@ Displays 16 lines of disassembled P2 instructions. Three modes controlled by `Di
 - **Disassembled text**: Via `P2Disassemble` (external x86 assembly routine). Addresses `$1F8`-`$1FF` show `[ROM]` prefix with hardcoded debug ROM strings.
 
 **Visual indicators**:
-- **PC line**: Inverse highlight — rounded rectangle in `cData` color behind instruction, text in `cBox2` color
+- **PC line**: Inverse highlight - rounded rectangle in `cData` color behind instruction, text in `cBox2` color
 - **SKIP**: If the instruction's SKIP bit is set, a semi-transparent strikethrough shape (opacity 160)
 - **Address breakpoint**: If address breakpoint matches a visible line, semi-transparent highlight in `cName` color (opacity 64)
 
@@ -857,8 +877,8 @@ Clickable: values treated as code/hub pointers for navigation.
 
 Three interrupt levels (INT1/INT2/INT3), each showing:
 
-- **Event name**: From `DebuggerMsg[mBRKCZ]` — 4-bit fields: INT1 at bits 11..8, INT2 at bits 15..12, INT3 at bits 19..16. Maps to event name (INT, CT1, CT2, ..., QMT).
-- **State**: From `DebuggerMsg[mBRKCZ]` — 2-bit fields: INT1 at bits 1..0, INT2 at bits 3..2, INT3 at bits 5..4.
+- **Event name**: From `DebuggerMsg[mBRKCZ]` - 4-bit fields: INT1 at bits 11..8, INT2 at bits 15..12, INT3 at bits 19..16. Maps to event name (INT, CT1, CT2, ..., QMT).
+- **State**: From `DebuggerMsg[mBRKCZ]` - 2-bit fields: INT1 at bits 1..0, INT2 at bits 3..2, INT3 at bits 5..4.
   - 0 or 1 = 'idle' (or 'off' if event = 0)
   - 2 = 'wait'
   - 3 = 'busy'
@@ -996,9 +1016,9 @@ Each button has distinct **left-click** (exclusive set) and **right-click** (tog
 | INIT | `$100` | OR in bit 8 (additive, independent) | XOR bit 8 (toggle) |
 | EVENT | `$200` | Set bit 9 + event ID in bits 15..12 exclusively | Toggle bit 9 with event |
 | ADDR | `$400` | Set bit 10 + address in bits 31..12 exclusively | Toggle bit 10 with address |
-| BREAK | (none) | Clear bits 0-7,9,10 (keep bit 8 only — async break mode) | — |
+| BREAK | (none) | Clear bits 0-7,9,10 (keep bit 8 only - async break mode) | - |
 
-**Key design**: Left-click sets one condition exclusively (replacing all others except INIT). Right-click toggles a condition on/off without affecting others. INIT (bit 8) is always independent — it's never cleared by other button clicks.
+**Key design**: Left-click sets one condition exclusively (replacing all others except INIT). Right-click toggles a condition on/off without affecting others. INIT (bit 8) is always independent - it's never cleared by other button clicks.
 
 Active conditions are shown as highlighted (bright) buttons; inactive as dimmed.
 
@@ -1013,9 +1033,9 @@ The Go button has three visual states:
 | "Break" | Cog is running, 250ms timeout expired | `cCmdButtonDim` (dimmed) |
 
 **Button actions**:
-- **Left-click or SPACE**: Single Go — send BreakValue once, then StallCmd
-- **Right-click or ENTER**: Repeat Mode — continuous execution with throttled updates
-- **Click while in Repeat Mode**: Stop — revert to halted state
+- **Left-click or SPACE**: Single Go - send BreakValue once, then StallCmd
+- **Right-click or ENTER**: Repeat Mode - continuous execution with throttled updates
+- **Click while in Repeat Mode**: Stop - revert to halted state
 
 **Visual feedback**: A 100ms timer (`ButtonTimer`) provides a button-press flash effect.
 
@@ -1116,7 +1136,7 @@ The `DebugData` buffer (up to `$4000` = 16KB) uses this layout:
 | Offset | Size | Content |
 |---|---|---|
 | `$000`-`$001` | 1 word | Pointer to next free position (initially `$200`) |
-| `$002`-`$1FF` | 255 words | Index table — word N is the offset to the debug record for BRK code N (1-255). Zero = unused. |
+| `$002`-`$1FF` | 255 words | Index table - word N is the offset to the debug record for BRK code N (1-255). Zero = unused. |
 | `$200`+ | Variable | Actual debug command records (zero-terminated byte strings) |
 
 ### 9.2 Debug Record Format (Bytecodes)
@@ -1129,14 +1149,14 @@ Each debug record is a zero-terminated sequence of debug bytecodes.
 |---|---|---|
 | `$00` | `dc_end` | End of debug commands |
 | `$01` | `dc_asm` | Switch to ASM mode (PASM debug) |
-| `$02` | `dc_if` | IF(cond) — abort output if condition = 0 |
-| `$03` | `dc_ifnot` | IFNOT(cond) — abort output if condition != 0 |
+| `$02` | `dc_if` | IF(cond) - abort output if condition = 0 |
+| `$03` | `dc_ifnot` | IFNOT(cond) - abort output if condition != 0 |
 | `$04` | `dc_cogn` | Output "CogN  " header with optional timestamp |
 | `$05` | `dc_chr` | Output single character |
 | `$06` | `dc_str` | Output zero-terminated string from hub |
-| `$07` | `dc_dly` | DLY(ms) — delay in milliseconds |
-| `$08` | `dc_pc_key` | PC_KEY(ptr) — get keyboard input from host |
-| `$09` | `dc_pc_mouse` | PC_MOUSE(ptr) — get mouse input from host |
+| `$07` | `dc_dly` | DLY(ms) - delay in milliseconds |
+| `$08` | `dc_pc_key` | PC_KEY(ptr) - get keyboard input from host |
+| `$09` | `dc_pc_mouse` | PC_MOUSE(ptr) - get mouse input from host |
 | `$0A` | `dc_c_z_pre` | Output ", C=? Z=?" |
 | `$0B` | `dc_c_z` | Output "C=? Z=?" |
 
@@ -1206,9 +1226,9 @@ After all compilation passes, `collapse_debug_data` compacts the index table:
 | `$0D4` | `_clkfreq_` | Clock frequency in Hz |
 | `$0D8` | `_clkmode1_` | Clock mode without PLL (crystal start) |
 | `$0DC` | `_clkmode2_` | Full clock mode (crystal + PLL) |
-| `$0E0` | `_delay_` | Startup delay in clock ticks (from `DEBUG_DELAY`) |
+| `$0E0` | `_delay_` | Startup delay in clock ticks: the clock frequency truncated to whole kHz, times `DEBUG_DELAY`, capped at `$FFFFFFFF` |
 | `$0E4` | `_appsize_` | Application size in bytes |
-| `$0E8` | `_hubset_` | HUBSET value — low byte is cog enable mask (default `$FF`) |
+| `$0E8` | `_hubset_` | HUBSET value - low byte is cog enable mask (default `$FF`) |
 | `$11C` | `_brkcond_` | Initial BRK condition (modified by `DEBUG_COGINIT`/`DEBUG_MAIN`) |
 | `$140` | `_txpin_` | TX pin number |
 | `$144` | `_rxpin_` | RX pin number (MSB set if `DEBUG_TIMESTAMP` defined) |
@@ -1221,17 +1241,17 @@ The compiler recognizes these `CON` symbols to configure debugging:
 | Symbol | Default | Effect |
 |---|---|---|
 | `DEBUG_DISABLE` | 0 | Non-zero disables all DEBUG statements |
-| `DEBUG_MASK` | — | Bitmask for gated DEBUG (used with `[bit]` syntax) |
+| `DEBUG_MASK` | - | Bitmask for gated DEBUG (used with `[bit]` syntax) |
 | `DEBUG_PIN_TX` (or `DEBUG_PIN`) | 62 | TX pin number |
 | `DEBUG_PIN_RX` | 63 | RX pin number |
 | `DEBUG_BAUD` | Download baud | Serial baud rate |
 | `DEBUG_COGS` | `$FF` (all) | Which cogs to enable debugging on (bitmask) |
-| `DEBUG_COGINIT` | — | If defined, break on COGINIT events (sets condition `$110`) |
-| `DEBUG_MAIN` | — | If defined, break on initial cog execution (sets condition `$001`) |
+| `DEBUG_COGINIT` | - | If defined, break on COGINIT events (sets condition `$110`) |
+| `DEBUG_MAIN` | - | If defined, break on initial cog execution (sets condition `$001`) |
 | `DEBUG_DELAY` | 0 | Startup delay in milliseconds |
-| `DEBUG_TIMESTAMP` | — | If defined, show 64-bit timestamps in output |
-| `DEBUG_LEFT/TOP/WIDTH/HEIGHT` | — | Host terminal window position |
-| `DEBUG_DISPLAY_LEFT/TOP` | — | Host display window position |
+| `DEBUG_TIMESTAMP` | - | If defined, show 64-bit timestamps in output |
+| `DEBUG_LEFT/TOP/WIDTH/HEIGHT` | - | Host terminal window position |
+| `DEBUG_DISPLAY_LEFT/TOP` | - | Host display window position |
 | `DEBUG_LOG_SIZE` | 0 | Host log file size (0 = disabled) |
 | `DEBUG_WINDOWS_OFF` | 0 | Suppress host debug windows |
 
@@ -1379,3 +1399,40 @@ $1FF: reti0
 ---
 
 *Document generated from PNut v52a reference source (`REF-V52A/`). Source files: `DebuggerUnit.pas`, `DebugUnit.pas`, `Spin2_debugger.spin2` (embedded in `p2com.asm`), `GlobalUnit.pas`, `SerialUnit.pas`, `EditorUnit.pas`.*
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../copyright) | [License](../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

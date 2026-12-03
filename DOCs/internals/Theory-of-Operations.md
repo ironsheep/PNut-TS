@@ -1,4 +1,41 @@
-# PNut-TS Compiler Theory of Operations
+# PNut-TS - Compiler Theory of Operations
+A joint project between Chip Gracey and Stephen M Moraco.
+
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how PNut-TS takes a tree of Spin2 and PASM2 source files through preprocessing, two compile passes and final assembly to a P2 binary. Every claim names the routine it comes from, so you can read the source alongside.
+
+## Table of Contents
+
+On this Page:
+
+- [Overview](#overview) - what the compiler does
+- [Architecture Overview](#architecture-overview) - the four ideas the rest builds on
+- [Compilation Flow Overview](#compilation-flow-overview) - the pipeline in one picture
+- [Phase 1: Entry Point and Initialization](#phase-1-entry-point-and-initialization) - the command line, the context, the `Compiler`
+- [Phase 2: File Loading and Preprocessing](#phase-2-file-loading-and-preprocessing) - encodings, `#include`, defines, comments
+- [Phase 3: Object Tree Discovery and Recursive Compilation](#phase-3-object-tree-discovery-and-recursive-compilation) - OBJ blocks and the cache short-circuit
+- [Phase 4: Two-Pass Compilation System](#phase-4-two-pass-compilation-system) - `compile1()` and `compile2()`
+- [Phase 5: Object File Processing and Integration](#phase-5-object-file-processing-and-integration) - child binaries and the object table
+- [Phase 6: Binary Assembly and Output Generation](#phase-6-binary-assembly-and-output-generation) - interpreter, debugger, clock setter, `.bin`, `.flash`
+- [Phase 7: Listing and Map File Generation](#phase-7-listing-and-map-file-generation) - what `.lst` and `.map` hold
+- [Integration Points and Data Flow](#integration-points-and-data-flow) - what the phases share, and the error handler
+- [Performance Characteristics](#performance-characteristics) - memory and speed
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Object Cache Theory of Operations](Object-Cache-Theory-of-Operations.md) - the persistent object cache
+- [Object Distiller Theory of Operations](Distiller-Theory-of-Operations.md) - duplicate child object removal
+- [SPIN2 .bin format](SPIN2-BIN-Format.md) - the object layout
+- [MAP file format](MAP-File-Format.md) - the `.map` specification
+- [PNut-TS documentation index](../README.md) - the rest of the documentation
 
 ## Overview
 
@@ -12,7 +49,7 @@ The PNut-TS compiler is designed as a recursive, multi-pass compiler that:
 2. **Two-Pass Compilation**: `SpinResolver.compile1()`/`.compile2()`, detailed in Phase 4
 3. **Unified Binary Output**: `Spin2Parser.ComposeRam()`/`writeBinaryFile()`, detailed in Phase 6
 4. **Cross-Platform Compatibility**: the parity claim underlying every source-cited claim in
-   this document — PNut Pascal/x86 routines in `REF-V52A/` are named alongside their
+   this document - PNut Pascal/x86 routines in `REF-V52A/` are named alongside their
    PNut-TS counterpart throughout
 
 ## Compilation Flow Overview
@@ -35,32 +72,46 @@ The PNut-TS compiler is designed as a recursive, multi-pass compiler that:
 ### Command Line Processing (`src/pnut-ts.ts`)
 The compilation begins with command-line argument processing:
 
-1. **File Validation**: `PNutInJS.runCompile()` requires exactly one `.spin2`
-   filename; if more than one bare `.spin2` argument is present it errors
-   "Compiling more than one .spin2 files at a time, not supported!" and exits
-   1 (a `.spin` argument embedded in `this.program.args` is also accepted, to
-   tolerate a leading empty argument some shells pass)
+1. **File Validation**: `PNutInJS.runCompile()` compiles one source file per
+   run. A second positional filename is refused with "Compiling more than one
+   .spin2 files at a time, not supported!" and exit 1 (empty arguments are not
+   filenames, and an argument containing `.spin` in `this.program.args` is
+   accepted as the filename, to tolerate a leading empty argument some shells
+   pass). `-D`, `-U` and `-I` each take several values, so a `.spin2` name
+   written right after one of them lands in that option's values; when no
+   filename was otherwise given, `runCompile()` takes it from there. A filename
+   with no extension resolves to `name.spin2` when that file exists. If a
+   second `.spin2` name turns up among those option values the same error is
+   reported
 2. **Option Processing**: Commander options defined in `runCompile()` set the
    fields on `Context.compileOptions` / `Context.logOptions` /
    `Context.preProcessorOptions` (`src/utils/context.ts`) that later phases
-   read — e.g. `-l`/`--list` sets `compileOptions.writeListing`, `-d`/`--debug`
+   read - e.g. `-l`/`--list` sets `compileOptions.writeListing`, `-d`/`--debug`
    sets `compileOptions.enableDebug`, `-v`/`--verbose` sets `logOptions`
 3. **Context Setup**: Initializes the compilation context (`Context` class,
    `src/utils/context.ts`) with:
-   - Output file specifications (.bin, .lst, .obj, .map, .flash) — derived by
-     `outputFilespecs()` (`src/utils/outputFilespecs.ts`)
+   - Output file specifications (.bin, .lst, .obj, .map, .flash) - derived by
+     `outputFilespecs()` (`src/utils/outputFilespecs.ts`) from the listing
+     filespec, which `runCompile()` sets from the source name. `withExtension()`
+     replaces only the final extension of the final path component, whatever
+     its case (`OK.SPIN2` gives `OK.lst`, `OK.bin`), so a folder named
+     `x.spin2dir` is never touched. `-o` names the binary outright; a relative
+     name lands beside the source. When any output resolves to the source file
+     itself (only `-o` can do that), `runCompile()` stops with
+     `Output file [x] would overwrite the source` and exit 1, and the cleanup
+     after a failed build (`removeOutputFiles()`) never removes the source
    - Logging and debug options (`Context.logOptions`)
-   - Preprocessor symbol definitions (-D flags) and undefines (-U flags) —
+   - Preprocessor symbol definitions (-D flags) and undefines (-U flags) -
      `Context.preProcessorOptions.defSymbols` / `.undefSymbols`, validated by
      `validatedPreprocessorSymbolName()` in `src/pnut-ts.ts`
-   - Include folder paths (-I flags) — `Context.preProcessorOptions.includeFolders`
+   - Include folder paths (-I flags) - `Context.preProcessorOptions.includeFolders`
    - Object cache settings (`-C`/`--cache`, `--cache-dir`, `--cache-clear`,
-     `--cache-verify`) — see
+     `--cache-verify`) - see
      [Object-Cache-Theory-of-Operations.md](Object-Cache-Theory-of-Operations.md)
 
 Argument parsing goes through Commander (`PNutInJS.run()` in `src/pnut-ts.ts`).
 An in-process caller (one that hands `PNutInJS` its own argument array, as the
-test suite does) is parsed on exactly that array — never spliced together with
+test suite does) is parsed on exactly that array - never spliced together with
 the host process's own `process.argv`. An earlier version fed `process.argv`
 to Commander whenever the caller supplied no arguments of its own, so a host
 process's own flags (a Jest `--coverage` flag, for example) reached the parser
@@ -99,15 +150,24 @@ The `Compiler` class constructor (`src/classes/compiler.ts`) sets up:
 Each SPIN2 file is loaded and preprocessed by `SpinDocument`:
 
 #### 2.1 File Reading and Line-Ending Normalization
-- **Encoding Detection** (`loadFileAsString()`, `src/utils/files.ts`): reads
-  as UTF-8 first; if the result contains the UTF-8 replacement character
-  (`�`) it re-reads as `latin1`; if it still contains a NUL or `0xC0`
-  byte it re-reads as `utf16le`
+- **Encoding Detection** (`loadFileAsString()`, `src/utils/files.ts`): the
+  file's byte-order mark decides. `EF BB BF` is dropped and the rest is read
+  byte for byte as `latin1` (PNut has no Unicode model, so a byte of `$80` or
+  more inside a string must reach the object image as that same byte); `FF FE`
+  is UTF-16LE; `FE FF` is UTF-16BE (bytes swapped, then read as UTF-16LE). The
+  mark is always stripped, so it can never hide a `{Spin2_vNN}` header on line
+  1. With no mark the file is UTF-16LE only when `looksLikeUtf16leWithoutBom()`
+  agrees: in the first 512 bytes (`UTF16_PROBE_BYTES`) no NUL sits at an even
+  offset and at least three quarters of the odd offsets are NUL. Anything else
+  is read as `latin1`
+- **Unreadable and NUL-bearing files**: `SpinDocument` reports a file that
+  cannot be read as `Unable to read file: <reason>` (fatal, line 1), and a
+  decoded text that still holds a NUL as `File contains NUL bytes at line N`
+  (fatal, at that line). Both stop the document before preprocessing
 - **Line-Ending Processing** (`SpinDocument` constructor,
-  `src/classes/spinDocument.ts`): detects CRLF, LF-only or CR-only from the
-  raw file content and splits on whichever was found, recording the result in
-  `eolType`
-- **Character Validation**: not part of file loading — an unrecognized
+  `src/classes/spinDocument.ts`): splits on CRLF if the text contains one,
+  else on LF if it contains one, else on CR
+- **Character Validation**: not part of file loading - an unrecognized
   character is caught later, per element, during tokenization
   (`SpinElementizer`, `src/classes/spinElementizer.ts`, "Unrecognized
   character" error), not while the file is first read
@@ -136,8 +196,14 @@ The integrated preprocessor handles:
 
 **File Inclusion**:
 ```spin2
-#include "otherfile.spin2"  ' Include another SPIN2 file
+#include "otherfile.spin2"  ' Include another SPIN2 file (".spin2" is added when omitted)
 ```
+An `#include` is **textual**: the named file becomes lines of its includer, not
+a separate object (see 2.4). A name with any extension other than `.spin2` is
+fatal (`Filetype [.x] NOT supported, must be .spin2`), and an `#include` in an
+inactive `#ifdef` branch is inert like every other directive there: it is not
+read and not checked (`SpinDocument.preProcess()`, the `#include` branch and
+`isolateFilename()`).
 
 **Error and Warning Generation**:
 ```spin2
@@ -158,14 +224,14 @@ source order:
 A fatal diagnostic does not abandon the pass. It sets a per-document flag and
 preprocessing continues, so every preprocessor error in a file is reported from
 a single build rather than one per attempt. At the end of the pass, a document
-that recorded a fatal throws `PreprocessorError` — before any output file is
+that recorded a fatal throws `PreprocessorError` - before any output file is
 written, and before the compiler proper is reached.
 
 `PreprocessorError` is a distinct type rather than a plain `Error` because its
 diagnostics have **already been reported** by the time it propagates. The
 top-level handler in `pnut-ts.ts` therefore stays silent for it, and
 `compiler.ts` re-throws it ahead of the code that dresses an exception up as a
-compiler error — without that, a fatal inside a child object would be printed
+compiler error - without that, a fatal inside a child object would be printed
 twice, the second time naming the wrong file.
 
 `#error` is the one directive that throws immediately instead of deferring to
@@ -174,7 +240,7 @@ the end of the pass, since an author-placed `#error` means "stop here."
 An earlier design accumulated diagnostics in a per-document array and printed
 them only when a debug logging flag was set. The array had no other reader, so
 in normal operation preprocessor diagnostics were invisible and affected neither
-the exit code nor artifact production — a source with a broken conditional nest
+the exit code nor artifact production - a source with a broken conditional nest
 did not fail to build, it built successfully from the wrong lines. That model
 has been removed.
 
@@ -187,9 +253,57 @@ has been removed.
   level opens and closes) tracks nesting depth and each level's
   currently-emitting state
 - **Include Path Resolution**: `#include "name"` is resolved by
-  `locateIncludeFile()` (called from `SpinDocument`'s `#include` handling)
-  against the folders in `SpinDocument.incFolders`, which are seeded from
-  `-I` via `setIncludePath()`
+  `locateIncludeFile()` (`src/utils/files.ts`, called from `SpinDocument`'s
+  `#include` handling): first against the folders in `SpinDocument.incFolders`,
+  which are seeded from `-I` via `setIncludePath()`, then against the folder of
+  the including file. A name that is found nowhere is the fatal
+  `File [name] not found in #include (m630)`
+- **An include is text in its includer**: the included file is preprocessed by
+  a new `SpinDocument` constructed with an `IncludeSite` (the includer, the
+  name as written, the line). That document **shares by reference** the
+  includer's four define tables (`preProcSymbols`, `preProcTextSymbols`,
+  `preloadedSymbolNames`, `cmdLineDefines`/`exportedDefines`), so a define made
+  on either side of the `#include` is seen by the other from then on, and it
+  skips the built-in preload and the `-D` seeding the includer already did. The
+  `#ifdef` nesting, brace-comment state, header, version and raw lines stay the
+  included document's own, and `__FILE__` names the included file. Its lines
+  are inserted into the includer's output right after the `#include` line
+  (itself kept as a `'` comment) and keep the included file's id, so an error
+  or DEBUG text on one of them is read against that file and line, not the
+  includer's (`TextLine.fileId`)
+- **An include is re-read at every occurrence**: nothing is reused. The same
+  file included twice is two documents, each preprocessed under the defines of
+  its own place (`SourceFiles.addIncludeFile()` never de-duplicates), so it can
+  expand differently each time. Included documents are kept apart from the
+  object documents, so `SourceFiles.getFile()` never returns one and an
+  included `a/c.spin2` can never satisfy `OBJ "c"`
+- **File identity and cycles**: a file is known by its resolved path
+  (`resolvedFileSpec()`), not its name, so two `c.spin2` in two folders are two
+  files. A resolved path already on the current `#include` nesting is a cycle:
+  the closing line reports `#include cycle: a.spin2 -> b.spin2 (a.spin2:2) ->
+  a.spin2 (b.spin2:2)`, naming each file as its `#include` line writes it and
+  where that line is, and the pass continues. A fatal in an included file is
+  recorded as a fatal of the includer too, so the includer's own later errors
+  still reach the author in the same build; an `#error` ends the whole pass
+- **Define substitution**: `SpinDocument.macroSubstitute()` calls
+  `SymbolTable.replaceSymbolsInString()` on every kept line that is not a
+  directive or a `'` comment. One left-to-right scan replaces a whole
+  identifier (`[A-Za-z_][A-Za-z0-9_]*`, looked up upper-cased, so
+  `#define FOO` replaces `foo`) and never a part of one: `NONE_X` and a
+  number literal such as `$ABC`, `%ABC` or `1_ABC` are left alone. An
+  identifier right after a single `.` (`obj.NAME`, `struct.member`) is not
+  substituted, one after `..` is (`0..MAX`). The rule is the same inside a
+  `"string"` as in code, so `#define MSG "hi"` turns `byte "say MSG",0` into
+  `"say "hi""`, which the compiler then rejects (`Empty string (m021)`), and a bare
+  `#define FLAG` turns `"flag"` in a string into `"1"`. After a DEBUG backtick
+  the rest of the line is scanned as code: whole words are replaced, including
+  inside a trailing `'` comment. A later `#define` of the same name takes
+  the new value, as in GCC (`defineSymbol()`): the same value is silent, a
+  different one warns `#define [X] redefined: [old] replaced by [new]`, a
+  presence-only symbol (from `-D`) takes the source value, and a built-in is
+  kept with the warning `#define [X] redefines a built-in symbol; built-in
+  kept`. A changed line is emitted twice: the original text as a `'` comment,
+  then the substituted line
 - **Symbol Export**: `#pragma EXPORTDEF symbol` (`SpinDocument`, the `command
   == 'EXPORTDEF'` branch) pushes the symbol into
   `Context.preProcessorOptions.defSymbols` so a later file in the same
@@ -199,19 +313,38 @@ has been removed.
   unrecognized or unsupported version is a fatal diagnostic
 
 #### 2.5 Comment Processing
-All three forms are recognized by `SpinElementizer`
-(`src/classes/spinElementizer.ts`), not by `SpinDocument` — comment removal
-happens during elementization (Phase 4), not the preprocessing pass this
-section otherwise describes:
-- **Documentation Comments**: a line starting with `{{` opens a doc comment,
-  skipped through to its closing `}}` (`SpinElementizer`, the `{{` handling in
-  its line-continuation/comment logic)
-- **Line Comments**: a `'` (tic) starts a line comment that consumes the rest
-  of the line (`SpinElementizer`, its tic-comment handling)
-- **Block Comments**: a line starting with a single `{` opens a non-doc
-  comment; `SpinElementizer` tracks brace nesting depth so an embedded `{`
-  inside the comment does not close it early, and throws `"}" must be
-  preceeded by "{" to form a comment` on a stray closer
+Two layers know the comment forms, and they must agree. The preprocessing pass
+(`SpinDocument.preProcess()`) has to know where a `{ }` comment is so that a
+`#define` or `#ifdef` written inside one is never run, and `SpinElementizer`
+(`src/classes/spinElementizer.ts`) removes the comments from the element
+stream during elementization (Phase 4). Both follow PNut's own rules
+(`REF-V52A/p2com.asm`, the elementizer's comment handling):
+- **Documentation Comments**: `{{` opens a doc comment that the first `}}`
+  closes; doc comments do not nest. The preprocessor keeps a doc comment's
+  text for the elementizer, which skips through to the closing `}}`
+  (`SpinElementizer`, the `{{` handling)
+- **Line Comments**: a `'` (tic) outside a comment and outside a string starts
+  a line comment that consumes the rest of the line; a brace after it opens
+  and closes nothing
+- **Block Comments**: a single `{` opens a non-doc comment, wherever it
+  appears on the line (at the start, after indentation, or after code), and
+  braces nest, so an embedded `{` does not close it early. Inside it a tic, a
+  quote or a `#` is comment text, so a `#define` there is never run. A comment
+  may stay open across lines. The preprocessor carries the open depth from one
+  source line to the next in `SpinDocument.substState`, advanced once per raw
+  line by `scanLineComments()` even when an inactive `#ifdef` branch skips the
+  line. A comment opened mid-line on a code line is passed through as written,
+  every line it covers included, because a comment that spans lines is how
+  Spin2 continues a statement and blanking it would cut the statement in two;
+  source after a closing `}` is kept. The elementizer throws `"}" must be
+  preceeded by "{" to form a comment` on a stray closer. A `{` comment still
+  open at the end of the file is `Expected "}"` and a `{{` comment still open
+  is `Expected "}}"`, both reported on the file's last line
+- **Strings and backticks**: a `"` string runs to the next `"` (no escapes,
+  never past the line end) and its braces are text. A DEBUG backtick ends the
+  preprocessor's scan of the line, as a tic does, so a brace after it opens or
+  closes nothing there; the elementizer reads a brace right after a backtick
+  as a comment and a brace inside the backtick string as text
 
 ## Phase 3: Object Tree Discovery and Recursive Compilation
 
@@ -237,8 +370,12 @@ For each source file, the compiler:
    ```
 
 2. **File Resolution**: `SpinFiles.addObjFile()` (`src/classes/spinFiles.ts`)
-   registers each `OBJ` filename the first time it is seen and returns its
-   `ObjFile` record
+   registers each `OBJ` declaration and returns its `ObjFile` record. Like
+   PNut it keeps at most 32 characters of the name before adding `.spin2`, and
+   it stops at 255 entries with PNut's own text, `Limit of 32 unique objects
+   exceeded` (the text says 32; the limit, `FILES_LIMIT`, is 255). It looks the
+   file up in the current folder, the library folder, then the `-I` folders
+   (`locateSpin2File()`), and reports `Cannot find <name>.spin2` when none has it
 3. **Instance Tracking**: an `OBJ name[N] : "file"` array declaration is
    parsed and range-checked (1-255, "Object count must be from 1 to 255")
    right here in `compile_obj_blocks_id()`, which also enforces
@@ -258,8 +395,11 @@ For each source file:
 │   ├── If the object cache is enabled (-C):
 │   │   ├── Compute the child's cache key
 │   │   ├── Re-validate the .dep dependency manifest
-│   │   │   (re-read and re-hash every source in the child's
-│   │   │    whole subtree; any mismatch is treated as a MISS)
+│   │   │   (re-read and re-hash every source, #include file and
+│   │   │    DAT FILE blob in the child's whole subtree; any
+│   │   │    mismatch is treated as a MISS)
+│   │   ├── Check the entry's own .bin/.sym/.dbg against the .dep
+│   │   │   declaration (a mismatch is a corrupt cache: the build stops)
 │   │   └── On HIT: replay the cached sidecars and DO NOT recurse
 │   ├── On MISS: recursively compile child (depth + 1)
 │   ├── Generate child's .obj file
@@ -274,7 +414,7 @@ For each source file:
 also its central hazard: a child served from the cache is never visited, so its
 own children are never reached and their keys are never computed. This is why
 each entry carries a manifest covering its *entire subtree* and why that manifest
-is re-validated at the moment of the hit — validating there is what makes a
+is re-validated at the moment of the hit - validating there is what makes a
 pruned subtree safe to skip. The mechanism is described in full in
 [Object-Cache-Theory-of-Operations.md](Object-Cache-Theory-of-Operations.md).
 
@@ -284,10 +424,10 @@ pruned subtree safe to skip. The mechanism is described in full in
 
 `P2Compile1()` calls `SpinResolver.compile1()`, which runs only
 `compile_con_blocks_1st()`, `compile_obj_blocks_id()` and
-`compile_dat_blocks_fn()` — CON constants, OBJ identifiers and `DAT ... FILE`
+`compile_dat_blocks_fn()` - CON constants, OBJ identifiers and `DAT ... FILE`
 embedded-binary registration. PUB/PRI method signature collection
 (`compile_sub_blocks_id()`) and VAR-block sizing (`compile_var_blocks()`) do
-not run until Pass 2 (`compile2()`, see 4.2) — despite this section's title,
+not run until Pass 2 (`compile2()`, see 4.2) - despite this section's title,
 they are not part of `P2Compile1()`.
 
 **Elementization Process**:
@@ -304,14 +444,14 @@ they are not part of `P2Compile1()`.
 
 **Element Types Identified** (block keywords recognized by
 `SpinResolver.nextBlock()`/the per-block `compile_*` methods):
-- Constants (CON section integers, floats, structures) — `compile_con_blocks()`
-- Variables (VAR section bytes, words, longs, structures) — `compile_var_blocks()`
+- Constants (CON section integers, floats, structures) - `compile_con_blocks()`
+- Variables (VAR section bytes, words, longs, structures) - `compile_var_blocks()`
   (Pass 2 only)
-- Methods (PUB and PRI declarations) — `compile_sub_blocks_id()` (signatures,
+- Methods (PUB and PRI declarations) - `compile_sub_blocks_id()` (signatures,
   Pass 2) / `compile_sub_blocks()` (bodies, Pass 2)
-- Object references (OBJ section instances) — `compile_obj_blocks_id()` (Pass
+- Object references (OBJ section instances) - `compile_obj_blocks_id()` (Pass
   1, IDs only) / `compile_obj_blocks()` (Pass 2, full compile/integration)
-- Data declarations (DAT section data and code) — `compile_dat_blocks()`
+- Data declarations (DAT section data and code) - `compile_dat_blocks()`
   (Pass 2; `compile_dat_blocks_fn()` in Pass 1 only finds `FILE` statements)
 
 ### 4.2 Pass 2: Code Generation and Resolution (`P2Compile2()`)
@@ -347,7 +487,7 @@ they are not part of `P2Compile1()`.
 Constant expressions that mix integers and floats, or use `FLOAT`/`ROUND`/`TRUNC`,
 `SQRT`, `LOG2`/`LOG10`/`LOG`, `EXP2`/`EXP10`/`EXP`, or `QLOG`/`QEXP`, are folded
 at compile time to the exact bit pattern PNut's own x86 float package and integer
-CORDIC would produce — not IEEE-754 double-precision arithmetic. The float
+CORDIC would produce - not IEEE-754 double-precision arithmetic. The float
 routines (`src/utils/pnutFloat.ts`) are a direct port of PNut's `fp_add`,
 `fp_sub`, `fp_mul`, `fp_div`, `fp_cmp`, `fp_sqrt`, `fp_pow`, the `fp_log*` /
 `fp_exp*` family, and `fp_float`/`fp_round`/`fp_trunc`, each named after the
@@ -391,7 +531,7 @@ layout (the comment block above `compile_obj_symbols()`, quoted in full at
 4. **Symbol Table Creation**: the PUB/CON export records `compile_final()`
    copies from `this.pubConList`
 5. **Checksum Calculation**: `ObjectImage.calculateChecksum()`, written
-   *before* the symbol table (see 6.5) — not after it, despite the ordering
+   *before* the symbol table (see 6.5) - not after it, despite the ordering
    implied by "and" in this list
 
 ### 5.2 Object Binary Integration (`compile_obj_symbols()`)
@@ -444,7 +584,7 @@ The final phase assembles the complete binary with optional runtime components. 
 
 4. **Debugger Integration** (debug mode only, `P2InsertDebugger()`):
    - Load `Spin2_debugger.obj` (currently 2932 bytes; also read from the file,
-     not a fixed 16KB — the separate `+0x4000` (16KB) added to the Phase
+     not a fixed 16KB - the separate `+0x4000` (16KB) added to the Phase
      6.1's hub-size check is a fixed *budget* for the debugger plus its debug
      data table, not the debugger binary's own length)
    - Move existing content upward (interpreter + application)
@@ -463,32 +603,31 @@ The final phase assembles the complete binary with optional runtime components. 
    `--flashfile` build can derive the `.flash` image from that snapshot
    without disturbing the `.bin` that is about to be written.
 
-`ComposeRam()` does **not** call `P2InsertFlashLoader()` — that method exists
-in `spin2Parser.ts` but nothing in the compile path invokes it; the
-`--flash`/`--ram` hardware-download options it would have served were never
-wired up. The `-F`/`--flashfile` output is built separately: after the `.bin`
+`ComposeRam()` has no flash-loader insertion step and no hardware download: PNut-TS
+is a compiler only and has no `--flash` or `--ram` option (see the comment at
+the top of `ComposeRam()` in `spin2Parser.ts`). The `-F`/`--flashfile` output is built separately: after the `.bin`
 write, if `writeFlashImageFile` is set, `P2MakeFlashFile()` calls
 `P2MakeFlashFileImage()` on the pre-write snapshot and writes the result to
 the `.flash` file with its own synchronous write. See 6.2.4 for that image's
 actual layout.
 
 #### 6.1.2 Memory Layout Priority
-The interpreter and the clock setter are **mutually exclusive** —
+The interpreter and the clock setter are **mutually exclusive** -
 `P2InsertInterpreter()` only runs when `isPasmMode == false`, and
 `P2InsertClockSetter()` only runs when `isPasmMode` is true (and not in debug
-mode) — so a `.bin` never contains both. The debugger, when present, is
+mode) - so a `.bin` never contains both. The debugger, when present, is
 always inserted last (moved to the very front), because `P2InsertDebugger()`
 runs after whichever of the other two ran. The possible `.bin` layouts are:
 
 - SPIN2 mode, no debug: `[Interpreter] → [Application]`
 - SPIN2 mode + debug: `[Debugger] → [Debug Data] → [Interpreter] → [Application]`
 - PASM2 mode, clock setter needed, no debug: `[Clock Setter] → [Application]`
-- PASM2 mode + debug (no clock setter — debug mode suppresses it): `[Debugger] → [Debug Data] → [Application]`
+- PASM2 mode + debug (no clock setter - debug mode suppresses it): `[Debugger] → [Debug Data] → [Application]`
 - PASM2 mode, no clock setter needed, no debug: `[Application]` alone
 
 **`.flash` image** (built by `P2MakeFlashFileImage()`, from a copy of the
-fully-assembled image — interpreter/debugger/clock-setter insertion above have
-already happened by this point — taken just before the `.bin` write; see 6.1.1
+fully-assembled image - interpreter/debugger/clock-setter insertion above have
+already happened by this point - taken just before the `.bin` write; see 6.1.1
 and 6.2.4):
 ```
 [Loader subset (0x90 bytes)] → [Application (interpreter/debugger/clock-setter already inserted, if applicable)]
@@ -502,7 +641,7 @@ The compiler relies on pre-compiled binary components:
 - `Spin2_interpreter.obj` - SPIN2 bytecode interpreter
 - `Spin2_debugger.obj` - Debug support system
 - `clock_setter.obj` - Clock configuration code
-- `flash_loader.obj` - Flash programming support
+- `flash_loader.obj` - Flash programming support (a 0x90-byte subset goes into the `.flash` image; see 6.2.4)
 
 **File Management**: `ExternalFiles` class (`src/classes/externalFiles.ts`)
 
@@ -514,14 +653,16 @@ The compiler relies on pre-compiled binary components:
 2. **Binary Placement**: Install interpreter at offset 0x0000
 3. **Parameter Patching**:
    - `pbase_init` (0x30): Interpreter length
-   - `vbase_init` (0x34): Interpreter + object length
+   - `vbase_init` (0x34): Interpreter + object length, with the index of the
+     first PUB in bits 31:20
+   - `dbase_init` (0x38): Interpreter + object + variable length
    - `var_longs` (0x3C): Variable space + stack (0x400)
    - `clkmode_hub` (0x40): Clock mode setting
    - `clkfreq_hub` (0x44): Clock frequency
    - `_debugnop_`: NOP if not debug mode, else the debug receive pin is
      patched into three interpreter instructions. This offset shifts with
      interpreter revisions (the source itself tracks that history: v52a
-     0xf2c → v52 0xf34 → v55 0xf78, currently 0xf78) — always read it from
+     0xf2c → v52 0xf34 → v55 0xf78, currently 0xf78) - always read it from
      `P2InsertInterpreter()` rather than citing a fixed value.
 
 #### 6.2.2 Clock Setter Integration (`P2InsertClockSetter()`)
@@ -554,9 +695,9 @@ The compiler relies on pre-compiled binary components:
      `DEBUG_TIMESTAMP` compile-time symbols
 
 #### 6.2.4 Flash Image Generation (`P2MakeFlashFileImage()`)
-This is a separate code path from the component-insertion sequence above; it
-is never reached through `ComposeRam()`'s own flow (see 6.1.1) and does not
-share `P2InsertFlashLoader()`, which the codebase keeps but no longer calls.
+This is a separate code path from the component-insertion sequence above: it
+runs from `ComposeRam()` only after the `.bin` write, on the snapshot taken
+before it (see 6.1.1), through `P2MakeFlashFile()`.
 
 **Layout**:
 - A 0x90-byte subset of `flash_loader.obj` (bytes 0x160-0x1F0 of the file,
@@ -574,6 +715,21 @@ share `P2InsertFlashLoader()`, which the codebase keeps but no longer calls.
 - These are independent of, and never combine with, the object-file checksum
   described in 6.5
 
+**Order inside `P2MakeFlashFileImage()`**: the application is padded to a long
+boundary, moved up to make room, the loader subset is installed, **both
+checksums are computed and stored, and only then** is the image padded with
+zero bytes up to 0x400. That is the order of PNut's own `make_flash_file`, and
+it is kept for parity. Its consequence: when the image is shorter than 0x400
+bytes the loader-region sum reads bytes past the end of the image as they stand
+in the buffer, and the padding afterwards overwrites them with zeros. A buffer
+that holds stale non-zero bytes there (a rewound `DITTO` can leave some) gives a
+loader sum that does not match the final image, so the 256 longs do not sum to
+`"Prop"`. PNut's `make_flash_file` (`REF-V52A/p2com.asm`) sums the loader
+longs and then pads, in that order, so PNut shares the defect. PNut-TS
+reproduces it byte for byte rather than fixing it ahead of PNut; the fix
+belongs in PNut. See
+[Flash-Loader-Theory-of-Operations.md](Flash-Loader-Theory-of-Operations.md).
+
 ### 6.3 Binary File Generation (`writeBinaryFile()`)
 `writeBinaryFile()` itself just copies a byte range out of the assembled
 `ObjectImage` and writes it; the structure below is what `SpinResolver`
@@ -588,7 +744,7 @@ already built into that image before `ComposeRam()` ran:
 **The `.bin` stops there.** The checksum byte and the PUB/CON symbol table
 that `SpinResolver.compile_final()` appends after the code/data section exist
 only in the `.obj` file format and in the in-memory image passed between
-compiler stages — never in the `.bin`. In SPIN2 mode
+compiler stages - never in the `.bin`. In SPIN2 mode
 `P2InsertInterpreter()` truncates the image back down to interpreter length
 plus executable size before the `.bin` write, discarding that tail; in PASM
 mode the whole checksum-and-symbols block is never appended in the first
@@ -597,7 +753,8 @@ place (`compile_final()` gates it on `pasmMode == false`). See
 
 **Files reach disk through a single synchronous write.** The `.bin`, `.obj`,
 `.map` and `.flash` outputs are each written with one `fs.writeFileSync` call
-(`src/classes/spin2Parser.ts`), not through a write stream. This is deliberate
+(`src/classes/spin2Parser.ts`; the `.map` in `src/classes/mapGenerator.ts`),
+not through a write stream. This is deliberate
 and worth knowing when adding a new output: an earlier implementation closed its
 streams without awaiting them, so the process could exit before the bytes were
 flushed. A script reading an output immediately after the compiler returned could
@@ -608,8 +765,8 @@ on timing it looked intermittent, and a rebuild appeared to fix it.
 As of v1.55.8 the `.lst` listing, the `-i` preprocessed-source dump and the
 `--regression` element/preprocessor/resolver reports join this pattern too:
 each is built in memory and written once with `fs.writeFileSync`, replacing an
-unawaited `fs.createWriteStream().end()`. A write failure — an unwritable
-output directory, for example — is now a normal error with a non-zero exit
+unawaited `fs.createWriteStream().end()`. A write failure - an unwritable
+output directory, for example - is now a normal error with a non-zero exit
 instead of an uncaught stack trace, and "Wrote `<file>`.lst" is no longer
 printed for a listing that failed to write. Any new output file should follow
 the same synchronous pattern.
@@ -637,11 +794,11 @@ A second, independent limit (`obj_limit`, `OBJ_LIMIT` in
 
 ### 6.5 Checksum Systems
 
-#### Object-Format Checksum (.obj files only — never reaches the .bin)
+#### Object-Format Checksum (.obj files only - never reaches the .bin)
 - **Algorithm**: negative sum of all bytes in the object image, taken mod 256
   (`ObjectImage.calculateChecksum()`)
-- **Scope**: the whole object — code/data, the checksum byte itself, and the
-  PUB/CON symbol table — such that summing the whole object's bytes yields
+- **Scope**: the whole object - code/data, the checksum byte itself, and the
+  PUB/CON symbol table - such that summing the whole object's bytes yields
   zero
 - **Location**: written by `SpinResolver.compile_final()` immediately after
   the code/data section and *before* the symbol table, not after it
@@ -656,7 +813,7 @@ A second, independent limit (`obj_limit`, `OBJ_LIMIT` in
 - **Application checksum**: negative sum of the longs from the end of the
   0x90-byte loader subset to the end of the image
 - **Loader-region checksum**: negative sum of the longs from offset 0 to
-  0x400 — this covers the loader subset *and* whatever application bytes
+  0x400 - this covers the loader subset *and* whatever application bytes
   fall within that first 1KB, not the loader alone
 - **Independence**: both are computed and stored separately; neither is the
   object-format checksum above
@@ -665,7 +822,7 @@ A second, independent limit (`obj_limit`, `OBJ_LIMIT` in
 
 ### 7.1 Listing Generation Process (`P2List()`)
 When `-l` is specified, `P2List()` (`src/classes/spin2Parser.ts`) writes the
-`.lst` file. **It is not an annotated source listing** — there is no
+`.lst` file. **It is not an annotated source listing** - there is no
 per-source-line bytecode/address dump, no cross-reference, and no object
 dependency tree in this file; those would need to be built against the
 element/symbol stream and are not. What it actually contains, in order:
@@ -682,15 +839,20 @@ on, e.g. `CON_INT`/`CON_FLOAT`/`VAR_BYTE`/`OBJ_PUB`/`METHOD`)
 
 **Clock and Size Summary**: `Spin2_v<N>` version line, then `CLKMODE:`/
 `CLKFREQ:`/`XINFREQ:` if those symbols exist, then either `Hub bytes:` (PASM
-mode) or `OBJ bytes:`/`VAR bytes:` plus, if `-d` was given, `DEBUG records:`/
-`DEBUG data:` counts against `DebugData.MAX_ENTRIES`/`DebugData.DEBUG_SIZE_IN_BYTES`
+mode) or, in Spin2 mode, `Redundant OBJ bytes removed:` (only when the
+distiller removed something; see
+[Distiller-Theory-of-Operations.md](Distiller-Theory-of-Operations.md)),
+`OBJ bytes:` and `VAR bytes:`, plus, if `-d` was given, `DEBUG records:`/
+`DEBUG data:` counts against `DebugData.MAX_ENTRIES` (255 records) and
+`DebugData.COLLAPSED_SIZE_LIMIT` (0x2a00 bytes) less two bytes per record plus
+the end marker, the table the collapsed data shares that limit with
 
 **Object/Debug Hex Dump**: a 16-bytes-per-line hex+ASCII dump (offset,
 hex bytes, printable-ASCII column) of the compiled object image, followed by
 the same dump format for the debug data table if one exists
 
 ### 7.2 Listing File Format
-Corrected to match `P2List()` (see 7.1) — the `.lst` file actually contains,
+Corrected to match `P2List()` (see 7.1) - the `.lst` file actually contains,
 in order:
 1. **Symbol Table**: every user-defined symbol, its `eElementType`-derived
    type tag, and its value
@@ -700,7 +862,7 @@ in order:
 4. **Debug Data Hex Dump**: the debug data table, as hex+ASCII, if `-d` was used
 
 There is no header/timestamp section, no per-source-line listing, no
-cross-reference section, and no object-tree section — the `.map` file (7.3)
+cross-reference section, and no object-tree section - the `.map` file (7.3)
 is where hierarchy, addresses and per-symbol resolution live.
 
 ### 7.3 Map File Generation (`src/classes/mapGenerator.ts`)
@@ -715,12 +877,12 @@ The concept that governs the whole file is the **instance**. An object may be
 declared more than once, and each declaration is a separate instance with its own
 memory, its own overrides and its own dotted-path name (a child `leaf` declared
 under `a` is `A.LEAF`). The index sections are built from *instances* rather
-than from source files, so extra copies are no longer hidden — but rows with
+than from source files, so extra copies are no longer hidden - but rows with
 identical content then collapse into one, whose `Instance` cell names the
 shortest instance path followed by a count of the others sharing it (`SHARED+3`
 covers four instances). Row counts therefore rise relative to the old
-one-row-per-source-file form without scaling linearly with instantiation. Instance identity is the pair (parent, position within that parent) —
-not the object — which is what allows two declarations of the same object to
+one-row-per-source-file form without scaling linearly with instantiation. Instance identity is the pair (parent, position within that parent),
+not the object - which is what allows two declarations of the same object to
 coexist without one overwriting the other.
 
 The complete field-by-field specification, including column meanings and the
@@ -739,11 +901,23 @@ The complete field-by-field specification, including column meanings and the
 3. **Binary Images**: `ObjectImage` (`src/classes/objectImage.ts`) accumulates
    the object under compilation; `ChildObjectsImage` holds already-compiled
    children (see Phase 5)
-4. **Error Handling**: a plain `Error` thrown anywhere in `SpinResolver` is
-   caught once in `Compiler.compileRecursively()`'s catch block, which
-   attaches the failing file (`Spin2Parser.failingFileID`) and source line
-   (`Spin2Parser.sourceLineNumber`) before printing
-   `<filespec>:<line>:error:<message>` via `Logger.compilerErrorMsg()`
+4. **Error Handling**: a plain `Error` thrown anywhere in `SpinResolver` or
+   `SpinElementizer` is caught once, in the catch block of `Compiler.Compile()`
+   (`src/classes/compiler.ts`), which attaches the failing file and source line
+   before printing `<filespec>:<line>:error:<message>` via
+   `Logger.compilerErrorMsg()`. The file and line are the **failing element's
+   own**: `Spin2Parser.failingFileID` and `Spin2Parser.sourceLineNumber` both
+   read the elementizer while it is running and the resolver otherwise. Every
+   source line carries the id of the file it was read from (`TextLine.fileId`,
+   copied onto each `SpinElement`), and the handler looks that id up with
+   `SourceFiles.getFileHavingID()`, which finds object documents and `#include`
+   documents alike. So an error on a line of an `#include` file is reported
+   against that file and line, not against the includer's `#include` line, and
+   an error found while reading a child or grandchild object's source names that
+   object. Source lines are fetched by file and line through a per-document map
+   (`SpinDocument.sourceLineAt(fileId, lineIndex)`), which is also how DEBUG
+   text from a `debug()` in an included file takes the included file's own
+   text. If no document has the id, the handler falls back to the top file
 
 ### File Dependencies
 ```
@@ -765,7 +939,7 @@ Output Files:
 ### Error Handling and Diagnostics
 1. **Source Location Tracking**: see "Inter-Phase Communication" above
    (`Compiler.compileRecursively()`'s catch block)
-2. **Error Types**: there are exactly two — `PreprocessorError`
+2. **Error Types**: there are exactly two - `PreprocessorError`
    (`src/classes/spinDocument.ts`, see Phase 2.3; its diagnostics are already
    reported when it is thrown) and a plain `Error` for everything from
    `SpinResolver`/`Spin2Parser`. There is no per-phase error type hierarchy.
@@ -774,10 +948,10 @@ Output Files:
    `OBJ_STACK_LIMIT` check (see Phase 3.1) throws for circular/too-deep
    nesting
 4. **Symbol Resolution Errors**: the actual message is the bare string
-   `Undefined symbol` (`SpinResolver.checkUndefined()`) — it does
+   `Undefined symbol` (`SpinResolver.checkUndefined()`) - it does
    **not** name the undefined symbol; only the file:line the catch handler
    attaches identifies where it occurred
-5. **Memory/Size Limit Enforcement**: these are fatal errors, not warnings —
+5. **Memory/Size Limit Enforcement**: these are fatal errors, not warnings:
    `Program requirement exceeds NKB hub RAM by N bytes` (`ComposeRam()`, see
    6.4), `Program exceeds NKB (m492)`/`(m493)` (`P2InsertInterpreter()`/
    `moveObjectUp()`), `Too much variable space is declared (m603)`
@@ -794,9 +968,9 @@ Output Files:
 - **Incremental Processing**: With the object cache enabled (`-C`), child
   objects whose inputs are unchanged are replayed from disk rather than
   recompiled. The cache is **opt-in**, not automatic, and "unchanged" means the
-  object's whole transitive subtree — every source file it was built from, and
-  any file embedded with `DAT ... FILE` — as recorded in the entry's dependency
-  manifest. See
+  object's whole transitive subtree - every source file it was built from,
+  every file those sources kept with `#include`, and any file embedded with
+  `DAT ... FILE` - as recorded in the entry's dependency manifest. See
   [Object-Cache-Theory-of-Operations.md](Object-Cache-Theory-of-Operations.md).
 - **Symbol Lookup**: `SymbolTable` (`src/classes/symbolTable.ts`) backs its
   `add()`/`exists()`/lookup operations with a JavaScript `Map<string,
@@ -812,3 +986,40 @@ exclusive layouts in 6.1.2; `.lst` is a symbol table plus a raw hex dump, not
 an annotated source listing (7.1-7.2); the `.map` file, not the `.lst`, is
 where object hierarchy and address resolution are documented (7.3,
 [MAP-File-Format.md](MAP-File-Format.md)).
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../copyright) | [License](../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

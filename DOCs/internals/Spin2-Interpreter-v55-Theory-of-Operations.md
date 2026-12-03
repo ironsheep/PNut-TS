@@ -1,4 +1,47 @@
-# Spin2 Interpreter — Theory of Operations (v55)
+# PNut-TS - Spin2 Interpreter Theory of Operations (v55)
+A joint project between Chip Gracey and Stephen M Moraco.
+
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how the v55 Spin2 interpreter, the runtime PNut-TS prepends to every Spin2 program, dispatches bytecodes, lays itself across cog, LUT and hub, and which of those resources are full.
+
+## Table of Contents
+
+On this Page:
+
+- [1. What this artifact is](#1-what-this-artifact-is)
+- [2. The big picture](#2-the-big-picture---a-three-tier-virtual-machine) - a three-tier virtual machine
+- [3. The XBYTE dispatch engine](#3-the-xbyte-dispatch-engine---how-a-bytecode-becomes-an-action)
+- [4. The shared-FIFO constraint](#4-the-shared-fifo-constraint---why-coglut-and-hub)
+- [5. The cog register file](#5-the-cog-register-file---packed-to-the-wall)
+- [6. The evaluation stack and the `x` cache](#6-the-evaluation-stack-and-the-x-cache)
+- [7. Boot and launch](#7-boot-and-launch---from-coginit-to-the-first-bytecode)
+- [8. Method call, return, and ABORT](#8-method-call-return-and-abort)
+- [9. The variable-access model](#9-the-variable-access-model---setup-then-operate)
+- [10. The operator engine](#10-the-operator-engine)
+- [11. CORDIC math and IEEE-754 floating point](#11-cordic-math-and-ieee-754-floating-point)
+- [12. The built-in library](#12-the-built-in-library---hub-bytecodes)
+- [13. Multitasking](#13-multitasking)
+- [14. Inline PASM and register execution](#14-inline-pasm-and-register-execution)
+- [15. Resource budget](#15-resource-budget---what-is-full-and-what-that-means) - what is full
+- [16. Efficiency observations](#16-efficiency-observations---an-honest-pass)
+- [17. P2 mechanisms worth extracting](#17-p2-mechanisms-worth-extracting-kb-notes)
+- [18. Reviewer checklist](#18-is-the-interpreter-still-correct---reviewer-checklist)
+- [19. Source map](#19-source-map---label--role)
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Theory of Operations](Theory-of-Operations.md) - Phase 6.2.1 covers how the compiler patches the interpreter
+- [Flash Loader Theory of Operations](Flash-Loader-Theory-of-Operations.md) - a peer page for the flash loader
+- [Single-Step Debugger Theory of Operations](SingleStep-Debugger-Theory-of-Operations.md) - a peer page for the debugger
+- [PNut-TS documentation index](../README.md) - the rest of the documentation
 
 > **Subject:** `src/ext/Spin2_interpreter.spin2`
 > **Interpreter version:** **v55**, dated 2026.05.07 (from the file's banner, line 4)
@@ -7,9 +50,9 @@
 > Spin2 bytecode interpreter *is*, how it turns a stream of bytecodes into P2
 > machine action, how it lays itself across the three tiers of cog memory
 > (registers / LUT / hub), how method calls, variables, math, floating point,
-> the built-in library, and multitasking are implemented, and — because the
-> user asked — an honest accounting of which on-chip resources are **full** and
-> what that means for adding features.
+> the built-in library, and multitasking are implemented, with an honest
+> accounting of which on-chip resources are **full** and what that means for
+> adding features.
 >
 > This is *not* PNut-TS compiler code. It is the **runtime** the compiler
 > emits: PNut-TS compiles a Spin2 program to bytecode, and prepends this
@@ -28,7 +71,7 @@
 ## 1. What this artifact is
 
 A Spin2 program is not run by hardware directly. PNut-TS compiles each method
-into a compact **bytecode stream** — a sequence of 1-byte opcodes, some with
+into a compact **bytecode stream** - a sequence of 1-byte opcodes, some with
 inline variable-length operands. The Spin2 interpreter is the program that
 *reads* that stream and *performs* it. It is a stack-based virtual machine: a
 bytecode either pushes/pops the evaluation stack, manipulates a variable,
@@ -38,7 +81,7 @@ Three things make this interpreter unusual, and they organize the whole design:
 
 1. **It is dispatched by hardware, not by a software loop.** The P2's **XBYTE**
    engine fetches the next bytecode, indexes a 256-entry LUT table, and jumps
-   to the handler — in 6 clocks, with no interpreter "main loop" instruction
+   to the handler - in 6 clocks, with no interpreter "main loop" instruction
    in sight. The interpreter's job is to *populate the tables* and *write
    handlers that end cleanly* so XBYTE keeps feeding itself.
 
@@ -55,26 +98,26 @@ Three things make this interpreter unusual, and they organize the whole design:
 
 ---
 
-## 2. The big picture — a three-tier virtual machine
+## 2. The big picture - a three-tier virtual machine
 
 ```
         ┌──────────────────────────────────────────────────────────────┐
 COG     │ $000..$0FF  free user space (inline PASM, REGEXEC, locals)    │
 RAM     │ $100..$11F  taskptr[] task list (top-down); free if unused    │
-        │ $120..$1CB  reg_code — HOT handlers (operators, var rd/wr,    │
+        │ $120..$1CB  reg_code - HOT handlers (operators, var rd/wr,    │
         │             bitfields, REPEAT-var, task-next stub)            │
         │ $1CC        taskhlt                                           │
         │ $1CD..$1D7  v,pbase,vbase,dbase,mrecv,msend,w,dcall,x,y,z     │
         │ $1D8..$1DF  pr0_..pr7_ (PASM scratch / setup-reg targets)     │
-        │ $1E0..$1EF  buff[16] — rd/wr/sz/ad, fd/fb/fm/fx, a..h         │
+        │ $1E0..$1EF  buff[16] - rd/wr/sz/ad, fd/fb/fm/fx, a..h         │
         │ $1F0..$1FF  hardware special registers (PA,PB,PTRA,PTRB,...)  │
         └──────────────────────────────────────────────────────────────┘
         ┌──────────────────────────────────────────────────────────────┐
 COG     │ $200..$20F  reserved (16 streamer imm→LUT→DAC/pin values)     │
 LUT     │ $210..$214  addbase, var_ptr                                  │
-        │ $215..      altcodes  — variable-operator dispatch table      │
+        │ $215..      altcodes  - variable-operator dispatch table      │
         │  ...        warm handlers (drop, call, setup, const, ...)     │
-        │ $300..      maincodes — main bytecode dispatch table          │
+        │ $300..      maincodes - main bytecode dispatch table          │
         │  ...        warm handlers (op_rel, case, lookup, ...)         │
         │ $3FF        lut_end = $400  ← LUT IS 100% FULL                │
         └──────────────────────────────────────────────────────────────┘
@@ -94,15 +137,15 @@ Addresses above are taken verbatim from the v55 listing symbol table
 ### The four base pointers
 
 Everything the VM does is relative to four hub pointers, kept in cog registers
-in a fixed order (`v/pbase/vbase/dbase/...`, line 435 — the order matters
+in a fixed order (`v/pbase/vbase/dbase/...`, line 435 - the order matters
 because context is saved/restored as a block, §13):
 
 | Reg | Meaning |
 | --- | --- |
-| `pbase` | **Program base** — the object's code and constants. Bytecode offsets, method tables, string literals are all `pbase`-relative. Because `pbase`/`vbase`/`dbase` are **long-aligned** (their low two bits are always zero), `pbase[1:0]` are free to carry frame flags: bit 1 doubles as the ABORT **trap flag** and bit 0 as the **push flag** while a frame is live (§8). |
-| `vbase` | **Variable base** — the object's VAR space. The first long at `vbase` is reserved to hold the object's `pbase` (used when building method pointers). The method index rides in `vbase[31:20]` at launch. |
-| `dbase` | **Data base** — the current method's local-variable + stack frame. `ptra` is set to `dbase` on entry and grows upward as the evaluation stack. |
-| `dcall` | **Call linkage** — points one long past where the *next* called method's frame will start; the drop-anchor / call machinery threads frames together through it. |
+| `pbase` | **Program base** - the object's code and constants. Bytecode offsets, method tables, string literals are all `pbase`-relative. Because `pbase`/`vbase`/`dbase` are **long-aligned** (their low two bits are always zero), `pbase[1:0]` are free to carry frame flags: bit 1 doubles as the ABORT **trap flag** and bit 0 as the **push flag** while a frame is live (§8). |
+| `vbase` | **Variable base** - the object's VAR space. The first long at `vbase` is reserved to hold the object's `pbase` (used when building method pointers). The method index rides in `vbase[31:20]` at launch. |
+| `dbase` | **Data base** - the current method's local-variable + stack frame. `ptra` is set to `dbase` on entry and grows upward as the evaluation stack. |
+| `dcall` | **Call linkage** - points one long past where the *next* called method's frame will start; the drop-anchor / call machinery threads frames together through it. |
 
 The hardware register **PTRA** is the live **evaluation-stack pointer** (a
 descending-into-hub… actually *ascending* stack: push pre-writes and
@@ -112,7 +155,7 @@ to hub, `POPA x` reloads it.
 
 ---
 
-## 3. The XBYTE dispatch engine — how a bytecode becomes an action
+## 3. The XBYTE dispatch engine - how a bytecode becomes an action
 
 XBYTE is the heart of the machine, so it is worth being precise. Per the P2KB:
 XBYTE is a hardware bytecode executor with **6 clocks of overhead per
@@ -124,12 +167,12 @@ retires and pops `$1FF`, the hardware:
 2. writes that opcode into `PA` (`$1F6`) and the current FIFO pointer into `PB`
    (`$1F7`),
 3. uses the opcode to index a LUT entry,
-4. performs `EXECF` on that LUT entry — which jumps to a **10-bit address in
+4. performs `EXECF` on that LUT entry - which jumps to a **10-bit address in
    bits `[9:0]`** *and* applies a **22-bit `SKIPF` skip-pattern from bits
    `[31:10]`** (the address is in the low bits; the skip pattern is shifted up
    by 10).
 
-So **every LUT table entry is `address | (skip_pattern << 10)`** — exactly the
+So **every LUT table entry is `address | (skip_pattern << 10)`** - exactly the
 form seen throughout the source:
 
 ```
@@ -140,7 +183,7 @@ bc_jmp      long  branch | %01011111110 << 10   '12  jmp  rfvars
 tailors the shared `branch` routine to *this* opcode. This is the central trick
 of the whole interpreter: **one routine serves many opcodes**, and the skip
 mask selects which instructions inside it execute. The `op_rel` relational
-routine (lines 1149–1159) is the showcase — a single straight-line block of
+routine (lines 1149–1159) is the showcase - a single straight-line block of
 `cmps`/`cmp`/`mux*` instructions that, under twelve different skip masks,
 becomes `<`, `+<`, `<=`, `+<=`, `==`, `<>`, `>=`, `+>=`, `>`, `+>`, and `<=>`.
 
@@ -149,10 +192,10 @@ becomes `<`, `+<`, `<=`, `+<=`, `==`, `<>`, `>=`, `+>=`, `>`, `+>`, and `<=>`.
 A subtlety that is easy to get wrong: XBYTE is **not** re-armed after every
 handler. It is armed **once**, and that arming **persists** across bytecodes.
 The value loaded by `setq` (or `setq2`) immediately before XBYTE re-triggers is
-what establishes the dispatch mode — and the difference between those two
+what establishes the dispatch mode - and the difference between those two
 instructions is the whole trick:
 
-- **`setq` sets the *persistent* XBYTE mode** — both the dispatch-table base
+- **`setq` sets the *persistent* XBYTE mode** - both the dispatch-table base
   *and* the high-nibble compression threshold (and the flag-write bit) at once.
   Once set, every subsequent bytecode uses it. Ordinary handlers do **not**
   re-issue it; they simply end in `_ret_`, and the engine keeps fetching through
@@ -160,7 +203,7 @@ instructions is the whole trick:
 
 - **`setq2` sets a *one-shot* mode for only the *next* bytecode.** After that
   single bytecode executes, the engine automatically reverts to the persistent
-  `setq` mode — nothing has to restore it.
+  `setq` mode - nothing has to restore it.
 
 This is how the interpreter runs **two dispatch tables** without ever explicitly
 switching "back":
@@ -175,7 +218,7 @@ switching "back":
   `bit_imm`, …) establishes *where* a variable lives (the `rd`/`wr`/`sz`/`ad`
   quartet, §9) and ends in `_ret_ setq2 #$081` (lines 742, 775, 798). That
   `setq2` causes the engine to read the **single next** bytecode from the
-  **`altcodes`** table — interpreting it as a *variable operator* (read it,
+  **`altcodes`** table - interpreting it as a *variable operator* (read it,
   write it, `++`, `<<=`, …) acting on the location the setup just defined. The
   bytecode *after* that is back on `maincodes` automatically. This two-bytecode
   "setup then operate" structure is how Spin2 keeps the bytecode compact while
@@ -183,12 +226,12 @@ switching "back":
 
 So across the whole interpreter there is exactly one persistent `setq` (the
 launch arm) and a one-shot `setq2` at the tail of each setup routine. The
-`altcodes` table is never "entered" for a run of bytecodes — it is borrowed for
+`altcodes` table is never "entered" for a run of bytecodes - it is borrowed for
 precisely one opcode at a time.
 
 ### What the mode operand encodes
 
-The value loaded by `setq`/`setq2` is **not just a table address** — it packs
+The value loaded by `setq`/`setq2` is **not just a table address** - it packs
 three things into one field: the **LUT offset of the dispatch table**, the
 **bytecode value at which high-nibble compression begins**, and a **flag-write
 bit**. The cleanest way to read the interpreter's two constants is as a sum of
@@ -200,7 +243,7 @@ those three parts:
 | `#$081` | `$000` → `altcodes` (absolute LUT `$200`) | bytecode `$80` → collapse `8x..Fx` (line 643) | write C/Z |
 
 Read as a sum of its fields, `$1A1 = $100 | $A0 | $1` and `$081 = $000 | $80 | $1`
-— *table-base offset*, *compression-start byte*, *flag bit*, respectively. In
+: *table-base offset*, *compression-start byte*, *flag bit*, respectively. In
 words:
 
 - **`#$1A1`** says: dispatch through the table at **LUT offset `$100`**
@@ -212,14 +255,14 @@ words:
   (`altcodes`, the variable-operator table, at absolute LUT `$200`); treat
   bytecodes `$00..$7F` as full entries and **collapse `$80..$FF`**; and write
   the opcode's low bits to C/Z. (The variable-operator entries themselves begin
-  at bytecode `$15` — absolute LUT `$215` — because the low slots `$200..$214`
+  at bytecode `$15` - absolute LUT `$215` - because the low slots `$200..$214`
   hold the streamer reservation, `addbase`, and `var_ptr`.)
 
 In the silicon-doc field notation this same value is `%ABBBB00xF`: `A` is the
 table-base selector (the `$100` bit), `BBBB` is the compression-start nibble
 (`$A` vs `$8`), and `F` is the flag-write bit. Either way, the point is that the
 table selection, the high-nibble collapse, and the "low bits → C/Z" trick are
-**not three separate mechanisms** — they are three fields of the single value
+**not three separate mechanisms** - they are three fields of the single value
 handed to `setq`/`setq2`.
 
 The first arming happens at launch: `launch` does `push #wrf_rd`, and `wrf_rd`
@@ -242,12 +285,12 @@ source documents this directly:
 So `bc_read_local_0_15_` (the `Ex` family) occupies *one* `maincodes` entry
 (`$A3` region), and the handler recovers the index `0..15` from the opcode.
 The same collapse is applied to the `8x..Fx` block of the variable-operator
-table (line 643). This is pure table-space economy — and given how full the
+table (line 643). This is pure table-space economy - and given how full the
 LUT is (§15), it is load-bearing economy.
 
 ---
 
-## 4. The shared-FIFO constraint — why cog/LUT *and* hub
+## 4. The shared-FIFO constraint - why cog/LUT *and* hub
 
 This is the single most important structural fact about the interpreter, and
 it explains a pattern that otherwise looks like noise.
@@ -274,14 +317,14 @@ destroys the bytecode read pointer.** Therefore every excursion into hub must:
 You see this pattern *everywhere* a cog/LUT handler delegates to hub:
 
 ```
-return_   jmp  #returnh          ' cog stub (LUT $...) — 1 long
+return_   jmp  #returnh          ' cog stub (LUT $...) - 1 long
 ...
 returnh   ...                    ' hub continuation
       _ret_ rdfast #0,w          ' restore the bytecode FIFO, then ret → next XBYTE
 ```
 
 Routines like `callobj`, `casefi`, `range`, `callgo` even appear *twice* in the
-source — once as the real cog/LUT stub and once as a `{ }`-commented mirror
+source - once as the real cog/LUT stub and once as a `{ }`-commented mirror
 beside their hub continuation (e.g. lines 1505–1515, 1642–1648, 1665–1675).
 Those mirrors are **documentation, not dead code**: they let a reader see the
 cog-side and hub-side halves of a split routine together.
@@ -293,7 +336,7 @@ round-trip goes to hub.
 
 ---
 
-## 5. The cog register file — packed to the wall
+## 5. The cog register file - packed to the wall
 
 The interpreter's cog image (loaded at launch by a single block `rdlong`,
 §7) occupies a carefully budgeted register map. From the v55 listing:
@@ -301,18 +344,18 @@ The interpreter's cog image (loaded at launch by a single block `rdlong`,
 | Range | Longs | Contents |
 | --- | ---: | --- |
 | `$000..$0FF` | 256 | **Free user space.** Reserved for inline PASM (`ORG`), `REGEXEC`/`REGLOAD` targets, `CALL` scratch, and the working area. The interpreter deliberately keeps its own code out of here. |
-| `$100..$11F` | 32 | `taskptr[]` — the **32-task pointer list**, "builds from top down to maximize free register space" (line 163). Each live task stores its `ptra` here. **The source explicitly marks this range free** (line 161: `org $100 'registers $000..$11F are free`): it is consumed only from `$11F` *downward* as tasks are spawned, so a program using few or no tasks has most or all of it available as user space. |
-| `$120..$1CB` | 172 | `reg_code` → `reg_end` — the **hottest handlers**: the operator-modifier tables (`una/sha/mul/add/log_mod`), pre/post modifiers (`mod_iso`), REPEAT-var init/loop, bitfield read/write (`rdf`/`wrf`), the `rd_*`/`wr_*` access primitives, and the `tasknext_` stub. |
-| `$1CC` | 1 | `taskhlt` — per-task halt bits. |
+| `$100..$11F` | 32 | `taskptr[]` - the **32-task pointer list**, "builds from top down to maximize free register space" (line 163). Each live task stores its `ptra` here. **The source explicitly marks this range free** (line 161: `org $100 'registers $000..$11F are free`): it is consumed only from `$11F` *downward* as tasks are spawned, so a program using few or no tasks has most or all of it available as user space. |
+| `$120..$1CB` | 172 | `reg_code` → `reg_end` - the **hottest handlers**: the operator-modifier tables (`una/sha/mul/add/log_mod`), pre/post modifiers (`mod_iso`), REPEAT-var init/loop, bitfield read/write (`rdf`/`wrf`), the `rd_*`/`wr_*` access primitives, and the `tasknext_` stub. |
+| `$1CC` | 1 | `taskhlt` - per-task halt bits. |
 | `$1CD..$1D7` | 11 | `v, pbase, vbase, dbase, mrecv, msend, w, dcall, x, y, z` (with `ma` aliasing `x`). **Order is fixed** so context saves/restores as a block. |
-| `$1D8..$1DF` | 8 | `pr0_..pr7_` — PASM scratch, and the target of `setup reg[$1D8..$1DF]` bytecodes. |
-| `$1E0..$1EF` | 16 | `buff[16]` — the multi-purpose buffer. Overlaid by the variable quartet `rd/wr/sz/ad`, the bitfield quartet `fd/fb/fm/fx`, and the operand registers `a..h` (with float aliases `na/sa/xa/ma`, `nb/sb/xb/mb`). `fit $1F0` (line 491) asserts it ends exactly at `$1EF`. |
+| `$1D8..$1DF` | 8 | `pr0_..pr7_` - PASM scratch, and the target of `setup reg[$1D8..$1DF]` bytecodes. |
+| `$1E0..$1EF` | 16 | `buff[16]` - the multi-purpose buffer. Overlaid by the variable quartet `rd/wr/sz/ad`, the bitfield quartet `fd/fb/fm/fx`, and the operand registers `a..h` (with float aliases `na/sa/xa/ma`, `nb/sb/xb/mb`). `fit $1F0` (line 491) asserts it ends exactly at `$1EF`. |
 | `$1F0..$1FF` | 16 | Hardware special registers (`PA`, `PB`, `PTRA`, `PTRB`, interrupt vectors, etc.). |
 
 **There is no slack between `$120` and `$1EF`.** The register file is full up
 to the hardware wall. Free cog RAM exists only *below* `reg_code`: the
 `$000..$0FF` user region (intentionally reserved for user inline code), **plus
-whatever of `$100..$11F` multitasking has not claimed** — the `taskptr` list
+whatever of `$100..$11F` multitasking has not claimed** - the `taskptr` list
 grows down from `$11F`, so the bottom of that range is user space until tasks
 fill it. Neither region is available for the *interpreter* to grow into:
 `$000..$0FF` must stay free for inline PASM, and `$100..$11F` belongs to the
@@ -344,7 +387,7 @@ by `PTRA`. Two conventions run throughout:
   `bc_var_preinc_push` (`++var` as an expression) both vector to the `mod_*`
   modifier routine with different masks (lines 535, 537).
 
-### Drop anchor — preparing a call
+### Drop anchor - preparing a call
 
 Before a method call, the VM "drops an anchor": it pushes the current frame's
 six context longs and re-points `dcall`. The `drop`/`drophot` routine (lines
@@ -356,7 +399,7 @@ consult.
 
 ---
 
-## 7. Boot and launch — from `coginit` to the first bytecode
+## 7. Boot and launch - from `coginit` to the first bytecode
 
 The image begins (line 25, `DAT org`) with a tiny **bootstrap** that the
 compiler fills in. It is throwaway code that runs once in cog 0:
@@ -375,29 +418,29 @@ with the compiled program's real base pointers, VAR size, and clock settings.
 The `_pbase + 8` / `<< 20` arithmetic on those lines is the *no-compiler*
 fallback used when assembling the file standalone for test.
 
-### `launch_spin` — building the runtime cog
+### `launch_spin` - building the runtime cog
 
 `launch_spin` (line 2036) is what actually constructs the interpreter:
 
-1. `loc ptrb,#\$80000` — point at a guaranteed-zero hub region for clears.
+1. `loc ptrb,#\$80000` - point at a guaranteed-zero hub region for clears.
 2. **Clear cog regs `0..ptra-1`** (cancels any stale `mrecv`/`msend`).
 3. **Load `reg_code`** into cog: `setq #reg_end-reg_code-1; rdlong reg_code,#@reg_code`
-   — one block transfer pulls all 172 register-resident handlers into place.
+   - one block transfer pulls all 172 register-resident handlers into place.
 4. **Clear LUT `0..lut_code-1`**, then **load `lut_code..lut_end`** into LUT via
    `setq2` block transfers (`rdlong lut_code & $1FF, rdf`).
-5. `push #wrf_rd` — arrange for the first `ret` to land in `wrf_rd`, which arms
+5. `push #wrf_rd` - arrange for the first `ret` to land in `wrf_rd`, which arms
    XBYTE (§3).
 6. Fall into `launch_method`.
 
 `launch_method` (line 2052) sets up the *first* stack frame: reads
 `pbase`/`vbase`, sets the `pbase` trap flag, points `dbase` past the 6-long
 frame header, writes the frame, sets `dcall`, points the return at the
-`task_return` bytecodes in hub, and jumps to `callinit` — which begins
+`task_return` bytecodes in hub, and jumps to `callinit` - which begins
 executing the program's top method (its index is in `vbase[31:20]`). From here
 on, XBYTE drives everything.
 
 This same `launch_method` path is reused by `COGSPIN` and `TASKSPIN` to start a
-Spin2 method in a fresh cog or task (§12, §13) — it is the universal "start a
+Spin2 method in a fresh cog or task (§12, §13) - it is the universal "start a
 Spin2 method" entry point.
 
 ---
@@ -427,9 +470,9 @@ but branch to `makeptr` (line 1604), which packs `method_index<<20 | vbase`
 into a 32-bit **method pointer** value rather than calling.
 
 `SEND`/`RECV` are first-class: `mrecv`/`msend` hold inheritable method pointers,
-and `callsend`/`callrecv` invoke them — or `resume` if unset (lines 1528–1543).
+and `callsend`/`callrecv` invoke them - or `resume` if unset (lines 1528–1543).
 `SEND(bytes…)` is implemented by an *actual bytecode subroutine*, `pri_sendb`,
-hand-assembled in hub at line 59 — a Spin2 method written directly in bytecode
+hand-assembled in hub at line 59 - a Spin2 method written directly in bytecode
 that the interpreter calls.
 
 ### Returning (`returnh`)
@@ -445,14 +488,14 @@ that the interpreter calls.
 | `%11` | Return `0`. |
 
 Multiple return values are copied from the callee frame back into the caller's
-stack with a `setq`-block read into `buff` then a block write — up to 15 values
+stack with a `setq`-block read into `buff` then a block write - up to 15 values
 (`getnib z,w,#5`). `RETURN x,y,z…` (the `Z=1` arg form) leaves explicit values
 instead of declared results.
 
 ### ABORT (`aborth`)
 
 `ABORT` (line 1471) **unwinds frames in a loop** until it finds one whose
-`pbase` trap flag (bit 1) is set — i.e. the nearest enclosing `\`-trapped call.
+`pbase` trap flag (bit 1) is set - i.e. the nearest enclosing `\`-trapped call.
 That is the entire reason `pbase`'s low bits carry flags: it lets ABORT walk
 the call chain cheaply, popping 7-long headers until it hits a trap, then
 delivering either `0` or the abort argument per the push flag. This is the
@@ -460,7 +503,7 @@ exception mechanism Spin2 exposes as `\method()` and `abort`.
 
 ---
 
-## 9. The variable-access model — setup, then operate
+## 9. The variable-access model - setup, then operate
 
 Variable access is the interpreter's richest subsystem, and it is built on the
 **"setup bytecode arms XBYTE for a variable-operator bytecode"** pattern (§3).
@@ -479,12 +522,12 @@ mechanism) lets a generic handler *execute whichever primitive `rd`/`wr` names*
 without branching. This is how one operator routine handles bytes, words,
 longs, registers, and bitfields uniformly.
 
-The addressing modes the setup routines cover are extensive — every
+The addressing modes the setup routines cover are extensive - every
 combination of base (`pbase`/`vbase`/`dbase`/popped), size (byte/word/long),
 and indexing (none / inline `rfvar` / popped index) has a `bc_setup_*` entry
 (`maincodes $4F..$66`). The `hub_im`/`hub_ap`/`hub_pp` routine (lines 747–775)
 is a single 22-long block whose skip masks produce all 26 of those modes
-(labeled `a..z` in the source's column comments — a remarkable density).
+(labeled `a..z` in the source's column comments - a remarkable density).
 
 ### Bitfields, fields, structures
 
@@ -535,7 +578,7 @@ Two implementation notes stand out:
 
 - **`SCAS` needs a 64-bit fix-up.** Signed scale (`SCAS`) reads both CORDIC
   result halves and recombines a `{x,w}[61:30]` slice (`.scas`, lines 281–287)
-  — the one operator that can't be expressed as a single skip-masked line.
+  - the one operator that can't be expressed as a single skip-masked line.
 
 The `??var` random operator uses `xoro32` (line 319); `??`-style pseudo-random
 is therefore a hardware PRNG step, not a library call.
@@ -550,13 +593,13 @@ The interpreter implements a full single-precision float library in hub
 - **Format.** Standard IEEE-754 binary32. `unpackf`/`unpackf2` (lines 2809–2840)
   split a float into NaN flag `na`, sign `sa`, exponent `xa`, and a
   bit-29-justified mantissa `ma` (the `a`/`b` operand registers alias the float
-  registers — `ma`≡`x`, `mb`≡`d`, etc., which is why the float code reads so
+  registers - `ma`≡`x`, `mb`≡`d`, etc., which is why the float code reads so
   cleanly). `packf` (line 2845) re-normalizes, rounds (`+$100` half-up),
   re-biases, clamps the exponent to `-23..255`, and re-inserts the sign.
 
 - **CORDIC usage.** `fmul`→`qmul`, `fdiv`→`qfrac`, `fsqrt`→`qsqrt`,
   `flog`→`qlog`, `fexp`→`qexp`. `POW` is composed: `flog_u` then `fmul_u` then
-  `fexp_` (line 2740) — log, multiply, antilog, all skipping redundant
+  `fexp_` (line 2740) - log, multiply, antilog, all skipping redundant
   unpacking. Each CORDIC sequence is `REP`-guarded.
 
 - **Transcendental scaling.** `LOG2`/`LOG10`/`LOG` and `EXP2`/`EXP10`/`EXP`
@@ -569,11 +612,11 @@ The interpreter implements a full single-precision float library in hub
 
 A standing TODO is recorded in the source (line 2537): **`FROUND`/`FTRUNC`,
 `#>.`/`<#.`, and `SIN/ASIN`, `COS/ACOS`, `TAN/ATAN` are not yet implemented.**
-This matters for §15 — those additions land in an already-full address space.
+This matters for §15 - those additions land in an already-full address space.
 
 ---
 
-## 12. The built-in library — hub bytecodes
+## 12. The built-in library - hub bytecodes
 
 The bulk of Spin2's built-in methods are **hub bytecodes**: a `bc_hub_bytecode`
 opcode (`$19`) followed by a selector byte that indexes the **word vector
@@ -601,7 +644,7 @@ a self-overlaying code cache.
 
 The block-move engine (`bytefill_`/`move_fwd`/`move_rev`, lines 2166–2266)
 auto-selects forward vs. reverse to handle overlapping `MOVE`, fabricates fill
-patterns with `movbyts`, and moves 16 longs per `setq` block — the same
+patterns with `movbyts`, and moves 16 longs per `setq` block - the same
 `move_fwd_loop` is reused by `build_stack` (§13) to copy call parameters.
 
 ---
@@ -611,10 +654,10 @@ patterns with `movbyts`, and moves 16 longs per `setq` block — the same
 v55 carries a cooperative-plus-preemptive **multitasking** layer entirely
 inside one cog. The bookkeeping is three registers:
 
-- `tasknum` — the current task (0..31).
-- `taskena` — per-task enable bits.
-- `taskhlt` — per-task halt bits.
-- `taskptr[]` — the 32-long pointer list at `$100`, one saved `ptra` per task.
+- `tasknum` - the current task (0..31).
+- `taskena` - per-task enable bits.
+- `taskhlt` - per-task halt bits.
+- `taskptr[]` - the 32-long pointer list at `$100`, one saved `ptra` per task.
 
 `TASKSPIN` (line 2921) builds a remote stack (`build_stack`), allocates a task
 slot (`encod` of the free `taskena` bits), saves the current task's 8-long
@@ -629,7 +672,7 @@ stops itself (`cogid`/`cogstop`, line 2989).
 
 The fixed 8-long context block and the in-order register layout (§5) are what
 make a task switch a pair of `setq`-block transfers rather than dozens of moves
-— the scheduler is only a handful of instructions.
+and the scheduler is only a handful of instructions.
 
 ---
 
@@ -638,13 +681,13 @@ make a task switch a pair of `setq`-block transfers rather than dozens of moves
 Spin2 can drop into raw PASM, and the interpreter supports five flavors through
 one routine (`inline`/`regexec_`/`regload_`/`call_`, lines 2087–2129):
 
-- **`ORG` inline** — save the first 16 locals to hub, run cog-resident inline
+- **`ORG` inline** - save the first 16 locals to hub, run cog-resident inline
   code, restore the locals.
-- **`ORGH` inline** — run hub-resident inline code via `call`.
-- **`REGEXEC(hubadr)`** — load a register image from hub (start/count header)
+- **`ORGH` inline** - run hub-resident inline code via `call`.
+- **`REGEXEC(hubadr)`** - load a register image from hub (start/count header)
   and execute it.
-- **`REGLOAD(hubadr)`** — load registers without executing.
-- **`CALL(anyadr)`** — call arbitrary PASM, preserving `pb`/`ptra`.
+- **`REGLOAD(hubadr)`** - load registers without executing.
+- **`CALL(anyadr)`** - call arbitrary PASM, preserving `pb`/`ptra`.
 
 The routine uses `skip` patterns (`loc pa,#\%…`) to share one body across all
 five. `GETREGS`/`SETREGS` (line 2135) block-transfer between cog and hub. This
@@ -654,12 +697,12 @@ somewhere to land.
 
 ---
 
-## 15. Resource budget — what is full, and what that means
+## 15. Resource budget - what is full, and what that means
 
-The user asked specifically to flag resources that are filling up. Here is the
-honest, listing-grounded accounting for v55.
+Here is the honest, listing-grounded accounting of the resources that are
+filling up, for v55.
 
-### 🔴 LUT — 100% full
+### LUT - 100% full (no room left)
 
 ```
 LUT physical:  $200..$3FF              512 longs
@@ -669,7 +712,7 @@ LUT physical:  $200..$3FF              512 longs
 ```
 
 **The LUT has zero free longs.** `lut_end` resolves to `$400`, which is one past
-the last usable LUT address — every long from `$210` to `$3FF` is occupied by
+the last usable LUT address - every long from `$210` to `$3FF` is occupied by
 the two dispatch tables (`altcodes`, `maincodes`) and the warm handlers between
 and after them. This is the binding constraint on the interpreter. **Any new
 bytecode handler that needs to be in LUT requires evicting an existing one to
@@ -678,7 +721,7 @@ longs by collapsing more handlers. The 16-long streamer reservation at `$200`
 is the only nominally "spare" LUT, and it is spoken for by the DAC/pin
 streaming feature.
 
-### 🟠 Hub bytecode vector table — ~87% full
+### Hub bytecode vector table - ~87% full (tight)
 
 ```
 vectors:  $54..$E8   (word each)   75 of 86 slots used
@@ -687,16 +730,16 @@ free:     11 word-slots ($EA..$FE)
 ```
 
 The built-in dispatch table has **11 slots left**. The pending float additions
-(`FROUND`, `FTRUNC`, `#>.`, `<#.`, `SIN`, `ASIN`, `COS`, `ACOS`, `TAN`, `ATAN`
-— ten entries, line 2537) would nearly exhaust it. If the built-in library
+(`FROUND`, `FTRUNC`, `#>.`, `<#.`, `SIN`, `ASIN`, `COS`, `ACOS`, `TAN`, `ATAN`;
+ten entries, the "Things to add" comment at line 2537) would nearly exhaust it. If the built-in library
 keeps growing, this table is the next ceiling after the LUT, and there is no
 obvious way to raise `$FE` without changing the hub-bytecode encoding.
 
-### 🟠 Cog register file — packed to the special-register wall
+### Cog register file - packed to the special-register wall (tight)
 
 ```
 $000..$0FF   free user space (inline PASM landing zone)
-$100..$11F   taskptr[] task list — free from the bottom up when tasks are unused
+$100..$11F   taskptr[] task list - free from the bottom up when tasks are unused
 $120..$1EF   used solid (handlers + registers + buff)
 $1F0..$1FF   hardware special registers (immovable)
 ```
@@ -706,17 +749,17 @@ No free longs exist between `reg_code` (`$120`) and the end of `buff` (`$1EF`);
 `reg_code`: the `$000..$0FF` user space (reserved for inline PASM) and the part
 of `$100..$11F` not yet claimed by the `taskptr` list (line 161 marks the whole
 `$000..$11F` range free; tasks consume it downward from `$11F`). Both are
-user/task space, not interpreter space — **a new register-resident handler still
+user/task space, not interpreter space - **a new register-resident handler still
 has nowhere to go** without displacing existing register code to LUT (itself
 full) or hub.
 
-### 🟢 Main-bytecode opcode space — one free slot
+### Main-bytecode opcode space - one free slot (room)
 
-`bc_unused` sits at main bytecode `$40` (line 952) — a single unused primary
+`bc_unused` sits at main bytecode `$40` (line 952) - a single unused primary
 opcode. Beyond it the `$Ax..$Fx` ranges are fully consumed by the collapsed
 high-nibble families.
 
-### 🟢 Hub code and the eval stack — plentiful
+### Hub code and the eval stack - plentiful (room)
 
 Hub is large; the hub-resident interpreter occupies roughly `$B54..$1828`
 (≈ 820 longs) and the user program follows. Neither hub code space nor the
@@ -733,7 +776,7 @@ trade the author has clearly already been making (the high-nibble collapse, the
 
 ---
 
-## 16. Efficiency observations — an honest pass
+## 16. Efficiency observations - an honest pass
 
 The interpreter is already near the floor of what is achievable on this
 hardware. XBYTE dispatch is 6 clocks; the minimum handler is a single
@@ -741,7 +784,7 @@ hardware. XBYTE dispatch is 6 clocks; the minimum handler is a single
 long per clock. There are no fat loops to trim. With that said, a few honest
 observations:
 
-- **Stray scaffolding comment.** Line 1 is a development note —
+- **Stray scaffolding comment.** Line 1 is a development note:
   `'TESTT add registers stack_start (on launch) and stack_max … to track stack
   size for allocation need`. It reads as an unfinished idea (instrument the
   stack high-water mark to size allocations), not shipped behavior. Worth either
@@ -755,17 +798,17 @@ observations:
 
 - **`_debugnop1_/2_/3_` in `clkset_init`** (lines 1968–1970) are three
   instructions the compiler NOPs out unless DEBUG is active. This is a clean
-  pattern, not dead code — noting it so a future reader doesn't "optimize" the
+  pattern, not dead code - noting it so a future reader doesn't "optimize" the
   NOPs away.
 
 - **The real efficiency story is spatial, not temporal.** The pressure on this
   codebase is address space (§15), not cycles. The most valuable "efficiency"
-  work here is finding LUT longs, not shaving clocks — e.g. any two warm
+  work here is finding LUT longs, not shaving clocks - e.g. any two warm
   handlers that could share a skip-masked body would buy back LUT room that is
   currently impossible to find.
 
 In short: there is nothing to micro-optimize for speed, and the one thing worth
-optimizing — LUT occupancy — is the hardest because the easy collapses have
+optimizing - LUT occupancy - is the hardest because the easy collapses have
 already been done.
 
 ---
@@ -805,27 +848,27 @@ the flash-loader study:
 
 ---
 
-## 18. "Is the interpreter still correct?" — reviewer checklist
+## 18. "Is the interpreter still correct?" - reviewer checklist
 
 When modifying this file, verify:
 
-- [ ] **`fit $1F0` still passes** — the register file hasn't overrun into the
+- [ ] **`fit $1F0` still passes** - the register file hasn't overrun into the
       hardware special registers.
-- [ ] **`lut_end` ≤ `$400`** — the LUT still fits. (At v55 it is *exactly*
+- [ ] **`lut_end` ≤ `$400`** - the LUT still fits. (At v55 it is *exactly*
       `$400`; any addition must displace something.)
 - [ ] **Every cog/LUT handler that enters hub does `getptr pb` first and
-      `rdfast #0,pb` (or `,w`) before returning** — or the bytecode stream is
+      `rdfast #0,pb` (or `,w`) before returning** - or the bytecode stream is
       corrupted on return.
 - [ ] **Every CORDIC sequence is `REP`-guarded** from queue to `GETQX`/`GETQY`.
-- [ ] **The `v/pbase/…/x/y/z` register order is unchanged** — context save/
+- [ ] **The `v/pbase/…/x/y/z` register order is unchanged** - context save/
       restore and the float aliases depend on it (lines 435, 475–489).
 - [ ] **The persistent XBYTE arm is still `setq #$1A1`, set once at launch, and
-      setup bytecodes still end in the one-shot `_ret_ setq2 #$081`** — the
+      setup bytecodes still end in the one-shot `_ret_ setq2 #$081`** - the
       `*`-marked entries in the tables note this requirement (lines 657, 1075).
       Ordinary handlers must *not* re-issue `setq`; the main-table mode persists
       on its own, and `setq2` reverts after exactly one bytecode (§3).
 - [ ] **The hub vector table and `maincodes`/`altcodes` indices line up** with
-      the PNut-TS code generator's `bc_*` values — these are a contract between
+      the PNut-TS code generator's `bc_*` values - these are a contract between
       compiler and interpreter and must move together across versions.
 - [ ] **Regression:** rebuild and run `npm run test-ext` (the interpreter has
       dedicated fixtures under `TEST/EXT-tests/`), and confirm the `.lst`/`.obj`
@@ -833,7 +876,7 @@ When modifying this file, verify:
 
 ---
 
-## 19. Source map — label → role
+## 19. Source map - label → role
 
 | Label / range | Role |
 | --- | --- |
@@ -874,3 +917,40 @@ Knowledge Base. Addresses verified against
 `TEST/EXT-tests/spin2_interpreter.lst`. Peer to
 `Flash-Loader-Theory-of-Operations.md` and
 `SingleStep-Debugger-Theory-of-Operations.md` in this directory.*
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../copyright) | [License](../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

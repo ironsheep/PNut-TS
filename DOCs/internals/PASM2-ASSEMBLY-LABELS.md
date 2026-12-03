@@ -1,4 +1,36 @@
-# PASM2 Assembly Labels Specification
+# PNut-TS - PASM2 Assembly Labels Specification
+A joint project between Chip Gracey and Stephen M Moraco.
+
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how global and local labels scope inside a DAT block, which reference operators the compiler accepts, and the limits it enforces.
+
+## Table of Contents
+
+On this Page:
+
+- [Overview](#overview) - global and local labels
+- [Label Syntax Summary](#label-syntax-summary) - the three forms in one table
+- [Global Labels](#global-labels) - definition, syntax, characteristics
+- [Local Labels](#local-labels) - the dot and colon forms
+- [Label Reference Operators](#label-reference-operators) - `#`, `#\`, `@`, `@@`, `$`, `$$`
+- [Scope Boundary Rules](#scope-boundary-rules) - what starts a new local scope
+- [Best Practices](#best-practices) - naming
+- [Compiler Implementation Notes](#compiler-implementation-notes) - the scope counter and the limits
+- [See Also](#see-also)
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Theory of Operations](Theory-of-Operations.md) - overall compiler architecture
+- [SPIN2 .bin format](SPIN2-BIN-Format.md) - binary output format details
+- [PNut-TS documentation index](../README.md) - the rest of the documentation
 
 ## Overview
 
@@ -31,7 +63,7 @@ labelname    [instruction]    [operands]    [effects]    'comment
 - Defining a new global label resets the local label scope
 - Must begin with a letter (A-Z, a-z) or underscore (_)
 - May contain letters, digits (0-9), and underscores
-- Maximum length: 30 characters, enforced — a longer symbol is a compile error
+- Maximum length: 30 characters, enforced; a longer symbol is a compile error
 
 ### Examples
 
@@ -70,7 +102,8 @@ Local labels are defined by prefixing an identifier with either a dot (`.`) or c
 - Same local name can be reused under different global labels
 - Internally mangled by the compiler (e.g., `loop'0001`) for uniqueness
 - Must begin with a letter or underscore (after the prefix)
-- Maximum of 10,000 DAT symbols per file (includes both global and local)
+- Each new global label or storage line takes one step of the scope counter,
+  which allows 9,999 steps per object (see Compiler Implementation Notes)
 
 ### Examples
 
@@ -99,14 +132,14 @@ recv_byte       testp   rx_pin    wc    ' global: recv_byte (new scope begins)
 
 | Operator | Meaning | Context |
 |----------|---------|---------|
-| `#label` | Immediate value (COG address) | PASM instructions |
-| `#.local` | Immediate reference to local label | PASM instructions |
-| `#\label` | Absolute COG-relative address | Forces 9-bit COG address |
-| `#\.local` | Absolute reference to local label | Forces 9-bit COG address |
+| `#label` | Immediate value. In `JMP` and `CALL` it is a relative branch; elsewhere it is the label's value (a cog label's cog address) | PASM instructions |
+| `#.local` | The same, for a local label | PASM instructions |
+| `#\label` | Forces an absolute 20-bit address (`R = 0`) in `JMP`, `CALL` and the other branches that take one (`p2kbPasm2BranchAddressing`) | PASM instructions |
+| `#\.local` | The same, for a local label | PASM instructions |
 | `@label` | Hub address of label | Spin2 or PASM |
-| `@@label` | Object-relative address | Spin2 or PASM |
-| `$` | Current COG address | PASM (ORG mode) |
-| `$$` | Current hub address | PASM (ORGH mode) |
+| `@@label` | In a Spin2 expression, adds the object base to the operand (the compiler emits `bc_add_pbase`) | Spin2 |
+| `$` | Current origin: the cog long address after `ORG`, the hub address after `ORGH` | DAT blocks only; an error in `CON` and `OBJ` blocks |
+| `$$` | The DITTO index | Inside a `DITTO` block only |
 
 ### Reference Examples
 
@@ -131,7 +164,7 @@ hub_routine     long    @routine        ' hub address of COG routine
 ## Scope Boundary Rules
 
 1. **Global label definition** - Starts a new local scope; resets the local scope counter
-2. **Storage directives** (`BYTE`, `WORD`, `LONG`, `RES`) - Also increment the scope counter when defining data
+2. **Storage lines** (`BYTE`, `WORD`, `LONG`, `RES`, or a DAT `STRUCT` symbol at the start of a line, with no label of their own) - Also increment the scope counter when defining data
 3. **End of DAT block** - Terminates all label scopes
 
 ### Scope Boundary Example
@@ -155,22 +188,18 @@ func_b          mov     y, #2           ' Global: func_b, scope #3 begins
 2. **Use short local names** for flow control: `.loop`, `.done`, `.retry`, `.skip`, `.exit`
 3. **Prefer dot notation** (`.label`) over colon notation (`:label`) for consistency with modern convention
 4. **Keep local labels near their references** to improve readability
-5. **Limit symbol names to 30 characters** — this is a language rule enforced by both compilers, not a portability courtesy; exceeding it is a compile error
+5. **Limit symbol names to 30 characters**: this is a language rule enforced by both compilers, not a portability courtesy; exceeding it is a compile error
 
 ## Compiler Implementation Notes
 
-- The compiler maintains an internal scope counter (`asmLocal`) that increments with each global label or storage definition
-- Local labels are internally stored as `name'NNNN` where `NNNN` is the 4-digit scope counter
-- Maximum 10,000 DAT symbols per compilation unit (error: "Limit of 10k DAT symbols exceeded")
+- The compiler maintains an internal scope counter (`asmLocal`, in `SpinResolver`) that increments with each new global label or storage line (`incrementLocalScopeCounter()`) and is reset at the start of each object's compile
+- Local labels are internally stored as `name'NNNN` where `NNNN` is the 4-digit scope counter (`checkLocalSymbol()`)
+- The counter stops at 9,999 per object: the next step is the error `Limit of 10k DAT symbols exceeded` (`incrementLocalScopeCounter()`)
 - **PNut-TS enforces the 30-character symbol limit**, as original PNut does.
   Over-length symbols are rejected with `Symbol exceeds 30 characters`
-  (`spinElementizer.ts:846-852`, `MAX_SYMBOL_LENGTH = 30`); original PNut
-  reports the same text from `REF-V52A/p2com.asm:2609`. *This bullet previously
-  read "PNut-TS does not enforce the 30-character limit, but original PNut
-  does." That was true of an earlier build and became false when the check was
-  added to the elementizer. The same claim was corrected in `CLAUDE.md` on
-  2026-08-07 and missed here — a reminder that a fact repeated in two documents
-  gets corrected in one.*
+  (`symbolNameConversion()` in `src/classes/spinElementizer.ts`,
+  `MAX_SYMBOL_LENGTH = 30`); original PNut reports the same text
+  (`error_sexc`, `REF-V52A/p2com.asm`)
 
 ## See Also
 
@@ -179,8 +208,46 @@ func_b          mov     y, #2           ' Global: func_b, scope #3 begins
 
 ---
 
-*Verified against compiler source for 1.55.4 (2026-08-22): the 30-character
-limit (`spinElementizer.ts:846`), the 10,000 DAT symbol limit
-(`spinResolver.ts:4524`), the `asmLocal` scope counter (`spinResolver.ts:257`),
-and the `name'NNNN` local-label mangling (`spinResolver.ts:4560`). Every code
-example in this document was compiled.*
+*Verified against the compiler source for 1.55.13 (2026-12-03): the 30-character
+limit, the scope-counter limit, the `asmLocal` scope counter and the
+`name'NNNN` local-label mangling, each by the routine named above. The three
+scoping examples (the send/recv example, the reference example and the scope
+boundary example) were compiled with the names they use (`x`, `y`, `ptr`,
+`tx_pin`, `rx_pin`) defined.*
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../copyright) | [License](../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

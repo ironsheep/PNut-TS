@@ -1,6 +1,37 @@
-# Manual Feature Distribution Guide
+# PNut-TS - Manual Feature Distribution Guide
+A joint project between Chip Gracey and Stephen M Moraco.
 
-This document provides guidance for distributing Spin2/PASM2 language features across different manual types. Use this when updating or creating PASM2 and Spin2 reference and tutorial manuals.
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+This document provides guidance for distributing Spin2/PASM2 language features across different manual types. Use this when updating or creating PASM2 and Spin2 reference and tutorial manuals. It is a planning guide for manual authors: it describes where each feature belongs, not how the compiler works.
+
+## Table of Contents
+
+On this Page:
+
+- [Overview](#overview) - the two questions that place a feature
+- [Feature Distribution Matrix](#feature-distribution-matrix) - which manual carries which feature, and how deeply
+- [PASM2 Reference Manual Guidance](#pasm2-reference-manual-guidance) - what to include and leave out
+- [PASM2 Tutorial Manual Guidance](#pasm2-tutorial-manual-guidance) - a learning progression
+- [Spin2 Reference Manual Guidance](#spin2-reference-manual-guidance) - complete coverage
+- [Spin2 Tutorial Manual Guidance](#spin2-tutorial-manual-guidance) - a learning progression
+- [Cross-Reference Points](#cross-reference-points) - what each manual points to in the other
+- [Source Documentation](#source-documentation) - the usage guides the features come from
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [BYTE, WORD, LONG usage guide](usage-guides/BYTE-WORD-LONG-Usage-Guide.md) - data sizes
+- [STRUCT usage guide](usage-guides/STRUCT-Usage-Guide.md) - structures
+- [Pointer usage guide](usage-guides/Pointer-Usage-Guide.md) - typed pointers
+- [FIELD operator usage guide](usage-guides/FIELD-Operator-Usage-Guide.md) - packed bitfields
+- [PNut-TS documentation index](../README.md) - the rest of the documentation
 
 ---
 
@@ -22,76 +53,76 @@ Tutorial manuals provide progressive learning with practical examples.
 
 | Feature | PASM2 Ref | PASM2 Tutorial | Spin2 Ref | Spin2 Tutorial |
 |---------|:---------:|:--------------:|:---------:|:--------------:|
-| DAT block declarations (`BYTE val`, `WORD val`, `LONG val`) | ✓ Full | ✓ Intro | ✓ Full | - |
-| DAT arrays with repetition (`BYTE 0[100]`) | ✓ Full | ✓ Examples | ✓ Full | - |
-| BYTEFIT/WORDFIT directives | ✓ Full | - | ✓ Full | - |
-| VAR block declarations | - | - | ✓ Full | ✓ Intro |
-| Local variable declarations (`| BYTE x`) | - | - | ✓ Full | ✓ Intro |
-| Method parameter types (`PUB Foo(BYTE x)`) | - | - | ✓ Full | ✓ Examples |
-| Return type declarations (`: BYTE result`) | - | - | ✓ Full | ✓ Examples |
-| Memory access operators (`BYTE[addr]`) | - | - | ✓ Full | ✓ Patterns |
-| Type override (`.BYTE[n]`, `.WORD[n]`) | - | - | ✓ Full | - |
-| Data constructors (`BYTE(v1, v2, ...)`) | - | - | ✓ Full | - |
-| RDBYTE/RDWORD/RDLONG instructions | ✓ Full | ✓ Progressive | - | - |
-| WRBYTE/WRWORD/WRLONG instructions | ✓ Full | ✓ Progressive | - | - |
-| BYTEFILL/WORDFILL/LONGFILL | - | - | ✓ Full | ✓ Examples |
-| BYTEMOVE/WORDMOVE/LONGMOVE | - | - | ✓ Full | ✓ Examples |
-| BYTESWAP/WORDSWAP/LONGSWAP | - | - | ✓ Full | - |
-| BYTECOMP/WORDCOMP/LONGCOMP | - | - | ✓ Full | - |
-| Alignment directives (ALIGNW/ALIGNL) | ✓ Full | ✓ Why it matters | ✓ Full | - |
+| DAT block declarations (`BYTE val`, `WORD val`, `LONG val`) | Full | Intro | Full | - |
+| DAT arrays with repetition (`BYTE 0[100]`) | Full | Examples | Full | - |
+| BYTEFIT/WORDFIT directives | Full | - | Full | - |
+| VAR block declarations | - | - | Full | Intro |
+| Local variable declarations (`\| BYTE x`) | - | - | Full | Intro |
+| Method parameter types (`PUB Foo(BYTE x)`) | - | - | Full | Examples |
+| Return type declarations (`: BYTE result`) | - | - | Full | Examples |
+| Memory access operators (`BYTE[addr]`) | - | - | Full | Patterns |
+| Type override (`.BYTE[n]`, `.WORD[n]`) | - | - | Full | - |
+| Data constructors (`BYTE(v1, v2, ...)`) | - | - | Full | - |
+| RDBYTE/RDWORD/RDLONG instructions | Full | Progressive | - | - |
+| WRBYTE/WRWORD/WRLONG instructions | Full | Progressive | - | - |
+| BYTEFILL/WORDFILL/LONGFILL | - | - | Full | Examples |
+| BYTEMOVE/WORDMOVE/LONGMOVE | - | - | Full | Examples |
+| BYTESWAP/WORDSWAP/LONGSWAP | - | - | Full | - |
+| BYTECOMP/WORDCOMP/LONGCOMP | - | - | Full | - |
+| Alignment directives (ALIGNW/ALIGNL) | Full | Why it matters | Full | - |
 
 ### STRUCT Features
 
 | Feature | PASM2 Ref | PASM2 Tutorial | Spin2 Ref | Spin2 Tutorial |
 |---------|:---------:|:--------------:|:---------:|:--------------:|
-| STRUCT definition syntax | ✓ Layout only | - | ✓ Full | ✓ Intro |
-| Typed members (BYTE/WORD/LONG) | ✓ Layout only | - | ✓ Full | ✓ Examples |
-| Array members (`data[n]`) | ✓ Layout only | - | ✓ Full | ✓ Examples |
-| Nested structures | ✓ Layout only | - | ✓ Full | ✓ When to use |
-| Structure aliases (`STRUCT new = old`) | - | - | ✓ Full | - |
-| VAR structure instances | - | - | ✓ Full | ✓ Intro |
-| Local structure variables | - | - | ✓ Full | ✓ Examples |
-| Structure parameters/returns | - | - | ✓ Full | ✓ Patterns |
-| Dot notation member access | - | - | ✓ Full | ✓ Intro |
-| Structure assignment (`:=`) | - | - | ✓ Full | ✓ Examples |
-| Multi-value assignment (`s := v1, v2`) | - | - | ✓ Full | - |
-| Structure swap (`:=:`) | - | - | ✓ Full | - |
-| Clear/set all (`s~`, `s~~`) | - | - | ✓ Full | - |
-| Structure comparison (`==`, `<>`) | - | - | ✓ Full | ✓ Examples |
-| SIZEOF() operator | ✓ Full | ✓ For RES calc | ✓ Full | ✓ Examples |
-| DAT structure declarations | ✓ Full | - | ✓ Full | - |
+| STRUCT definition syntax | Layout only | - | Full | Intro |
+| Typed members (BYTE/WORD/LONG) | Layout only | - | Full | Examples |
+| Array members (`data[n]`) | Layout only | - | Full | Examples |
+| Nested structures | Layout only | - | Full | When to use |
+| Structure aliases (`STRUCT new = old`) | - | - | Full | - |
+| VAR structure instances | - | - | Full | Intro |
+| Local structure variables | - | - | Full | Examples |
+| Structure parameters/returns | - | - | Full | Patterns |
+| Dot notation member access | - | - | Full | Intro |
+| Structure assignment (`:=`) | - | - | Full | Examples |
+| Multi-value assignment (`s := v1, v2`) | - | - | Full | - |
+| Structure swap (`:=:`) | - | - | Full | - |
+| Clear/set all (`s~`, `s~~`) | - | - | Full | - |
+| Structure comparison (`==`, `<>`) | - | - | Full | Examples |
+| SIZEOF() operator | Full | For RES calc | Full | Examples |
+| DAT structure declarations | Full | - | Full | - |
 
 ### Pointer Features
 
 | Feature | PASM2 Ref | PASM2 Tutorial | Spin2 Ref | Spin2 Tutorial |
 |---------|:---------:|:--------------:|:---------:|:--------------:|
-| Typed pointer declarations (`^BYTE`, `^WORD`, `^LONG`) | - | - | ✓ Full | ✓ Intro |
-| Structure pointers (`^structName`) | - | - | ✓ Full | ✓ When to use |
-| Address-of operator (`@`) | ✓ Brief | ✓ Examples | ✓ Full | ✓ Intro |
-| Pointer dereferencing (`BYTE[ptr]`, etc.) | - | - | ✓ Full | ✓ Patterns |
-| Structure pointer member access (`ptr.member`) | - | - | ✓ Full | ✓ Examples |
-| Bracket dereference (`[ptr]`) | - | - | ✓ Full | - |
-| Pointer increment/decrement (`ptr++`, `--ptr`) | - | - | ✓ Full | ✓ Intro |
-| Bracket increment notation (`ptr[++]`, `[++]ptr`) | - | - | ✓ Full | - |
-| Indexed pointer access (`BYTE[ptr][i]`) | - | - | ✓ Full | ✓ Examples |
-| Modify-and-assign through pointers | - | - | ✓ Full | - |
-| Pointer parameters (`^BYTE pData`) | - | - | ✓ Full | ✓ Pass-by-ref |
-| Pointer return values | - | - | ✓ Full | ✓ Examples |
-| PTRA/PTRB usage | ✓ Full | ✓ Progressive | - | - |
-| Auto-increment hub access (`RDLONG x, ptra++`) | ✓ Full | ✓ Patterns | - | - |
+| Typed pointer declarations (`^BYTE`, `^WORD`, `^LONG`) | - | - | Full | Intro |
+| Structure pointers (`^structName`) | - | - | Full | When to use |
+| Address-of operator (`@`) | Brief | Examples | Full | Intro |
+| Pointer dereferencing (`BYTE[ptr]`, etc.) | - | - | Full | Patterns |
+| Structure pointer member access (`ptr.member`) | - | - | Full | Examples |
+| Bracket dereference (`[ptr]`) | - | - | Full | - |
+| Pointer increment/decrement (`ptr++`, `--ptr`) | - | - | Full | Intro |
+| Bracket increment notation (`ptr[++]`, `[++]ptr`) | - | - | Full | - |
+| Indexed pointer access (`BYTE[ptr][i]`) | - | - | Full | Examples |
+| Modify-and-assign through pointers | - | - | Full | - |
+| Pointer parameters (`^BYTE pData`) | - | - | Full | Pass-by-ref |
+| Pointer return values | - | - | Full | Examples |
+| PTRA/PTRB usage | Full | Progressive | - | - |
+| Auto-increment hub access (`RDLONG x, ptra++`) | Full | Patterns | - | - |
 
 ### FIELD Operator Features
 
 | Feature | PASM2 Ref | PASM2 Tutorial | Spin2 Ref | Spin2 Tutorial |
 |---------|:---------:|:--------------:|:---------:|:--------------:|
-| Field pointer creation (`^@var.[h..l]`) | - | - | ✓ Full | ✓ Intro |
-| FIELD read (`FIELD[ptr][i]`) | - | - | ✓ Full | ✓ Examples |
-| FIELD write (`FIELD[ptr][i] := v`) | - | - | ✓ Full | ✓ Examples |
-| FIELD modify-and-assign | - | - | ✓ Full | - |
-| FIELD clear/set (`~`, `~~`) | - | - | ✓ Full | - |
-| Bitfield width calculation | - | - | ✓ Full | ✓ Storage calc |
-| Storage requirements | - | - | ✓ Full | ✓ Examples |
-| Register bitfield access | - | - | ✓ Full | - |
+| Field pointer creation (`^@var.[h..l]`) | - | - | Full | Intro |
+| FIELD read (`FIELD[ptr][i]`) | - | - | Full | Examples |
+| FIELD write (`FIELD[ptr][i] := v`) | - | - | Full | Examples |
+| FIELD modify-and-assign | - | - | Full | - |
+| FIELD clear/set (`~`, `~~`) | - | - | Full | - |
+| Bitfield width calculation | - | - | Full | Storage calc |
+| Storage requirements | - | - | Full | Examples |
+| Register bitfield access | - | - | Full | - |
 
 ---
 
@@ -246,15 +277,52 @@ When documenting in one manual, reference the other where appropriate:
 
 ## Source Documentation
 
-The following guides in the DOCs folder contain the detailed feature documentation:
+The following guides in the `DOCs/internals/usage-guides/` folder contain the detailed feature documentation:
 
 | Guide | Primary Use |
 |-------|-------------|
-| `BYTE-WORD-LONG-Usage-Guide.md` | Both PASM2 and Spin2 manuals |
-| `STRUCT-Usage-Guide.md` | Primarily Spin2 manuals |
-| `Pointer-Usage-Guide.md` | Primarily Spin2 manuals |
-| `FIELD-Operator-Usage-Guide.md` | Spin2 manuals only |
+| [`BYTE-WORD-LONG-Usage-Guide.md`](usage-guides/BYTE-WORD-LONG-Usage-Guide.md) | Both PASM2 and Spin2 manuals |
+| [`STRUCT-Usage-Guide.md`](usage-guides/STRUCT-Usage-Guide.md) | Primarily Spin2 manuals |
+| [`Pointer-Usage-Guide.md`](usage-guides/Pointer-Usage-Guide.md) | Primarily Spin2 manuals |
+| [`FIELD-Operator-Usage-Guide.md`](usage-guides/FIELD-Operator-Usage-Guide.md) | Spin2 manuals only |
 
 ---
 
 *This guide was created to assist with manual generation for the PNut-TS Spin2/PASM2 compiler documentation.*
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../copyright) | [License](../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

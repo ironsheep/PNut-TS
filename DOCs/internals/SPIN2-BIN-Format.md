@@ -1,16 +1,40 @@
-# SPIN2/PASM2 Binary File Format (.bin) Documentation
+# PNut-TS - SPIN2/PASM2 Binary File Format (.bin)
+A joint project between Chip Gracey and Stephen M Moraco.
 
-Verified against source 2026-09-17 (build 1.55.8-in-progress, v55-era
-interpreter files). This document cites source by **symbol/routine name only**
-— never a line number. A prior revision cited `spin2Parser.ts:NNN` line
-numbers throughout; the v1.55.4 synchronous-write change shifted many of
-them by two to three lines, and by 2026-09-17 the file had moved further
-still (comment-block additions, the object-cache plumbing). Line numbers in
-a fast-moving source file rot; a symbol name does not. Where a byte offset
-matters (an interpreter patch point, a header field), it is a **structural
-constant** quoted from the source, not a line reference, and it was
-confirmed against a real compiled `.bin` (see "Verified against a real
-compile" below).
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn what is inside a `.bin` the compiler writes: which components are present in each build mode, how the application object is laid out, and where the compiler patches the interpreter, debugger and clock setter.
+
+This page cites source by **symbol or routine name only**, never a line number, because line numbers drift. Where a byte offset matters (an interpreter patch point, a header field), it is a **structural constant** quoted from the source, and the interpreter ones were confirmed against a real compiled `.bin` (see "Verified against a real compile" below).
+
+## Table of Contents
+
+On this Page:
+
+- [Overview](#overview) - what the format is
+- [File Structure Hierarchy](#file-structure-hierarchy) - the three stages
+- [Binary Format Variants](#binary-format-variants) - the layout in each mode
+- [Component Details](#component-details) - interpreter, clock setter, debugger, flash file
+- [Object Format (the application object)](#object-format-the-application-object) - header, table, code, children, symbols
+- [Object Image Implementation](#object-image-implementation) - `ObjectImage` and `ChildObjectsImage`
+- [Assembly Sequence](#assembly-sequence-spin2parsercomposeram) - `ComposeRam()` in order
+- [External File Dependencies](#external-file-dependencies) - the four `.obj` files
+- [Memory Organization at Runtime](#memory-organization-at-runtime)
+- [Development Notes](#development-notes) - key files
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Theory of Operations](Theory-of-Operations.md) - Phase 6 covers the same assembly from the compile side
+- [MAP file format](MAP-File-Format.md) - the same image, described instance by instance
+- [Flash Loader Theory of Operations](Flash-Loader-Theory-of-Operations.md) - the loader inside the `.flash` file
+- [PNut-TS documentation index](../README.md) - the rest of the documentation
 
 ## Overview
 
@@ -39,7 +63,7 @@ The real layouts are:
 |---|---|
 | Spin2 | `[Interpreter] [Application]` |
 | Spin2 + debug | `[Debugger] [Debug data] [Interpreter] [Application]` |
-| PASM2 | `[Application]` — or `[Clock setter] [Application]` when clkmode ≠ 0 |
+| PASM2 | `[Application]` - or `[Clock setter] [Application]` when clkmode ≠ 0 |
 | PASM2 + debug | `[Debugger] [Debug data] [Application]` |
 
 A **`.flash` file** (see Flash File Generation below) additionally prepends a
@@ -55,7 +79,7 @@ A **`.flash` file** (see Flash File Generation below) additionally prepends a
 **When included**: always, in Spin2 mode (`ComposeRam()` calls it only when
 `isPasmMode == false`).
 **Source file**: `Spin2_interpreter.obj` (v55, 2026.05.07; 6,280 bytes on
-disk — see External File Dependencies).
+disk - see External File Dependencies).
 
 Insertion: the user object is moved upward, the interpreter placed at offset
 0x0000, and these interpreter locations patched (constants declared at the
@@ -64,22 +88,24 @@ top of `P2InsertInterpreter()`; offsets are per-interpreter-revision):
 - `pbase_init` (0x30): interpreter length (start of object)
 - `vbase_init` (0x34): interpreter + object length (start of variables)
 - `dbase_init` (0x38): initial data/stack base
-- `var_longs` (0x3C): `((variableSize + 0x400) >> 2) - 1` — variable space
+- `var_longs` (0x3C): `((variableSize + 0x400) >> 2) - 1` - variable space
   plus 0x400 stack, in longs, minus one
 - `clkmode_hub` (0x40): clock mode
 - `clkfreq_hub` (0x44): clock frequency
-- `_debugnop_` (0xF78 for the v55 interpreter — a source comment on the
+- `_debugnop_` (0xF78 for the v55 interpreter - a source comment on the
   constant's declaration records the drift v52a: 0xF2C → v52: 0xF34 → v55:
   0xF78): three longs zeroed (NOPed) when not in debug mode; in debug mode
   the debug-pin-receive value is OR'd into those same three longs instead
 
-**Verified against a real compile** (2026-09-17, a trivial one-method
-`.spin2` program, no VAR section): `pbase_init` = 0x1888 = 6280 (the
-interpreter length exactly); `vbase_init` = 0x1898 = 6296 = 6280 + 16 (a
-16-byte application); `dbase_init` = 0x189C = `vbase_init` + 4; `var_longs`
-= 0x100 = 256, which is `((4 + 0x400) >> 2) - 1` — confirming the formula
-with `variableSize` = 4 (the method has no declared VAR block, so this is
-whatever fixed slop the resolver books for it, not a bug in the formula).
+**Verified against a real compile** (2026-12-03, a trivial one-method
+`.spin2` program, `PUB main()` with `repeat`, no VAR section, a 6,292-byte
+`.bin`): `pbase_init` = 0x1888 = 6280 (the interpreter length exactly);
+`vbase_init` = 0x1894 = 6292 = 6280 + 12 (a 12-byte application); `dbase_init`
+= 0x1898 = `vbase_init` + 4; `var_longs` = 0x100 = 256, which is
+`((4 + 0x400) >> 2) - 1` - confirming the formula with `variableSize` = 4 (the
+method has no declared VAR block, so this is whatever fixed slop the resolver
+books for it, not a bug in the formula). `clkmode_hub` is 0 and `clkfreq_hub`
+is 20,000,000 (0x01312D00), the RCFAST default.
 
 ### 2. Clock Setter (`Spin2Parser.P2InsertClockSetter()`)
 
@@ -92,7 +118,7 @@ Patch points (constants declared at the top of `P2InsertClockSetter()`):
 
 - `_clkmode1_` (0x34): clock mode & 0xFFFFFFFC
 - `_clkmode2_` (0x38): full clock mode
-- `_appblocks_` (0x3C): number of 512-long (2KB) blocks in the application —
+- `_appblocks_` (0x3C): number of 512-long (2KB) blocks in the application:
   `(objImage.offset >> (9 + 2)) + 1`
 
 Unused instructions are NOPed by mode: RC_SLOW (clkmode 0b01) NOPs the three
@@ -105,7 +131,7 @@ is enabled).
 **Requirements**: crystal/external clocking (clock-mode bit 1 set) and clock
 frequency ≥ 10 MHz (checked at the top of `P2InsertDebugger()`).
 **Source file**: `Spin2_debugger.obj` (v51, 2025.04.02; 2,932 bytes on
-disk — the **16KB (0x4000) figure `ComposeRam()` adds to the hub-size check
+disk - the **16KB (0x4000) figure `ComposeRam()` adds to the hub-size check
 is the hub-memory reservation** for the debugger region, not the file size).
 
 Insertion: content moves up by debugger + debug-data length, debugger at
@@ -132,7 +158,7 @@ truncated its contents were correct. The `.bin`, `.obj` and `.map` writers share
 the same defect and were converted at the same time. Any new output file should
 follow the same synchronous pattern.
 
-- **Loader subset**: bytes 0x160-0x1F0 of `flash_loader.obj` — 0x90 (144)
+- **Loader subset**: bytes 0x160-0x1F0 of `flash_loader.obj` - 0x90 (144)
   bytes (constants at the top of `P2MakeFlashFileImage()`)
 - **Application start**: offset 0x90, immediately after the subset
 - **Patch points**, derived from the subset size: `_appLongs_` (0x80),
@@ -140,19 +166,23 @@ follow the same synchronous pattern.
 - **Dual checksums, long-wise negative sums**: application checksum over the
   application longs into `_appSum_`; loader checksum over the first 0x400
   bytes into `_loaderSum_`
-- The image is padded up to a 0x400-byte minimum if shorter
+- The image is padded with zeros up to a 0x400-byte minimum if shorter. The
+  padding comes **after** both checksums are stored, which is the order of
+  PNut's `make_flash_file`; see
+  [Flash-Loader-Theory-of-Operations.md](Flash-Loader-Theory-of-Operations.md)
+  section 4 for what that does to the loader checksum
 
 ## Object Format (the application object)
 
 The object format below is what `SpinResolver` builds and what child objects
 embed recursively. The trailing checksum-and-symbols section exists **only in
-the object/.obj form** — see "Symbol Table Section" for what actually reaches
+the object/.obj form** - see "Symbol Table Section" for what actually reaches
 the emitted .bin.
 
 ### 1. Application Header (8 bytes)
 
 Injected by `SpinResolver.compile_final()`, guarded by `if (this.pasmMode ==
-false)` — **PASM2 top-level compiles never get this header**, consistent with
+false)` - **PASM2 top-level compiles never get this header**, consistent with
 the "PASM2 | `[Application]`" layout above:
 
 - **varsize** (LONG at 0x0000): total variable memory required
@@ -167,12 +197,12 @@ errors on a misaligned child object (checks `vsize & 0b11` and `psize & 0b11`).
 Format comment in source: the `OBJ structure:` block above
 `SpinResolver.compile_obj_symbols()`.
 
-- **Child object entries**: `LONG obj_offset` (bit 31 clear — that is the
-  discriminator vs. method entries), then `LONG obj_var_offset` — staged as
+- **Child object entries**: `LONG obj_offset` (bit 31 clear - that is the
+  discriminator vs. method entries), then `LONG obj_var_offset` - staged as
   `[fileIndex, 0]` placeholders in `SpinResolver.compile_obj_blocks_id()`,
   patched to real offsets in `SpinResolver.compile_obj_blocks()`
 - **Method entries** (PUB and PRI identical):
-  `LONG ($8000_0000 | parameters<<24 | results<<20 | method_offset)` —
+  `LONG ($8000_0000 | parameters<<24 | results<<20 | method_offset)`;
   the placeholder (without `method_offset`) is appended in
   `SpinResolver.compilePubPriBlocksId()`-equivalent method-table pass; the
   `method_offset` is OR'd into it once the *next* method's start (or, for the
@@ -181,7 +211,7 @@ Format comment in source: the `OBJ structure:` block above
   - `parameters`: **0-127** (7 bits; `method_params_limit = 127`)
   - `results`: 0-15 (`method_results_limit = 15`)
 - **End marker**: `LONG objsize` (bit 31 clear), pointing past the last
-  method — written by the same "patch the previous entry with the current
+  method - written by the same "patch the previous entry with the current
   offset" mechanism in `SpinResolver.compile_sub_blocks()`, applied once more
   after the last PUB/PRI
 
@@ -195,9 +225,9 @@ Build order in `SpinResolver.compile2()`: DAT data
 
 LONG-aligned (`SpinResolver.pad_obj_long()`); complete child object images
 appended recursively in the same format, in `SpinResolver.compile_obj_blocks()`.
-Only the child's `psize` field worth of bytes is copied — the copy loop reads
+Only the child's `psize` field worth of bytes is copied - the copy loop reads
 the child's own `psize` long out of `ChildObjectsImage` and copies exactly
-that many bytes — so a child's checksum-and-symbols tail (which sits past
+that many bytes - so a child's checksum-and-symbols tail (which sits past
 `psize` in the stored child image) is never embedded in the parent.
 
 ### 5. Symbol Table Section (object/.obj format only)
@@ -215,7 +245,7 @@ before `writeBinaryFile()`; in PASM mode the section is never appended at all
 `pasmMode == false` guard). It exists in .obj files and in the in-memory
 object handed between compiler stages.
 
-**Record format (v45+, extended by v54)** — spec comment above
+**Record format (v45+, extended by v54)** - spec comment above
 `ObjectSymbols.objx_con_int` et al. in `objectSymbols.ts`:
 
 - Leading tag byte `tttlllll`: type in the top 3 bits (`con_int` 1,
@@ -227,7 +257,7 @@ object handed between compiler stages.
   - **CON int/float** (`ObjectSymbols.writePubConstant()`): LONG value (int
     vs float is in the tag, not a trailing type byte)
   - **STRUCT** (`ObjectSymbols.writePubStructure()`, emitted from
-    `SpinResolver` during CON-block compilation): the raw structure record —
+    `SpinResolver` during CON-block compilation): the raw structure record,
     WORD record size, LONG memory size, then member records
     (`ObjectStructures` writer). v54 extended the member stream with a
     tri-valued continuation byte (0 = end, 1 = member follows, 2 = bitfield
@@ -244,15 +274,20 @@ interleaving.
 Negative byte-sum (`ObjectImage.calculateChecksum()`):
 
 ```typescript
-let checkSum = 0;
-for (let offset = 0; offset < objImage.length; offset++) {
-    checkSum -= objImage.readByte(offset);
+// ObjectImage.calculateChecksum(fromOffset, toOffset): both ends inclusive
+let sumValue = 0;
+for (let index = fromOffset; index <= toOffset; index++) {
+  sumValue -= this._objImageByteAr[index];
 }
-checkSum = checkSum & 0xFF;
+return sumValue & 0xff;
 ```
 
-The checksum byte is written so the whole object — including the checksum
-byte itself — sums to zero; `SpinResolver.compile_obj_symbols()` validates
+`SpinResolver.compile_final()` calls it over the whole image from offset 0 to
+the last byte, with the checksum byte still 0, and stores the result at
+`checksumOffset + 8` (the 8 bytes the header adds in front).
+
+The checksum byte is written so the whole object - including the checksum
+byte itself - sums to zero; `SpinResolver.compile_obj_symbols()` validates
 exactly that when absorbing a child.
 
 ## Object Image Implementation
@@ -283,22 +318,22 @@ exactly that when absorbing a child.
 ## Assembly Sequence (`Spin2Parser.ComposeRam()`)
 
 1. Application compilation (core object)
-2. Interpreter insertion — Spin2 mode only (`P2InsertInterpreter()`)
+2. Interpreter insertion - Spin2 mode only (`P2InsertInterpreter()`)
 3. Hub memory check: `objSize = executableSize + (debug ? 0x4000 : 0) +
    (spin2 ? interpreterLength + variableSize + 0x400 : 0)` against the
    512KB `HubLimit` constant
-4. Debugger insertion — debug mode only (`P2InsertDebugger()`)
-5. Clock setter insertion — PASM2 non-debug, conditional (`P2InsertClockSetter()`)
+4. Debugger insertion - debug mode only (`P2InsertDebugger()`)
+5. Clock setter insertion - PASM2 non-debug, conditional (`P2InsertClockSetter()`)
 6. `nonLoaderObjImage` snapshot (`ObjectImage.copyFrom()`), `.bin` written via
    `writeBinaryFile()`
-7. `.flash` generation from the snapshot — `--flashfile` only
+7. `.flash` generation from the snapshot - `--flashfile` only
    (`P2MakeFlashFile()`)
 
 ## External File Dependencies
 
 Loaded by the `ExternalFiles` class (`src/classes/externalFiles.ts`,
 `loadFiles()`) from the **`ext/` folder** beside the built compiler
-(`dist/ext/`; sources in `src/ext/` — resolution in `Context`'s constructor,
+(`dist/ext/`; sources in `src/ext/` - resolution in `Context`'s constructor,
 which tries `<dirname>/../ext` then falls back to `<dirname>/ext`). Loading
 is unconditional; no version-selection flag exists (a former v44-variant
 block is commented out in `loadFiles()`).
@@ -310,9 +345,9 @@ block is commented out in `loadFiles()`).
 | `clock_setter.obj` | Clock configuration stub | 64 bytes |
 | `flash_loader.obj` | Flash programming support | 496 bytes |
 
-(Re-confirmed on disk 2026-09-17: `src/ext/*.obj` and `dist/ext/*.obj` sizes
+(Re-confirmed on disk 2026-12-03: `src/ext/*.obj` and `dist/ext/*.obj` sizes
 match exactly. The `externalFiles.ts` log strings still say "v43"; they are
-log-only and stale — the `.spin2` sources in `src/ext/` carry the real
+log-only and stale - the `.spin2` sources in `src/ext/` carry the real
 versions.)
 
 ## Memory Organization at Runtime
@@ -331,14 +366,14 @@ to discard at load time.)
 
 ### Key Source Files
 
-- `src/classes/objectImage.ts` — core binary image management
-- `src/classes/childObjectsImage.ts` — multi-object assembly
-- `src/classes/spin2Parser.ts` — binary generation coordination (`ComposeRam()`)
-- `src/classes/spinResolver.ts` — object composition
+- `src/classes/objectImage.ts` - core binary image management
+- `src/classes/childObjectsImage.ts` - multi-object assembly
+- `src/classes/spin2Parser.ts` - binary generation coordination (`ComposeRam()`)
+- `src/classes/spinResolver.ts` - object composition
   (`compile_obj_blocks_id`, `compile_obj_symbols`, `compile_obj_blocks`,
   `compile_final`; format comment above `compile_obj_symbols`)
-- `src/classes/objectSymbols.ts` — exported symbol records
-- `src/classes/objectStructures.ts` / `objectStructureRecord.ts` — v54
+- `src/classes/objectSymbols.ts` - exported symbol records
+- `src/classes/objectStructures.ts` / `objectStructureRecord.ts` - v54
   structure records
 
 ### Compatibility
@@ -346,3 +381,40 @@ to discard at load time.)
 - Binary format matches the original PNut compiler (Windows)
 - Supports both SPIN2 and PASM2 code generation
 - Compatible with existing P2 development tools
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../copyright) | [License](../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

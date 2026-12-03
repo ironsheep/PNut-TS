@@ -1,6 +1,35 @@
-# PLL Clock Mode Selection
+# PNut-TS - PLL Clock Mode Selection
+A joint project between Chip Gracey and Stephen M Moraco.
 
-How the PNut-TS compiler determines and applies the P2 clock configuration.
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+How the PNut-TS compiler determines and applies the P2 clock configuration. This page cites routines by name, because line numbers drift.
+
+## Table of Contents
+
+On this Page:
+
+- [User Declaration (CON Block)](#user-declaration-con-block) - the clock symbols
+- [Key Files](#key-files) - where the logic lives
+- [Step 1: `determine_clock()`](#step-1-determine_clock) - which symbols mean which mode
+- [Step 2: `pllCalc()`](#step-2-pllcalc) - the PLL search
+- [Step 3: Binary Patching](#step-3-binary-patching-spin2parserts) - interpreter, debugger, clock setter, `ASMCLK`
+- [Runtime Access](#runtime-access) - `CLKMODE`, `CLKFREQ`, `CLKSET`
+- [Listing File Output](#listing-file-output) - what `.lst` prints
+- [Test Coverage](#test-coverage) - the clock test files
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Theory of Operations](Theory-of-Operations.md) - Phase 6 covers the components this page patches
+- [Flash Loader Theory of Operations](Flash-Loader-Theory-of-Operations.md) - the loader runs in RCFAST whatever clock mode is chosen here
+- [PNut-TS documentation index](../README.md) - the rest of the documentation
 
 ## User Declaration (CON Block)
 
@@ -29,16 +58,16 @@ CON
 
 | File | Role |
 |------|------|
-| `src/classes/spinResolver.ts` | `determine_clock()` and `pllCalc()` — core clock logic |
+| `src/classes/spinResolver.ts` | `determine_clock()` and `pllCalc()` - core clock logic |
 | `src/classes/spin2Parser.ts` | Binary patching (interpreter, debugger, clock setter) |
 | `src/classes/parseUtils.ts` | Built-in symbol definitions (`CLKMODE`, `CLKFREQ`, `CLKSET`) |
 | `src/ext/clock_setter.spin2` | PASM2 clock setter stub for PASM-mode binaries |
 
 ---
 
-## Step 1: `determine_clock()` — spinResolver.ts:888-1017
+## Step 1: `determine_clock()`
 
-Called during `compile2()`, after CON symbols are resolved. The algorithm:
+In `src/classes/spinResolver.ts`. Called during `compile2()`, after the object's own symbols are in (`compile_obj_symbols()`) and before the second CON pass. The algorithm:
 
 ### 1a. Symbol Lookup via Bitmask
 
@@ -89,16 +118,16 @@ The low 4 bits of the clock mode word encode:
 ### 1e. Recording Computed Symbols
 
 After determining clock mode, the compiler records two computed symbols into the symbol table:
-- `CLKMODE_` — the full clock mode register value
-- `CLKFREQ_` — the actual achieved frequency
+- `CLKMODE_` - the full clock mode register value
+- `CLKFREQ_` - the actual achieved frequency
 
 These become accessible to the program and appear in the listing file.
 
 ---
 
-## Step 2: `pllCalc()` — spinResolver.ts:1169-1247
+## Step 2: `pllCalc()`
 
-Direct port of the original PNut x86 assembly PLL calculator. Called only for the three PLL modes (where `_CLKFREQ` is specified).
+In `src/classes/spinResolver.ts`. Direct port of the original PNut x86 assembly PLL calculator. Called only for the three PLL modes (where `_CLKFREQ` is specified).
 
 **Signature**: `pllCalc(inputFrequency, requestedFrequency, allowedError) -> [mode, actualFrequency]`
 
@@ -140,7 +169,7 @@ P2 HUBSET clock mode register bit layout:
 - **Bits 17:8**: PLL multiplier (MULT-1), 10-bit field
 - **Bits 7:4**: Post divider (PPPP-1), 4-bit field
 - **Bits 3:2**: Crystal capacitance (ORed in by `determine_clock()`)
-- **Bits 1:0**: Clock source (ORed in by `determine_clock()` — 0b11 = PLL)
+- **Bits 1:0**: Clock source (ORed in by `determine_clock()` - 0b11 = PLL)
 
 If no valid settings are found: `"PLL settings could not be achieved per _CLKFREQ"`
 
@@ -150,7 +179,7 @@ If no valid settings are found: `"PLL settings could not be achieved per _CLKFRE
 
 The computed `clkMode` and `clkFreq` are written into the binary at multiple locations depending on the program type.
 
-### 3a. Spin2 Interpreter — `P2InsertInterpreter()` (lines 591-697)
+### 3a. Spin2 Interpreter - `P2InsertInterpreter()`
 
 For Spin2 programs, the interpreter binary is prepended. Clock values patched at fixed offsets:
 
@@ -159,9 +188,9 @@ const clkmode_hub = 0x40;   // hub address for CLKMODE
 const clkfreq_hub = 0x44;   // hub address for CLKFREQ
 ```
 
-### 3b. Debugger — `P2InsertDebugger()` (lines 714-799)
+### 3b. Debugger - `P2InsertDebugger()`
 
-Debug mode requires crystal/external clocking at >= 10 MHz. Two values patched:
+Debug mode requires crystal/external clocking at >= 10 MHz; without it the compile stops with `DEBUG requires at least 10 MHz of crystal/external clocking`. Three clock values are patched (`P2InsertDebugger()` also patches the delay, size, pin and baud fields, which are not clock settings):
 
 | Offset | Name | Value | Purpose |
 |--------|------|-------|---------|
@@ -171,21 +200,21 @@ Debug mode requires crystal/external clocking at >= 10 MHz. Two values patched:
 
 The two-value approach: `_clkmode1_` starts the external oscillator while remaining in RCFAST, then after stabilization `_clkmode2_` engages the PLL.
 
-### 3c. Clock Setter — `P2InsertClockSetter()` (lines 929-967)
+### 3c. Clock Setter - `P2InsertClockSetter()`
 
 For PASM-mode programs (not Spin2, not debug) with non-zero clock mode. Prepends a clock setter stub that performs:
 
-1. `hubset _clkmode1_` — Start external clock, remain in RCFAST
-2. `waitx tenms` — Wait 10ms for stabilization
-3. `hubset _clkmode2_` — Switch to PLL/external clock
+1. `hubset _clkmode1_` - Start external clock, remain in RCFAST
+2. `waitx tenms` - Wait 10ms for stabilization
+3. `hubset _clkmode2_` - Switch to PLL/external clock
 
 Then relocates the application down to hub address 0 and relaunches cog 0.
 
-For RCSLOW mode, the external clock instructions are NOP'd. The `_AUTOCLK = 0` symbol suppresses clock setter insertion entirely.
+For RCSLOW mode, the three external clock instructions are NOP'd; for every other mode the `hubset #1` that selects RCSLOW is NOP'd instead (`clock_setter.spin2`, the `ext1` to `ext3` and `rcslow` instructions). The `_AUTOCLK = 0` symbol suppresses clock setter insertion entirely.
 
-### 3d. `ASMCLK` Instruction — spinResolver.ts:2386-2412
+### 3d. `ASMCLK` Instruction
 
-The `ASMCLK` pseudo-instruction in PASM2 code expands inline to the same two-phase HUBSET sequence:
+The `ASMCLK` pseudo-instruction in PASM2 code (`operand_asmclk` in `SpinResolver`) expands inline to the same two-phase HUBSET sequence:
 
 For PLL/external modes (bit 1 set):
 ```pasm2
@@ -203,21 +232,21 @@ hubset #0   ' or #1 for RCSLOW
 
 ## Runtime Access
 
-**parseUtils.ts:2581-2582** — Built-in symbols:
+Built-in symbols (`src/classes/parseUtils.ts`, the `automatic_symbols` table):
 
 | Symbol | Type | Hub Address | Description |
 |--------|------|-------------|-------------|
 | `CLKMODE` | `type_hub_long` | `0x40` | Read current clock mode from hub RAM |
 | `CLKFREQ` | `type_hub_long` | `0x44` | Read current clock frequency from hub RAM |
-| `CLKSET` | bytecode `0x56` | — | Runtime call to dynamically change clock |
+| `CLKSET` | flex code `fc_clkset`, which emits `bc_clkset` | - | Runtime call to dynamically change clock |
 
 These are the same addresses patched by the interpreter insertion step.
 
 ---
 
-## Listing File Output (spin2Parser.ts:310-327)
+## Listing File Output
 
-The listing file displays computed clock values from the `CLKMODE_` and `CLKFREQ_` symbols:
+`P2List()` in `src/classes/spin2Parser.ts` prints the computed clock values from the `CLKMODE_` and `CLKFREQ_` symbols, and always an `XINFREQ` line (the crystal or external input frequency the clock selection recorded, 0 for the RC modes):
 
 ```
 CLKMODE:   $0110628F
@@ -244,3 +273,40 @@ XINFREQ:  10_000_000
 | `coverage_clock_014.spin2` | `_XTLFREQ=17MHz` only (XI direct, high frequency crystal) |
 
 (Tests 007-011 cover debug pin/baud/window configuration.)
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../BUILD-RUN.md#preparing-a-pull-request)
+
+---
+
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../copyright) | [License](../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg
