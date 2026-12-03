@@ -82,6 +82,66 @@ export class SymbolTable {
     }
   }
 
+  /**
+   * The key an object member is stored under: PNut's own symbol bytes.
+   *
+   * PNut takes the member name upper-case (the child writes it from its upper-cased
+   * symbols; get_symbol upper-cases the name after the dot), then appends the child's
+   * object id + 1 as a raw byte (p2com.asm compile_obj_symbols 4467-4477,
+   * get_obj_symbol 15102-15106), and compares symbols byte for byte (check_symbol
+   * 19893-19898). So only the name is folded here; the id byte never is. A plain
+   * symbol whose upper-cased name equals this key collides with the member, exactly
+   * as it does in PNut.
+   */
+  private static objMemberKey(memberName: string, objId: number): string {
+    return `${memberName.toUpperCase()}${String.fromCharCode(objId + 1)}`;
+  }
+
+  /**
+   *  Record a child object's PUB or CON as its parent sees it.
+   *
+   *  The entry's name is name + chr(objId + 1), which the listing prints (e.g. `GO032!`).
+   *  The entry is written to the map directly: add() and exists() upper-case the whole
+   *  key and would fold the id byte.
+   *
+   *  PNut's enter_symbol2 appends every record with no duplicate check, its listing
+   *  prints every record, and check_symbol returns the first one entered
+   *  (p2com.asm 19766-19781, 19991-19994, 19881-19891). So when the key is already
+   *  taken, the existing entry keeps every lookup and this one is stored under a
+   *  listing-only key (as addAllowDupe() does): its row prints, no lookup reaches it.
+   *
+   * @param {string} memberName the member name as read from the child's PUB/CON list
+   * @param {number} objId the child's 0-based object-file index (0..254)
+   * @param {eElementType} symbolType type_obj_pub or type_obj_con_int/float/struct
+   * @param {bigint} symbolValue the member's value
+   * @memberof SymbolTable
+   */
+  public addObjMember(memberName: string, objId: number, symbolType: eElementType, symbolValue: bigint | string) {
+    const nameKey: string = SymbolTable.objMemberKey(memberName, objId);
+    const newEntry: SymbolEntry = new SymbolEntry(`${memberName}${String.fromCharCode(objId + 1)}`, symbolType, symbolValue);
+    if (this.symbols.has(nameKey)) {
+      this.symbols.set(`${nameKey}${ID_SEPARATOR_STRING}${newEntry.instanceNumber}`, newEntry);
+    } else {
+      this.symbols.set(nameKey, newEntry);
+    }
+    this._cachedRegex = null;
+  }
+
+  /**
+   * Return what PNut finds for objName.memberName: the entry under PNut's key for
+   * the member, or undefined. That entry is the member itself unless a plain symbol
+   * entered earlier holds the same key, as in PNut.
+   *
+   * @param {string} memberName the name after the dot, in any case
+   * @param {number} objId the child's 0-based object-file index (unsigned, 0..254)
+   * @return {*}  {(iSymbol | undefined)}
+   * @memberof SymbolTable
+   */
+  public getObjMember(memberName: string, objId: number): iSymbol | undefined {
+    const symbolEntry: SymbolEntry | undefined = this.symbols.get(SymbolTable.objMemberKey(memberName, objId));
+    return symbolEntry === undefined ? undefined : { name: symbolEntry.name, type: symbolEntry.type, value: symbolEntry.value };
+  }
+
   public addAllowDupe(symbolName: string, symbolType: eElementType, symbolValue: bigint | string, isInline: boolean = false) {
     const newEntry: SymbolEntry = new SymbolEntry(symbolName, symbolType, symbolValue, isInline);
     const nameKey: string = `${symbolName.toUpperCase()}${ID_SEPARATOR_STRING}${newEntry.instanceNumber}`;

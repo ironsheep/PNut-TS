@@ -727,7 +727,7 @@ export class SpinResolver {
             this.getRightBracket();
           }
           // now record [count|1] instances with symbol name at start
-          let adjustedValue: number = (structId << 20) | this.varPtr;
+          let adjustedValue: number = ((structId << 20) | this.varPtr) >>> 0; // struct ids 2048-4095 set bit 31
           this.varPtr += instanceCount * variableSize;
           if (this.varPtr >= this.hubOrgLimit) {
             // [error_tmvsid]
@@ -1430,7 +1430,7 @@ export class SpinResolver {
                 throw new Error('DAT structure must be preceded by a symbol');
               }
               const structId: number = this.currElement.numberValue;
-              const symbolValue: bigint = BigInt((structId << 20) | this.objImage.offset);
+              const symbolValue: bigint = BigInt(((structId << 20) | this.objImage.offset) >>> 0); // struct ids 2048-4095 set bit 31
               const symbolType: eElementType = eElementType.type_dat_struct;
               if (this.isLogging)
                 this.logMessage(`* enterDatSymbol value=(${float32ToHexString(symbolValue)}) upper=(${symbolValue.toString(16).toUpperCase()})`);
@@ -3620,7 +3620,11 @@ export class SpinResolver {
             // [error_eaupn]
             throw new Error('Expected a unique parameter name (m221)');
           }
-          const newParameterSymbol: iSymbol = { name: this.currElement.stringValue, type: paramType, value: BigInt((structID << 20) | localOffset) };
+          const newParameterSymbol: iSymbol = {
+            name: this.currElement.stringValue,
+            type: paramType,
+            value: BigInt(((structID << 20) | localOffset) >>> 0) // struct ids 2048-4095 set bit 31
+          };
           //if (this.isLogging) this.logMessage(`* compilePubPriBlocks() calling record symbol [${newSymbol}]`);
           this.recordSymbol(newParameterSymbol); // parameter symbol name
           localOffset += paramSizeInBytes; // we wrote this size...
@@ -3660,7 +3664,11 @@ export class SpinResolver {
             // [error_eaurn]
             throw new Error('Expected a unique result name (m231)');
           }
-          const newReturnSymbol: iSymbol = { name: this.currElement.stringValue, type: resultType, value: BigInt((structID << 20) | localOffset) };
+          const newReturnSymbol: iSymbol = {
+            name: this.currElement.stringValue,
+            type: resultType,
+            value: BigInt(((structID << 20) | localOffset) >>> 0) // struct ids 2048-4095 set bit 31
+          };
           //if (this.isLogging) this.logMessage(`* compilePubPriBlocks() calling record symbol [${newSymbol}]`);
           this.recordSymbol(newReturnSymbol); // return symbol name
           localOffset += resultSizeInBytes; // we wrote LONG
@@ -3716,7 +3724,11 @@ export class SpinResolver {
             // [error_eauvnsa]
             throw new Error('Expected a unique variable name, STRUCT name, BYTE, WORD, LONG, "^", ALIGNW, or ALIGNL (m242)');
           }
-          const newLocalSymbol: iSymbol = { name: this.currElement.stringValue, type: localType, value: BigInt((structID << 20) | localOffset) };
+          const newLocalSymbol: iSymbol = {
+            name: this.currElement.stringValue,
+            type: localType,
+            value: BigInt(((structID << 20) | localOffset) >>> 0) // struct ids 2048-4095 set bit 31
+          };
           //if (this.isLogging) this.logMessage(`* compilePubPriBlocks() calling record symbol [${newSymbol}]`);
           this.recordSymbol(newLocalSymbol); // return symbol name
           let currArraySize: number = 1;
@@ -4729,6 +4741,16 @@ export class SpinResolver {
       );
   }
 
+  private recordObjMember(memberName: string, objId: number, symbolType: eElementType, symbolValue: bigint) {
+    // PNut compile_obj_symbols @@enter: -> enter_symbol2_print: (into the main table)
+    //  keyed by PNut's own bytes, name + chr(objId+1): see SymbolTable.addObjMember()
+    this.mainSymbols.addObjMember(memberName, objId, symbolType, symbolValue);
+    if (this.isLogging)
+      this.logMessage(
+        `* recordObjMember() mainSymbols[${this.mainSymbols.length}] name=[${memberName}] objId=(${objId}), type=[${eElementType[symbolType]}], value=($${Number(symbolValue & BigInt(0xffffffff)).toString(16)})`
+      );
+  }
+
   private compile_obj_blocks_id() {
     // PNut compile_obj_blocks_id:
     if (this.isLogging) this.logMessage('*==* COMPILE_obj_blocks_id()');
@@ -4772,7 +4794,8 @@ export class SpinResolver {
           // and restore to where we were - after getting filename
           this.logRestoredElementLocation(savedElementIndex);
           // PNut  obj symbol | [obj_count]
-          const objSymbolValue: number = ((this.spinFiles.objFileCount - 1) << 24) | this.objectInstanceInMemoryCount;
+          //  >>> 0: ids 128-254 set bit 31; keep the stored value unsigned
+          const objSymbolValue: number = (((this.spinFiles.objFileCount - 1) << 24) | this.objectInstanceInMemoryCount) >>> 0;
           if (this.isLogging)
             this.logMessage(
               `  -- compObjBlksId() objectId=(${this.spinFiles.objFileCount - 1}), instanceCount=(${this.objectInstanceInMemoryCount})`
@@ -4959,8 +4982,8 @@ export class SpinResolver {
         let symbolTypeLength: number = this.objectData.nextByte();
         const symbolType: number = symbolTypeLength & 0xe0;
         const symbolLength = symbolTypeLength & 0x1f;
-        // get our symbol
-        const objectsSymbolName: string = this.objectData.readSymbolName(symbolLength) + String.fromCharCode(objFileIndex + 1);
+        // get our symbol (PNut appends file+1 to it: SymbolTable.addObjMember() does, after the name)
+        const memberName: string = this.objectData.readSymbolName(symbolLength);
         //if (this.isLogging) this.logMessage(`  -- CompOS() - params ofs=(${hexAddress(this.objectData.offset)})`);
         switch (symbolType) {
           case ObjectSymbols.objx_con_int:
@@ -4970,8 +4993,7 @@ export class SpinResolver {
               const symbolValue: number = this.objectData.nextLong();
               const actualType: eElementType =
                 symbolType == ObjectSymbols.objx_con_float ? eElementType.type_obj_con_float : eElementType.type_obj_con_int;
-              const newObjConSymbol: iSymbol = { name: objectsSymbolName, type: actualType, value: BigInt(symbolValue) };
-              this.recordSymbol(newObjConSymbol);
+              this.recordObjMember(memberName, objFileIndex, actualType, BigInt(symbolValue));
             }
             break;
           case ObjectSymbols.objx_con_struct:
@@ -4992,8 +5014,7 @@ export class SpinResolver {
                 throw this.errorAtClearedSourcePosition(`Limit of ${ObjectStructures.MAX_STRUCTURES} data structure definitions exceeded (m621)`);
               }
               const structId: number = this.objectStructureSet.enterStructureAsNew(structRcdBytes);
-              const newObjConSymbol: iSymbol = { name: objectsSymbolName, type: actualType, value: BigInt(structId) };
-              this.recordSymbol(newObjConSymbol);
+              this.recordObjMember(memberName, objFileIndex, actualType, BigInt(structId));
             }
             break;
           case ObjectSymbols.objx_pub:
@@ -5008,8 +5029,7 @@ export class SpinResolver {
                 this.errorBadObjectImage(objFileRecords[objFileIndex]);
               }
               const symbolValue = (methodParameterCount << 24) | (methodResultCount << 20) | pubIndex++; // pubIndex is PNut [@@pub]
-              const newObjPubSymbol: iSymbol = { name: objectsSymbolName, type: eElementType.type_obj_pub, value: BigInt(symbolValue) };
-              this.recordSymbol(newObjPubSymbol);
+              this.recordObjMember(memberName, objFileIndex, eElementType.type_obj_pub, BigInt(symbolValue));
             }
             break;
 
@@ -9215,14 +9235,18 @@ export class SpinResolver {
     // PNut get_obj_symbol:
     let desiredType: eElementType = eElementType.type_undefined;
     let desiredValue: bigint | string = 0n;
-    const objectId: number = elementValue >> 24;
+    const objectId: number = elementValue >>> 24; // PNut shr eax,24 (unsigned): ids 128-254 set bit 31
     if (this.isLogging) this.logMessage(`  -- getObjSymbol(obj Id=${objectId}) at elem=[${this.currElement.toString()}]`);
     const [isSymbol, symbolString] = this.getSymbol(); // get element after dot...
     if (isSymbol == true) {
-      const symbolName: string = symbolString + String.fromCharCode(objectId + 1);
       if (this.isLogging)
-        this.logMessage(`  -- getObjSymbol() looking up srch=[${symbolName}] objectId=(${objectId}) elem=${this.currElement.toString()}`);
-      const foundSymbol: iSymbol = this.findSymbol(symbolName);
+        this.logMessage(`  -- getObjSymbol() looking up srch=[${symbolString}] objectId=(${objectId}) elem=${this.currElement.toString()}`);
+      // PNut find_symbol on name + chr(id+1), compared byte for byte; members are entered only in main
+      const foundSymbol: iSymbol = this.mainSymbols.getObjMember(symbolString, objectId) ?? {
+        name: '',
+        type: eElementType.type_undefined,
+        value: 0n
+      };
       if (this.isLogging) this.logMessage(`  -- found sym.name=[${foundSymbol.name}] type=[${eElementType[foundSymbol.type]}]`);
       desiredValue = foundSymbol.value;
       if (foundSymbol.type == eElementType.type_obj_pub) {
@@ -9547,7 +9571,7 @@ private checkDec(): boolean {
           variable.assignmentBytecode == eByteCode.bc_var_postdec_push
         ) {
           if (this.isStructPtrValue(variable.type)) {
-            const structureId: number = variable.address >> 20;
+            const structureId: number = variable.address >>> 20; // unsigned: struct ids 2048-4095 set bit 31
             const structSize: number = this.objectStructureSet.getStructureSizeForID(structureId);
             incDecValue = structSize;
           } else {
@@ -10212,7 +10236,7 @@ private checkDec(): boolean {
     }
 
     resultVariable.address = variableAddress;
-    resultVariable.structID = variableAddress >> 20;
+    resultVariable.structID = variableAddress >>> 20; // unsigned: struct ids 2048-4095 set bit 31
     if (!this.isStruct(variableType)) {
       resultVariable.address &= 0xfffff; // do not remove ID from address for Struct
     }
@@ -10640,7 +10664,7 @@ private checkDec(): boolean {
     let structureId: number = value;
     let address: number = 0;
     if (structureType != eElementType.type_con_struct) {
-      structureId >>= 20;
+      structureId >>>= 20; // unsigned: struct ids 2048-4095 set bit 31
       address = value & 0xfffff;
     }
     let offsetInStructure: number = 0;
