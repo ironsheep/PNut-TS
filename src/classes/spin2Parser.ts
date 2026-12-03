@@ -175,6 +175,16 @@ export class Spin2Parser {
     return this.spinResolver.debugRawData;
   }
 
+  /** The distiller's running total of removed bytes over every object compiled so far. */
+  public get removedBytes(): number {
+    return this.spinResolver.removedBytes;
+  }
+
+  /** Add the share a cache hit's subtree would have removed had it been compiled. */
+  public addRemovedBytes(bytes: number) {
+    this.spinResolver.addRemovedBytes(bytes);
+  }
+
   private P2MakeFlashFile(objImage: ObjectImage) {
     if (this.context.compileOptions.writeFlashImageFile) {
       if (this.isLogging) this.logMessage('* P2MakeFlashFile() - write flash image file');
@@ -403,12 +413,15 @@ export class Spin2Parser {
         // line here and never three (punch list §21). The compile-time figure
         // is still logged at the outline level (compiler.ts).
         //
-        // ⚠ KNOWN, UNRESOLVED: our distiller's own figure can still disagree
-        // with PNut's. LARGE-tests/TOF/isp_180degrFOV_TOFsensor reports 1_676
-        // here while PNut prints no line at all, yet both emit
-        // `OBJ bytes: 117_824` — so the images agree and only the accounting
-        // differs. `compareListingFiles` (testUtils) filters these lines, which
-        // is why no test sees it. Not diagnosed.
+        // History: LARGE-tests/TOF/isp_180degrFOV_TOFsensor once reported
+        // 1_676 here while PNut printed no line, with identical
+        // `OBJ bytes: 117_824`. Measured 2026-12-02, that was not a distiller
+        // disagreement: stale object and DAT FILE offsets were carried from one
+        // object to the next, so the distiller walked entries that were not the
+        // current object's. Both tables are now emptied for every object
+        // (compiler.ts), and that listing matches PNut's. The harness
+        // (`compareListingFiles`, testUtils) still filters this line, and
+        // OBJ-tests/redundantBytes.test.ts checks our count independently.
         if (distillerSavings > 0) {
           const distillerString: string = this.rightAlignedDecimalValue(distillerSavings, 11);
           lines.push(`\n`);

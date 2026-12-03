@@ -432,6 +432,11 @@ export class SpinResolver {
     return this.distilledBytes;
   }
 
+  /** A cache hit skips the compile that would have distilled; it adds back what that compile removed. */
+  addRemovedBytes(bytes: number) {
+    this.distilledBytes += bytes;
+  }
+
   get executableSize(): number {
     return this.sizeObj;
   }

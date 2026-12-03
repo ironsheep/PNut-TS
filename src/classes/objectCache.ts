@@ -245,6 +245,11 @@ export interface DebugInfo {
   /** Symbols this child's subtree pushed via #pragma exportdef during cold
    *  compile. Empty when the subtree had no exportdef contribution. */
   subtreeExports: string[];
+  /** Bytes the object distiller removed while compiling this child and its
+   *  descendants (the child's share of the listing's "Redundant OBJ bytes
+   *  removed"). Added back to the running total on a hit. Absent in entries
+   *  written before the field existed, and read as 0. */
+  removedBytes?: number;
 }
 
 /** Compact serialized form of a SymbolEntry. Field names kept short to
@@ -364,6 +369,9 @@ interface SerializedDbgFile {
    *  compile (v1.54.6+). Replayed onto `context.preProcessorOptions.defSymbols`
    *  on cache hit. Always present in v1.54.6+ entries (may be empty array). */
   subtreeExports: string[];
+  /** The child subtree's share of the distiller's removed bytes. Absent in
+   *  hand-written or older files; read as 0. */
+  removedBytes?: number;
 }
 
 /**
@@ -561,7 +569,8 @@ export class ObjectCache {
         kind: s.k === 1 ? 'pasm' : 'spin',
         origIndex: s.i
       }));
-      return { records, brkSites, subtreeExports: parsed.subtreeExports };
+      const removedBytes = typeof parsed.removedBytes === 'number' && parsed.removedBytes > 0 ? parsed.removedBytes : 0;
+      return { records, brkSites, subtreeExports: parsed.subtreeExports, removedBytes };
     } catch {
       return undefined;
     }
@@ -649,7 +658,8 @@ export class ObjectCache {
           k: s.kind === 'pasm' ? 1 : 0,
           i: s.origIndex
         })),
-        subtreeExports: options.debugInfo.subtreeExports
+        subtreeExports: options.debugInfo.subtreeExports,
+        removedBytes: options.debugInfo.removedBytes ?? 0
       };
       this.writeCacheFile(this.dbgPath(key), JSON.stringify(payload));
     }

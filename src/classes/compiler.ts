@@ -336,6 +336,10 @@ export class Compiler {
       // Mark where this child's subtree instances begin, so the store path can
       // slice out exactly what this compile contributed.
       const instanceMarkAtKey: number = this.recordedInstances.length;
+      // Mark of the distiller's running total, so the store path can take this
+      // subtree's own share of it (the bytes its compile and its descendants'
+      // compiles removed) and a later hit can add that share back.
+      const removedBytesMarkAtKey: number = this.spin2Parser.removedBytes;
       if (this.objectCache.isEnabled && depth > 0) {
         defSymbolsLengthAtKey = this.context.preProcessorOptions.defSymbols.length;
         recordCountAtKey = this.spin2Parser.debugRawData.recordCount;
@@ -405,6 +409,11 @@ export class Compiler {
           for (const sym of cachedDebugInfo.subtreeExports) {
             this.context.preProcessorOptions.defSymbols.push(sym);
           }
+
+          // The Redundant-bytes total is a sum over every compiled object. A hit
+          // skips the compile, so add back the share the cold compile measured
+          // (0 for an entry written before the field existed).
+          this.spin2Parser.addRemovedBytes(cachedDebugInfo.removedBytes ?? 0);
 
           // Replay debug records + patch brkSites only when debug is on.
           // The records and brkSites lists are empty for non-debug compiles
@@ -587,9 +596,15 @@ export class Compiler {
           // load sub-objects' .obj files
           //  move  ObjFileBuff (this.childImages) into P2.ObjData (this.objectData)
           if (this.isLoggingOutline) this.logMessageOutline(`* compRecur(${depth}) processing ${objectFiles} OBJ file(s)`);
+          // Both per-object tables are emptied for EVERY object, not only one that
+          // has children or DAT files: the tables are shared across the whole
+          // compile, so an object without any would otherwise read the previous
+          // object's entries (offsets, FILE data, and a stale OBJ walk that
+          // inflated the Redundant count).
+          this.objectData.clear();
+          this.datFileData.clear();
           if (objectFiles > 0) {
             let objDataOffset: number = 0; // pascal p
-            this.objectData.clear();
             // for each child...
             for (let childIdx = 0; childIdx < objectFiles; childIdx++) {
               const logicalFileIdx = objectCountsPerChild[childIdx]; // Now contains logical index
@@ -775,7 +790,8 @@ export class Compiler {
             // Recursive correctness: each cache entry captures its full
             // transitive contribution.
             const subtreeExports = this.context.preProcessorOptions.defSymbols.slice(defSymbolsLengthAtKey);
-            const debugInfo: DebugInfo = { records, brkSites: childBrkSites, subtreeExports };
+            const removedBytes = this.spin2Parser.removedBytes - removedBytesMarkAtKey;
+            const debugInfo: DebugInfo = { records, brkSites: childBrkSites, subtreeExports, removedBytes };
             const metadata: CacheMetadata = {
               source: srcFile.fileName,
               overrides: overrideParameters ? this.serializeOverrides(overrideParameters) : '',
