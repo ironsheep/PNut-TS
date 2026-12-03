@@ -1,0 +1,9 @@
+'' gen_exc_pre_define_redefined: generated from scripts/fixtures/fixtures.json row "exc_pre_define_redefined"; edit the row, not this file. Covers: src/classes/spinDocument.ts defineSymbol (R3): a #define with a different value warns '#define [V] redefined: [1] replaced by [NOT_YET_DEFINED]' and the new value is used from that line on; the same value again is silent; #define of a built-in warns and keeps the built-in
+#define V 1
+#define SAME 3
+#define SAME 3
+CON A = V
+#define V NOT_YET_DEFINED
+#define __P2__ 5
+CON B = V
+PUB main()

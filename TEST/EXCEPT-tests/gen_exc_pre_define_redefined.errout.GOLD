@@ -1,0 +1,3 @@
+gen_exc_pre_define_redefined.spin2:6:warning:#define [V] redefined: [1] replaced by [NOT_YET_DEFINED]
+gen_exc_pre_define_redefined.spin2:7:warning:#define [__P2__] redefines a built-in symbol; built-in kept
+gen_exc_pre_define_redefined.spin2:8:error:Undefined symbol

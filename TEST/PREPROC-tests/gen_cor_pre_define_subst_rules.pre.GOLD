@@ -1,0 +1,54 @@
+' Report for regression testing
+' Run: 12/03/2026
+#
+' ---------------------------------------
+[000] 1: '' gen_cor_pre_define_subst_rules: generated from scripts/fixtures/fixtures.json row "cor_pre_define_subst_rules"; edit the row, not this file. Covers: src/classes/symbolTable.ts replaceSymbolsInString (R1, R2): whole identifiers only, looked up upper-cased; number literals consumed whole; tick, brace and doc comments untouched, including the continuation lines of one opened on an earlier line; strings follow the same rule; a token after a single dot is not substituted, after two dots it is; the same value redefined is silent
+[001] 2: ' #define ONE 5
+[002] 3: ' #define AB 1
+[003] 4: ' #define ABC 2
+[004] 5: ' #define foo 7
+[005] 6: ' #define MSG "hi"
+[006] 7: ' #define WORDS hello there world
+[007] 8: ' #define FLAG
+[008] 9: ' #define SAME 3
+[009] 10: ' #define SAME 3
+[010] 11: CON
+[011] 12: '   NONE_X = 1, ONE_ONE = 2, X1 = ABC, X2 = AB ' ONE AB ABC in a tick comment
+[012] 12:   NONE_X = 1, ONE_ONE = 2, X1 = 2, X2 = 1 ' ONE AB ABC in a tick comment
+[013] 13: '   X3 = FOO + foo { ONE in a closed brace comment }
+[014] 13:   X3 = 7 + 7 { ONE in a closed brace comment }
+[015] 14: '   X4 = $ABC + %1010 + %%123 + 1_000 + ONE
+[016] 14:   X4 = $ABC + %1010 + %%123 + 1_000 + 5
+[017] 15: '   X5 = ONE { a brace comment left open
+[018] 15:   X5 = 5 { a brace comment left open
+[019] 16:   ONE on its continuation line
+[020] 17:   }
+[021] 18: '   X6 = SAME
+[022] 18:   X6 = 3
+[023] 22: {{ a column-1 doc comment
+[024] 23:   ONE inside it
+[025] 24: }}
+[026] 25:   {{ an indented doc comment
+[027] 26:   ONE inside it
+[028] 27:   }}
+[029] 28: DAT
+[030] 29: '   s1 byte "ONE",0
+[031] 29:   s1 byte "5",0
+[032] 30: '   s2 byte "one",0
+[033] 30:   s2 byte "5",0
+[034] 31:   s3 byte "NONE ONE_ONE v__VERSION__x",0
+[035] 32:   s4 byte "$ABC %ABC 1_ABC",0
+[036] 33: '   s5 byte MSG,0
+[037] 33:   s5 byte "hi",0
+[038] 34: '   s6 byte "WORDS",0
+[039] 34:   s6 byte "hello there world",0
+[040] 35: '   s7 byte "flag",0
+[041] 35:   s7 byte "1",0
+[042] 36: '   s8 byte "__FILE__",0
+[043] 36:   s8 byte "gen_cor_pre_define_subst_rules.spin2",0
+[044] 37: PUB main() : r
+[045] 38:   case r
+[046] 39: '     0..ONE: r := ONE
+[047] 39:     0..5: r := 5
+[048] 40: 
+' ---------------------------------------

@@ -45,7 +45,8 @@ export interface ReportOptions {
 }
 
 export interface PreProcessorOptions {
-  defSymbols: string[]; // symbols from -Dsymbol
+  defSymbols: string[]; // symbols from -Dsymbol, then every '#pragma exportdef' export as it is read
+  cmdLineDefSymbols: string[]; // symbols from -Dsymbol only (never an export)
   undefSymbols: string[]; // symbols from -Usymbol
   includeFolders: string[]; // paths from -Ipath
   writeIntermediateSpin2: boolean;
@@ -193,7 +194,7 @@ export class Context {
       regressionTesting: false,
       coverageTesting: false
     };
-    this.preProcessorOptions = { defSymbols: [], undefSymbols: [], includeFolders: [], writeIntermediateSpin2: false };
+    this.preProcessorOptions = { defSymbols: [], cmdLineDefSymbols: [], undefSymbols: [], includeFolders: [], writeIntermediateSpin2: false };
     this.runEnvironment = { serialPortDevices: [], developerModeEnabled: false };
     this.passOptions = { afterPreprocess: false, afterElementize: false, afterConBlock: false };
     this.compileOptions = {

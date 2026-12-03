@@ -3079,6 +3079,22 @@
       "source": ["CON X = 1", "#error first", "CON Y = 2", "#error second", "PUB main()"]
     },
     {
+      "id": "exc_pre_define_redefined",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut-ts",
+      "expectLine": 7,
+      "covers": "src/classes/spinDocument.ts defineSymbol (R3): a #define with a different value warns '#define [V] redefined: [1] replaced by [NOT_YET_DEFINED]' and the new value is used from that line on; the same value again is silent; #define of a built-in warns and keeps the built-in",
+      "note": "Value substitution is a PNut-TS feature, so the GOLD is PNut-TS's own. Line 4 compiles with the old value 1; line 7 gets the new value, an undefined name, so the compile fails there. Had the first value been kept the source would compile.",
+      "source": ["#define V 1", "#define SAME 3", "#define SAME 3", "CON A = V", "#define V NOT_YET_DEFINED", "#define __P2__ 5", "CON B = V", "PUB main()"]
+    },
+    {
+      "id": "exc_pre_define_quoted_in_string",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut-ts",
+      "expectLine": 3,
+      "covers": "src/classes/symbolTable.ts replaceSymbolsInString: a define whose value holds quotes, substituted inside a string, gives \"say \"hi\"\" and so the elementizer's Empty string error (pinned: one rule for code and strings)",
+      "note": "Value substitution is a PNut-TS feature, so the GOLD is PNut-TS's own. The quotes in the value end the string early; the trailing \"\" is the empty string.",
+      "source": ["#define MSG \"hi\"", "DAT", "  byte \"say MSG\",0", "PUB main()"]
+    },
+    {
       "id": "acc_dat_bytefit_range",
       "suite": "DAT-PASM-tests", "kind": "accept", "goldSource": "pnut",
       "covers": "src/classes/spinResolver.ts: \"BYTEFIT values must range from -$80 to $FF\" - at limit (both ends: -$80 and $FF)",
@@ -4016,6 +4032,13 @@
       "covers": "src/classes/spinDocument.ts scanLineComments, blankCommentSpans: a directive inside a brace or doc comment opened after code or indentation, or on a line an inactive #ifdef skips, is comment text",
       "note": "The .pre output is PNut-TS's own; PNut writes no preprocessed file. PNut finds directives with its elementizer (asm v52 p2com.asm 3461-3476), so none of the four hidden #defines runs there either; the compiled result is the pending accept row con_pre_directive_in_brace_comment.",
       "source": ["{Spin2_v55}", "CON", "  X = 1 { mid-line comment left open", "#define INSIDE_MID", "}", "  { indented comment left open", "#define INSIDE_INDENT", "}", "  {{ indented doc comment left open", "#define INSIDE_DOC", "}}", "  Z = 3 { closed { nested } on its line }", "  W = 4 { a { nested } still open", "  more comment", "}, V = 5", "#ifdef NOPE", "  A = 1 { opened on a line the inactive branch skips", "#endif", "#define INSIDE_SKIP", "}", "#endif", "#ifdef INSIDE_MID", "  Y1 = 1", "#else", "  Y1 = 0", "#endif", "#ifdef INSIDE_INDENT", "  Y2 = 1", "#else", "  Y2 = 0", "#endif", "#ifdef INSIDE_DOC", "  Y3 = 1", "#else", "  Y3 = 0", "#endif", "#ifdef INSIDE_SKIP", "  Y4 = 1", "#else", "  Y4 = 0", "#endif", "DAT", "  s byte \"a { b\", 0 ' a tick { opens nothing", "#define AFTER_STRING", "#ifdef AFTER_STRING", "  t byte 1", "#else", "  t byte 0", "#endif", "PUB main()"]
+    },
+    {
+      "id": "cor_pre_define_subst_rules",
+      "suite": "PREPROC-tests", "kind": "accept", "goldSource": "pnut-ts",
+      "covers": "src/classes/symbolTable.ts replaceSymbolsInString (R1, R2): whole identifiers only, looked up upper-cased; number literals consumed whole; tick, brace and doc comments untouched, including the continuation lines of one opened on an earlier line; strings follow the same rule; a token after a single dot is not substituted, after two dots it is; the same value redefined is silent",
+      "note": "Value substitution is a PNut-TS feature and PNut writes no preprocessed file, so the .pre GOLD is PNut-TS's own. Any warning would fail this row, so the repeated #define SAME 3 also pins that the same value is silent.",
+      "source": ["#define ONE 5", "#define AB 1", "#define ABC 2", "#define foo 7", "#define MSG \"hi\"", "#define WORDS hello there world", "#define FLAG", "#define SAME 3", "#define SAME 3", "CON", "  NONE_X = 1, ONE_ONE = 2, X1 = ABC, X2 = AB ' ONE AB ABC in a tick comment", "  X3 = FOO + foo { ONE in a closed brace comment }", "  X4 = $ABC + %1010 + %%123 + 1_000 + ONE", "  X5 = ONE { a brace comment left open", "  ONE on its continuation line", "  }", "  X6 = SAME", "{ a column-1 brace comment", "  ONE inside it", "}", "{{ a column-1 doc comment", "  ONE inside it", "}}", "  {{ an indented doc comment", "  ONE inside it", "  }}", "DAT", "  s1 byte \"ONE\",0", "  s2 byte \"one\",0", "  s3 byte \"NONE ONE_ONE v__VERSION__x\",0", "  s4 byte \"$ABC %ABC 1_ABC\",0", "  s5 byte MSG,0", "  s6 byte \"WORDS\",0", "  s7 byte \"flag\",0", "  s8 byte \"__FILE__\",0", "PUB main() : r", "  case r", "    0..ONE: r := ONE"]
     },
     {
       "id": "cor_con_int_fold_after_float_const",

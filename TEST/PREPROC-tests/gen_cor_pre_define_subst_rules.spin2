@@ -1,0 +1,39 @@
+'' gen_cor_pre_define_subst_rules: generated from scripts/fixtures/fixtures.json row "cor_pre_define_subst_rules"; edit the row, not this file. Covers: src/classes/symbolTable.ts replaceSymbolsInString (R1, R2): whole identifiers only, looked up upper-cased; number literals consumed whole; tick, brace and doc comments untouched, including the continuation lines of one opened on an earlier line; strings follow the same rule; a token after a single dot is not substituted, after two dots it is; the same value redefined is silent
+#define ONE 5
+#define AB 1
+#define ABC 2
+#define foo 7
+#define MSG "hi"
+#define WORDS hello there world
+#define FLAG
+#define SAME 3
+#define SAME 3
+CON
+  NONE_X = 1, ONE_ONE = 2, X1 = ABC, X2 = AB ' ONE AB ABC in a tick comment
+  X3 = FOO + foo { ONE in a closed brace comment }
+  X4 = $ABC + %1010 + %%123 + 1_000 + ONE
+  X5 = ONE { a brace comment left open
+  ONE on its continuation line
+  }
+  X6 = SAME
+{ a column-1 brace comment
+  ONE inside it
+}
+{{ a column-1 doc comment
+  ONE inside it
+}}
+  {{ an indented doc comment
+  ONE inside it
+  }}
+DAT
+  s1 byte "ONE",0
+  s2 byte "one",0
+  s3 byte "NONE ONE_ONE v__VERSION__x",0
+  s4 byte "$ABC %ABC 1_ABC",0
+  s5 byte MSG,0
+  s6 byte "WORDS",0
+  s7 byte "flag",0
+  s8 byte "__FILE__",0
+PUB main() : r
+  case r
+    0..ONE: r := ONE

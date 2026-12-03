@@ -633,6 +633,7 @@ export class PNutInTypeScript {
           this.shouldAbort = true;
         } else {
           this.context.preProcessorOptions.defSymbols.push(validatedSymbol);
+          this.context.preProcessorOptions.cmdLineDefSymbols.push(validatedSymbol);
         }
       }
     }

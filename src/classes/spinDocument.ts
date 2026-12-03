@@ -21,7 +21,7 @@ import {
 } from '../utils/files';
 import { TextLine } from './textLine';
 import { Context } from '../utils/context';
-import { SymbolTable } from './symbolTable';
+import { SymbolTable, SubstState, eLineSpan, LineSpan, LineScan } from './symbolTable';
 import { eElementType } from './types';
 import { RegressionReporter } from './regression';
 import { withExtension } from '../utils/outputFilespecs';
@@ -87,55 +87,6 @@ export class PreprocessorError extends Error {
   }
 }
 
-/**
- * Brace-comment state carried from one source line to the next.
- *
- * One instance per SpinDocument, created with the document and advanced exactly once
- * per raw line by SpinDocument.scanLineComments() -- for every line, kept or skipped,
- * directive or not. Everything that needs to know which characters of a line are
- * comment reads that line's LineScan; nothing keeps a second copy of this state.
- *
- * The two fields are never both set: inside a '{' comment a '{{' only nests deeper,
- * and inside a '{{' comment a '{' is text.
- */
-export interface SubstState {
-  /** nesting depth of the '{ }' comment the next line begins inside; 0 when none */
-  braceDepth: number;
-  /** the next line begins inside a '{{ }}' doc comment, which the first '}}' closes */
-  docComment: boolean;
-}
-
-/** The kinds of non-code text a line scan reports. */
-export enum eLineSpan {
-  /** a '{ }' comment; nests */
-  LS_BRACE,
-  /** a '{{ }}' doc comment; does not nest */
-  LS_DOC,
-  /** a tick comment, from the tick to the end of the line */
-  LS_TICK,
-  /** a double-quoted string, quotes included */
-  LS_STRING
-}
-
-/** One run of non-code characters within a line. */
-export interface LineSpan {
-  kind: eLineSpan;
-  /** index of the first character */
-  start: number;
-  /** index just past the last character */
-  end: number;
-  /** the closing brace(s) or quote are inside this span; false when it runs on to the end of the line (always false for a tick comment) */
-  closes: boolean;
-}
-
-/** What one line holds, as found by SpinDocument.scanLineComments(). */
-export interface LineScan {
-  /** the line began inside a comment opened on an earlier line; spans[0] is its continuation and starts at 0 */
-  carriedIn: boolean;
-  /** the non-code runs of the line, left to right and not overlapping; everything between them is code */
-  spans: LineSpan[];
-}
-
 // The message is taken from the capture group rather than a fixed offset, so it is
 // immune both to leading indentation and to the two directives differing in length.
 const ERROR_DIRECTIVE = /^\s*#error\s+(.*)$/i;
@@ -173,6 +124,11 @@ const MSG_MISSING_CONDITIONAL: string = 'Must be preceeded by #IFDEF or #IFNDEF'
 // PNut's exact wording for a directive whose symbol argument is missing --
 // REF-V52A/p2com.asm:3638. It deliberately does not name the offending directive.
 const MSG_EXPECTED_SYMBOL: string = 'Expected a preprocessor symbol';
+
+// PNut's exact wording (REF-V52A/p2com.asm:3628-3629), given at end of file for an
+// open #IFDEF/#IFNDEF (:3478-3479) and, on the directive's own line, for an #ELSE,
+// #ELSEIFDEF or #ELSEIFNDEF that follows an #ELSE in the same block (:3496-3499).
+const MSG_EXPECTED_ENDIF: string = 'Expected #ENDIF';
 
 // A directive written with nothing after it: '#define' alone on a line.
 const BARE_DIRECTIVE = /^\s*#([A-Za-z_]+)\s*$/;
@@ -240,6 +196,11 @@ class PreProcState {
       }
     }
     return shouldEmit;
+  }
+
+  /** this block has had its #else: only #endif may follow (PNut's ELSE flag) */
+  get hasElse(): boolean {
+    return this.foundElse;
   }
 
   public clear() {
@@ -310,8 +271,10 @@ export class SpinDocument {
   // #undef refuses to remove. Filled by preloadSymbolTable() itself so it can
   // never drift from the actual built-in list.
   private preloadedSymbolNames: Set<string> = new Set();
-  // the symbols given by -D, for the #ifdef/#ifndef NOTE
+  // where this document's presence-only symbols came from, for the #ifdef/#ifndef
+  // NOTE: given by -D, or exported by a '#pragma exportdef' read earlier in the build
   private cmdLineDefines: string[] = [];
+  private exportedDefines: string[] = [];
   // Everything from here on is this document's own, include or not.
   private preProcNestingState: PreProcState[] = [];
   // preprocess state information
@@ -337,7 +300,7 @@ export class SpinDocument {
    * @param fileSpec the file to load
    * @param includer set when this document is an #include occurrence. It is then text
    *   in its includer: it shares the includer's define tables (preProcSymbols,
-   *   preProcTextSymbols, preloadedSymbolNames, cmdLineDefines) by reference, so
+   *   preProcTextSymbols, preloadedSymbolNames, cmdLineDefines, exportedDefines) by reference, so
    *   defines flow both ways across the #include, and it skips the built-in preload
    *   and the -D seeding the includer already did. Everything else -- the #ifdef
    *   nesting, comment state, header, version, raw lines and __FILE__ -- stays this
@@ -370,6 +333,7 @@ export class SpinDocument {
       this.preProcTextSymbols = includerDocument.preProcTextSymbols;
       this.preloadedSymbolNames = includerDocument.preloadedSymbolNames;
       this.cmdLineDefines = includerDocument.cmdLineDefines;
+      this.exportedDefines = includerDocument.exportedDefines;
     }
     // record file type (decoded from name)
     if (bFileFound) {
@@ -408,13 +372,20 @@ export class SpinDocument {
       // includer's. (So an include no longer sees a '#pragma exportdef' issued earlier
       // in its includer: that export joined defSymbols for the OBJ children only, and
       // the includer itself never saw it either.)
+      // defSymbols holds the -D symbols and every export so far; cmdLineDefSymbols
+      // holds the -D symbols alone, so each NOTE can name the right source.
       const cliDefinedSymbols: string[] = this.context.preProcessorOptions.defSymbols;
       if (includer === undefined && cliDefinedSymbols.length > 0) {
+        const commandLineSymbols: string[] = this.context.preProcessorOptions.cmdLineDefSymbols;
         for (let index = 0; index < cliDefinedSymbols.length; index++) {
           const newSymbolName = cliDefinedSymbols[index];
           this.defineSymbol(newSymbolName, 1, eTextSub.SA_NUMBER_NO);
           // record external symbol for quick check
-          this.cmdLineDefines.push(newSymbolName);
+          if (commandLineSymbols.includes(newSymbolName)) {
+            this.cmdLineDefines.push(newSymbolName);
+          } else {
+            this.exportedDefines.push(newSymbolName);
+          }
         }
       }
 
@@ -472,8 +443,46 @@ export class SpinDocument {
     this.spinElements = elements;
   }
 
-  public defineSymbol(newSymbol: string, value: string | number, subType: eTextSub): void {
+  /**
+   * Define a preprocessor symbol.
+   *
+   * With a line index the define is a '#define' in the source, and a symbol that
+   * already exists is resolved by GCC's rule (redefinition, R3):
+   *  - a built-in keeps its value; the define is reported and ignored.
+   *  - a presence-only symbol (from -D or an export, which carry no value) takes the
+   *    source value, silently.
+   *  - a different value replaces the old one from this line on, with a warning;
+   *    the same value is silent. A bare '#define X' has the value '1'.
+   * Without a line index (-D, an export, the built-in preload) an existing symbol is
+   * left as it is.
+   *
+   * @param lineIdx 0-based index of the '#define' line, for a define in the source
+   */
+  public defineSymbol(newSymbol: string, value: string | number, subType: eTextSub, lineIdx?: number): void {
     this.logMessage(`CODE: defSymbol(${newSymbol})=[${value}]`);
+    if (lineIdx !== undefined && this.preProcSymbols.exists(newSymbol)) {
+      const newValue: string = `${value}`;
+      if (this.preloadedSymbolNames.has(newSymbol.toUpperCase())) {
+        this.reportError(`#define [${newSymbol}] redefines a built-in symbol; built-in kept`, lineIdx, eDiagnosticSeverity.DS_WARNING);
+        return;
+      }
+      const existingText = this.preProcTextSymbols.get(newSymbol);
+      if (existingText !== undefined) {
+        const oldValue: string = `${existingText.value}`;
+        if (oldValue === newValue) {
+          this.logMessage(`CODE: symbol(${newSymbol}) redefined with its own value [${newValue}]`);
+          return;
+        }
+        this.reportError(`#define [${newSymbol}] redefined: [${oldValue}] replaced by [${newValue}]`, lineIdx, eDiagnosticSeverity.DS_WARNING);
+        this.preProcTextSymbols.remove(newSymbol);
+      } else {
+        this.logMessage(`CODE: presence-only symbol(${newSymbol}) takes the source value [${newValue}]`);
+      }
+      this.preProcSymbols.remove(newSymbol);
+      this.preProcSymbols.add(newSymbol, eElementType.type_con_int, newValue);
+      this.preProcTextSymbols.add(newSymbol, eElementType.type_con_int, newValue);
+      return;
+    }
     if (!this.preProcSymbols.exists(newSymbol)) {
       if (typeof value === 'number') {
         this.preProcSymbols.add(newSymbol, eElementType.type_con_int, BigInt(value));
@@ -729,7 +738,7 @@ export class SpinDocument {
             const canAdd = this.thisSideKeepsCode() || !this.inIfDef();
             if (canAdd) {
               this.logMessage(`SpinPP: add new symbol [${symbol}]=[${value}]`);
-              this.defineSymbol(symbol, value, eTextSub.SA_TEXT_YES); // this should work?!!
+              this.defineSymbol(symbol, value, eTextSub.SA_TEXT_YES, lineIdx);
             }
           } else {
             // ERROR bad statement
@@ -772,6 +781,10 @@ export class SpinDocument {
           if (ifState === undefined) {
             replaceCurrent = this.commentOut(currLine);
             this.reportError(MSG_MISSING_CONDITIONAL, lineIdx, eDiagnosticSeverity.DS_FATAL);
+          } else if (isElseForm && ifState.hasElse) {
+            // after this block's #else only #endif may follow (A24); nothing changes
+            replaceCurrent = this.commentOut(currLine);
+            this.reportError(MSG_EXPECTED_ENDIF, lineIdx, eDiagnosticSeverity.DS_FATAL);
           } else {
             ifState.setInIf();
             if (isElseForm) {
@@ -791,10 +804,7 @@ export class SpinDocument {
               // this.logMessage(`SpinPP: (DBG) inPreProcIxForIFNOT=(${inPrePxrocIForIFNOT})`);
               const symbol = this.getSymbolName(currLine);
               if (symbol !== undefined) {
-                if (this.cmdLineDefines.includes(symbol)) {
-                  insertTextLines = [new TextLine(this.fileId, `' NOTE: ${symbol} provided on command line using -D ${symbol}`, lineIdx)];
-                  this.logMessage(`SpinPP: #define of [${symbol}] caused by "-D ${symbol}" on command line`);
-                }
+                insertTextLines = this.symbolOriginNote(symbol, lineIdx);
                 const symbolDefined: boolean = this.preProcSymbols.exists(symbol);
                 ifState.setIfEmits(symbolDefined === true);
                 if (symbolDefined) {
@@ -827,6 +837,10 @@ export class SpinDocument {
           if (ifState === undefined) {
             replaceCurrent = this.commentOut(currLine);
             this.reportError(MSG_MISSING_CONDITIONAL, lineIdx, eDiagnosticSeverity.DS_FATAL);
+          } else if (isElseForm && ifState.hasElse) {
+            // after this block's #else only #endif may follow (A24); nothing changes
+            replaceCurrent = this.commentOut(currLine);
+            this.reportError(MSG_EXPECTED_ENDIF, lineIdx, eDiagnosticSeverity.DS_FATAL);
           } else {
             ifState.setInIf();
             if (isElseForm) {
@@ -846,9 +860,7 @@ export class SpinDocument {
               // this.logMessage(`SpinPP: (DBG) inPreProcIxForIFNOT=(${inPreProcIFxorIFNOT})`);
               const symbol = this.getSymbolName(currLine);
               if (symbol !== undefined) {
-                if (this.cmdLineDefines.includes(symbol)) {
-                  insertTextLines = [new TextLine(this.fileId, `' NOTE: ${symbol} provided on command line using -D ${symbol}`, lineIdx)];
-                }
+                insertTextLines = this.symbolOriginNote(symbol, lineIdx);
                 const symbolDefined: boolean = this.preProcSymbols.exists(symbol);
                 ifState.setIfEmits(symbolDefined === false);
                 if (symbolDefined === false) {
@@ -888,6 +900,10 @@ export class SpinDocument {
             // ERROR missing preceeding #if*...
             replaceCurrent = this.commentOut(currLine);
             this.reportError(MSG_MISSING_CONDITIONAL, lineIdx, eDiagnosticSeverity.DS_FATAL);
+          } else if (ifState.hasElse) {
+            // a second #else in one block (A24); nothing changes
+            replaceCurrent = this.commentOut(currLine);
+            this.reportError(MSG_EXPECTED_ENDIF, lineIdx, eDiagnosticSeverity.DS_FATAL);
           } else {
             replaceCurrent = this.commentOut(currLine);
             ifState.setInElse();
@@ -1003,19 +1019,17 @@ export class SpinDocument {
                 this.logMessage(`SpinPP: #pragam ${command}: force -D of symbol [${symbol}]=[${value}]`);
                 this.context.preProcessorOptions.defSymbols.push(symbol.toUpperCase());
               } else if (foundUndefine) {
-                this.logMessage(`SpinPP: #pragma ${command} [${symbol}] prevented by "-U ${symbol}" on command line`);
+                this.logMessage(`SpinPP: #pragma exportdef [${symbol}] prevented by "-U ${symbol}" on command line`);
                 insertTextLines = [
-                  new TextLine(this.fileId, `' NOTE: #pragma ${command} ${symbol} prevented by command line "-U ${symbol}"`, lineIdx)
+                  new TextLine(this.fileId, `' NOTE: #pragma exportdef ${symbol} prevented by command line "-U ${symbol}"`, lineIdx)
                 ];
               } else if (alreadyDefined) {
-                this.logMessage(`SpinPP: #pragma ${command} [${symbol}] IGNORED, already defined by "-D ${symbol}" on command line`);
-                insertTextLines = [
-                  new TextLine(
-                    this.fileId,
-                    `' NOTE: #pragma ${command} ${symbol} IGNORED, already defined by "-D ${symbol}" on command line`,
-                    lineIdx
-                  )
-                ];
+                // defSymbols holds the -D symbols and the exports: say which this one is
+                const alreadyWhy: string = this.context.preProcessorOptions.cmdLineDefSymbols.includes(symbol)
+                  ? `already defined by "-D ${symbol}" on command line`
+                  : 'already exported';
+                this.logMessage(`SpinPP: #pragma exportdef [${symbol}] IGNORED, ${alreadyWhy}`);
+                insertTextLines = [new TextLine(this.fileId, `' NOTE: #pragma exportdef ${symbol} IGNORED, ${alreadyWhy}`, lineIdx)];
               }
             } else {
               // #pragma is a PNut-TS extension with no parity constraint, and it takes a
@@ -1101,10 +1115,12 @@ export class SpinDocument {
       }
 
       if (!skipThisline) {
-        const skipSubst: boolean = this.isPreprocessorDirective(currLine) || /^\s*'/.test(currLine) ? true : false;
+        // A line replaced by its commented-out form (a directive) is a tick comment, which
+        // substitution leaves alone; so is a line that is a tick comment already.
+        const skipSubst: boolean = replaceCurrent.length > 0 || this.isPreprocessorDirective(currLine) || /^\s*'/.test(currLine);
         currLine = replaceCurrent.length > 0 ? replaceCurrent : currLine;
         if (!skipSubst) {
-          const tmpLine: string = this.macroSubstitute(currLine);
+          const tmpLine: string = this.macroSubstitute(currLine, lineScan);
           if (currLine !== tmpLine) {
             const nonSubstLine: string = `' ${currLine}`;
             this.preprocessedLines.push(new TextLine(this.fileId, nonSubstLine, lineIdx));
@@ -1168,7 +1184,7 @@ export class SpinDocument {
     if (this.inIfDef() && !braceCommentOpenAtEof && !docCommentOpenAtEof) {
       const unclosedLevel: PreProcState | undefined = this.currIfDef();
       if (unclosedLevel !== undefined) {
-        this.reportError(`Expected #ENDIF`, this.rawLines.length - 1, eDiagnosticSeverity.DS_FATAL);
+        this.reportError(MSG_EXPECTED_ENDIF, this.rawLines.length - 1, eDiagnosticSeverity.DS_FATAL);
       }
     }
 
@@ -1252,9 +1268,34 @@ export class SpinDocument {
     return eUndefineResult.UR_NOT_FOUND;
   }
 
-  private macroSubstitute(line: string): string {
-    const substitutedLine: string = this.preProcTextSymbols.replaceSymbolsInString(line, this.substitutionOverrides);
+  /**
+   * Substitute the defines into one kept line.
+   *
+   * @param line the raw line, or that line with comments blanked (columns kept)
+   * @param lineScan the raw line's comments and strings, from scanLineComments()
+   */
+  private macroSubstitute(line: string, lineScan: LineScan): string {
+    const substitutedLine: string = this.preProcTextSymbols.replaceSymbolsInString(line, lineScan, this.substitutionOverrides);
     return substitutedLine;
+  }
+
+  /**
+   * The NOTE an #ifdef/#ifndef line gains when its symbol came from outside this
+   * file: given by -D, or exported by a '#pragma exportdef' read earlier in the build.
+   * None for any other symbol.
+   */
+  private symbolOriginNote(symbol: string, lineIdx: number): TextLine[] {
+    let note: string | undefined = undefined;
+    if (this.cmdLineDefines.includes(symbol)) {
+      note = `' NOTE: ${symbol} provided on command line using -D ${symbol}`;
+    } else if (this.exportedDefines.includes(symbol)) {
+      note = `' NOTE: ${symbol} provided by #pragma exportdef ${symbol}`;
+    }
+    if (note === undefined) {
+      return [];
+    }
+    this.logMessage(`SpinPP: ${note}`);
+    return [new TextLine(this.fileId, note, lineIdx)];
   }
 
   /**

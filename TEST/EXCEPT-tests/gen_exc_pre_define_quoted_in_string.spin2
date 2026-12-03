@@ -1,0 +1,5 @@
+'' gen_exc_pre_define_quoted_in_string: generated from scripts/fixtures/fixtures.json row "exc_pre_define_quoted_in_string"; edit the row, not this file. Covers: src/classes/symbolTable.ts replaceSymbolsInString: a define whose value holds quotes, substituted inside a string, gives "say "hi"" and so the elementizer's Empty string error (pinned: one rule for code and strings)
+#define MSG "hi"
+DAT
+  byte "say MSG",0
+PUB main()
