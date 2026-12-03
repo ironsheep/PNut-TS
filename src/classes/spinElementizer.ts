@@ -36,6 +36,18 @@ enum eDebugStringState {
   IN_TRAILING_TIC_STRING
 }
 
+// exact value of a digit string in the given radix (underscores ignored), however many digits it has
+export function bigIntFromDigits(digits: string, radix: number): bigint {
+  const bigRadix: bigint = BigInt(radix);
+  let value: bigint = 0n;
+  for (const digitChar of digits) {
+    if (digitChar != '_') {
+      value = value * bigRadix + BigInt('0123456789abcdef'.indexOf(digitChar.toLowerCase()));
+    }
+  }
+  return value;
+}
+
 // FIXME: TODO: debug() returns new type debug-statment whose value is a list: SpinSymbol[]
 
 export class SpinElementizer {
@@ -46,8 +58,8 @@ export class SpinElementizer {
   private static readonly RE_BIN_START = /^[01]+/;
   private static readonly RE_QUART_START = /^[0-3]+/;
   private static readonly RE_SYMBOL_NAME = /^([A-Z_a-z]+[A-Z_a-z0-9]*)/;
-  private static readonly RE_QUATERNARY = /^%%([[0-3]+[0-3_]*)/;
-  private static readonly RE_BINARY = /^%([[0-1]+[0-1_]*)/;
+  private static readonly RE_QUATERNARY = /^%%([0-3]+[0-3_]*)/;
+  private static readonly RE_BINARY = /^%([01]+[01_]*)/;
   private static readonly RE_HEX = /^\$([0-9A-Fa-f]+[0-9_A-Fa-f]*)/;
   private static readonly RE_DECIMAL = /^(\d+[\d_]*)/;
   private static readonly RE_WHITESPACE = /^(\s*)/;
@@ -197,7 +209,7 @@ export class SpinElementizer {
         // force load of next line
         this.loadNextLine();
         this.skipLeadingWhiteSpace();
-      } while (this.unprocessedLine.startsWith('...'));
+      } while (!this.at_eof && this.unprocessedLine.startsWith('...'));
     }
 
     // if we are positioned at the start of a '{{..}}' doc comment then skip lines until close of comment
@@ -542,17 +554,16 @@ export class SpinElementizer {
     //   offset to the character just past the close
     let offsetPastClose: number = 0;
     let inDocBraceComment: boolean = true;
-    let sameLine: boolean = true;
     this.unprocessedLine = this.unprocessedLine.substring(2);
+    this.currCharacterIndex += 2; // the stripped '{{' still occupies source columns
     do {
       const closeOffset = this.unprocessedLine.indexOf('}}');
       if (closeOffset != -1) {
-        offsetPastClose = closeOffset + (sameLine ? 4 : 2);
+        offsetPastClose = closeOffset + 2;
         inDocBraceComment = false;
       } else {
         if (this.isLogging) this.logMessage(`  -- Ln#{${this.sourceLineNumber}} found "{{..}}" skipping to next line`);
         this.loadNextLine();
-        sameLine = false;
         if (this.at_eof) {
           //  [error_erbb]
           throw new Error('Expected "}}"');
@@ -572,6 +583,7 @@ export class SpinElementizer {
     let nestingDepth: number = 1; // we start at one since we are at '{'
     let inDocBraceComment: boolean = true;
     this.unprocessedLine = this.unprocessedLine.substring(1);
+    this.currCharacterIndex += 1; // the stripped '{' still occupies a source column
     do {
       // is there an { or } on the rest of this line
       const [charOffset, charFound] = this.firstBraceOpenOrClose(this.unprocessedLine);
@@ -588,6 +600,7 @@ export class SpinElementizer {
           inDocBraceComment = false;
         } else {
           this.unprocessedLine = this.unprocessedLine.substring(charOffset + 1);
+          this.currCharacterIndex += charOffset + 1;
         }
       } else {
         // nope, get next line
@@ -787,7 +800,7 @@ export class SpinElementizer {
     const quaternaryNumberMatch = line.match(SpinElementizer.RE_QUATERNARY);
     if (quaternaryNumberMatch) {
       const valueFound: string = quaternaryNumberMatch[0].substring(2);
-      interpValue = BigInt(parseInt(valueFound.replace(/_/g, ''), 4));
+      interpValue = bigIntFromDigits(valueFound, 4);
       charsUsed = quaternaryNumberMatch[0].length;
       // ensure that result fits in 32-bits
       if (this.isLogging) this.logMessage(`  -- quaternaryConversion(${line}) = interpValue=(${interpValue})`);
@@ -803,7 +816,7 @@ export class SpinElementizer {
     if (binaryNumberMatch) {
       const valueFound: string = binaryNumberMatch[0].substring(1);
       //if (this.isLogging) this.logMessage(`- binaryNumberMatch[0]=(${valueFound})`);
-      interpValue = BigInt(parseInt(valueFound.replace(/_/g, ''), 2));
+      interpValue = bigIntFromDigits(valueFound, 2);
       charsUsed = binaryNumberMatch[0].length;
       // ensure that result fits in 32-bits
       if (this.isLogging) this.logMessage(`  -- binaryConversion(${line}) = interpValue=(${interpValue})`);
@@ -819,7 +832,7 @@ export class SpinElementizer {
     if (hexNumberMatch) {
       const valueFound: string = hexNumberMatch[0].substring(1);
       //if (this.isLogging) this.logMessage(`- hexNumberMatch[0]=(${valueFound})(${hexNumberMatch.length})`);
-      interpValue = BigInt(parseInt(valueFound.replace(/_/g, ''), 16));
+      interpValue = bigIntFromDigits(valueFound, 16);
       charsUsed = hexNumberMatch[0].length;
       // ensure that result fits in 32-bits
       if (this.isLogging) this.logMessage(`  -- hexadecimalConversion(${line}) = interpValue=(${interpValue})`);
@@ -870,7 +883,7 @@ export class SpinElementizer {
       // do nonFloat
       const decimalNumberMatch = line.match(SpinElementizer.RE_DECIMAL);
       if (decimalNumberMatch) {
-        interpValue = BigInt(parseInt(decimalNumberMatch[0].replace(/_/g, '')));
+        interpValue = bigIntFromDigits(decimalNumberMatch[0], 10);
         charsUsed = decimalNumberMatch[0].length;
         // ensure that result fits in 32-bits
         if (this.isLogging) this.logMessage(`  -- decimalConversion(${line}) = interpValue=(${interpValue})`);
