@@ -1,397 +1,366 @@
-# REP Instruction Usage Guide
+# PNut-TS - REP Instruction Usage Guide
+A joint project between Chip Gracey and Stephen M Moraco.
+
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how the PASM2 `REP` instruction repeats a block of instructions, how the compiler assembles its three forms, what limits and errors apply, and where `REP` shields code from interrupts. The assembling rules come from the compiler (`operand_rep` in `src/classes/spinResolver.ts`) and were checked by compiling. What the cog does with the block at run time is hardware behavior that the compiler does not model, so those statements come from the P2 Knowledge Base entry for `REP` and from how the Spin2 interpreter source uses it.
+
+## Table of Contents
+
+On this Page:
+
+- [Overview](#overview) - what `REP` does
+- [Syntax](#syntax) - the forms and their operands
+- [Encoding](#encoding) - the bits
+- [The @label Form](#the-label-form) - how the compiler counts the block
+- [Limits and Errors](#limits-and-errors) - ranges, space, alignment and effects
+- [Nesting](#nesting) - one `REP` at a time
+- [Interrupts and CORDIC](#interrupts-and-cordic) - the shield
+- [Examples](#examples) - labels, counts, registers and loops
+- [Conditional REP](#conditional-rep) - and what an unexecuted `REP` leaves behind
+- [Inline PASM](#inline-pasm) - `REP` inside a Spin2 method
+- [REP Compared with a Branch Loop](#rep-compared-with-a-branch-loop)
+- [Compiler Source References](#compiler-source-references)
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [PASM2 Authoring Guide](PASM2-Authoring-Guide.md) - general PASM2 guidance
+- [Inline PASM Usage Guide](Inline-PASM-Usage-Guide.md) - `ORG` and `END` inside a method
+- [WC, WZ and WCZ Effects Guide](WC-WZ-WCZ-Effects-Guide.md) - effects, which `REP` does not take
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
+
+The PASM2 fragments below show only the instructions in question. They assemble inside a `DAT` block after an `ORG`, with the registers and labels they name declared elsewhere in that block.
 
 ## Overview
 
-The `REP` (Repeat) instruction is a PASM2 directive that repeats a block of instructions a specified number of times without requiring explicit branch instructions. The loop executes with no branch instruction overhead per iteration.
+`REP` repeats the next block of instructions a number of times without a branch instruction. You give it a block size D and a repeat count S. The cog then runs the next D instructions S times and goes on after the block. In cog and LUT code the loop costs no branch cycles. Under `ORGH` (hub) code `REP` also works, and each repeat includes a hidden jump back to the top of the block.
+
+Two values of the operands have special meaning to the hardware:
+
+- **A block size of 0 repeats nothing.**
+- **A count of 0 repeats the block indefinitely**, when the block size is above 0. It does not skip the block.
 
 ## Syntax
 
-The REP instruction supports two syntax forms:
+These are the two forms, written with placeholder operands (the operand table below gives the real ranges):
 
-```pasm2
-REP  @label, S/#      ' Block size determined by label distance
-REP  D/#, S/#         ' Explicit instruction count
+```text
+REP  @label, S/#      ' the compiler counts the block for you
+REP  D/#, S/#         ' you give the instruction count
 ```
 
-Where:
-- **D** - Destination: instruction count (0-511)
-- **S** - Source: repetition count (register or immediate)
-- **@label** - Forward label marking the end of the block
+| Operand | Forms | Range |
+|---------|-------|-------|
+| D, the block size | `@label` | 0 to 511, worked out from the label (see below) |
+| | `#count` | 0 to 511. A larger value stops with `Constant must be from 0 to 511 (m130)` |
+| | `##count` | assembles with an `AUGD` word, but the cog uses only D[8:0], so it never gives a block larger than 511 |
+| | a register | the cog uses bits 8:0 of the register's value when `REP` runs |
+| S, the count | `#count` | 0 to 511. A larger value stops with `Constant must be from 0 to 511 (m130)` |
+| | `##count` | any 32-bit count, assembled with an `AUGS` word in front |
+| | a register | the register's full 32-bit value when `REP` runs |
 
-## Instruction Encoding
+An instruction with a `##` operand inside the block is two instruction words (the augment word and the instruction). `@label` counts both. With `REP #D` you have to count both yourself.
 
-```
+## Encoding
+
+```text
 Format: EEEE_OOOOOOOO_DI_SI_DDDDDDDDD_SSSSSSSSS
 
-Bits 31:28 (E)  - Execution condition (IF_ALWAYS, IF_C, etc.)
-Bits 27:20      - Base opcode: 11001101
-Bit  19    (DI) - D-immediate flag: set when D is #immediate or @label
-Bit  18    (SI) - S-immediate flag: set when S is #immediate
-Bits 17:9  (D)  - Instruction count (0-511 in 9-bit field)
-Bits 8:0   (S)  - Repetition count (0-511 in 9-bit field, or register address)
+Bits 31:28 (E)  - execution condition (IF_ALWAYS, IF_C and so on)
+Bits 27:20      - opcode, 11001101
+Bit  19    (DI) - 1 when D is an immediate (#) or an @label
+Bit  18    (SI) - 1 when S is an immediate (#)
+Bits 17:9  (D)  - block size, 0 to 511
+Bits 8:0   (S)  - count, 0 to 511, or a register number
 ```
 
-**Note:** REP does not support WC/WZ/WCZ effects (allowedEffects = 0b00). Bits 20:19, which serve as effect flags for other instructions, function as addressing mode flags for REP.
+`REP` takes no effect: its permission field in the compiler's table is `0b00`, so `WC`, `WZ` and `WCZ` all stop with `This effect is not allowed for this instruction`. Bit 19 is the D-immediate bit here, not the `WZ` effect bit it is elsewhere.
 
-## @label Form Details
+## The @label Form
 
-When using the `@label` form, the compiler:
-1. Sets bit 19 (DI bit) to indicate label-based addressing
-2. Calculates instruction count from label distance
-3. Validates alignment (must be long-aligned)
-4. Validates range (0-511 instructions)
+With `@label` the compiler sets bit 19, takes the address of the label, and works out the block size on the final pass (`operand_rep`):
 
-The instruction count calculation differs by execution mode:
-
-**COG Mode (ORG):**
-```
-byteOffset = (labelAddress << 2) - cogOrg
-instructionCount = (byteOffset >> 2) - 1
+```text
+cog mode (ORG):   byteOffset = (labelAddress << 2) - cogOrg
+hub mode (ORGH):  byteOffset = labelAddress - hubOrg
+blockSize = (byteOffset >> 2) - 1
 ```
 
-**HUB Mode (ORGH):**
-```
-byteOffset = labelAddress - hubOrg
-instructionCount = (byteOffset >> 2) - 1
-```
+`cogOrg` or `hubOrg` is the address of the `REP` instruction itself, so the label marks the first instruction after the block. A block of 3 instructions ends at a label 4 longs after the `REP`.
 
-In both cases, the final `instructionCount` must be 0-511 (9-bit field).
+The compiler then checks two things, in this order:
 
-## Constraints
+| Error | When |
+|-------|------|
+| `REP block end is out of alignment` | The byte offset is not a multiple of 4. This can only happen in hub mode, since cog addresses are longs |
+| `REP block end is out of range` | The block size is below 0 or above 511. A label before the `REP` gives a negative size, so the label must come after it |
 
-### Block Size (D field) - Instruction Count
-The D field specifies how many instructions to repeat:
+Every long between the `REP` and the label counts as one instruction, data longs included.
 
-| Form | Compiler Behavior | Compiler Limit |
-|------|-------------------|----------------|
-| `@label` | Calculates distance, validates range | 0-511 (error if exceeded) |
-| `#count` | Validates via `tryValueCon()` | 0-511 (error: "Constant must be from 0 to 511") |
-| `##count` | Emits AUGD prefix, stores lower 9 bits in D field | 0 to 2^32-1 |
-| `register` | Stores register address in D field | Register address 0-511; register value 0 to 2^32-1 |
+## Limits and Errors
 
-**Memory Configuration Limits:**
+### Block Size
 
-| Memory Mode | Address Range | Memory Size | @label Max (compiler-enforced) |
-|-------------|---------------|-------------|-------------------------------|
-| COGRAM only | $000-$1FF | 512 longs (2KB) | min(511, available longs from current address to $1FF) |
-| COGRAM + LUTRAM | $000-$3FF | 1024 longs (4KB) | min(511, available longs from current address to $3FF) |
-| LUTRAM only | $200-$3FF | 512 longs (2KB) | min(511, available longs from current address to $3FF) |
-| HUBRAM | $00000-$7FFFF | 512KB (131,072 longs) | 511 instructions (9-bit field limit) |
+The largest block is 511 instructions, in every mode. In hub mode, `long 0[511]` between the `REP` and the label assembles, and `long 0[512]` stops with `REP block end is out of range`.
 
-For `@label` form, the compiler enforces that the calculated instruction count fits in the 9-bit D field (0-511). The available memory determines the upper bound of where the end label can be placed.
+### Room for the Block
 
-**End Label (@label) Position Constraints:**
+`REP` itself does not check where the block ends against cog, LUT or hub memory. The check comes from the instructions inside the block, as they are assembled, against the limit that the last `ORG` or `ORGH` set:
 
-The compiler validates that the `@label` end point satisfies both constraints:
-1. The calculated instruction count must be 0-511 (9-bit D field)
-2. The label must be within the valid address range for the execution mode
+| Mode | Where the limit comes from | Error when the block does not fit |
+|------|----------------------------|-----------------------------------|
+| `ORG` | `$1F8` longs for a bare `ORG`, `$200` for `ORG` below `$200`, `$400` from `$200` up, or the limit after the comma | `Cog address exceeds limit (m113)` |
+| `ORGH` | `$100000` unless you gave a limit | `Hub address exceeds limit (m372)` |
 
-| Memory | Address Range | Memory Size | Constraints |
-|--------|---------------|-------------|-------------|
-| COGRAM only | $000-$1FF | 512 longs (2KB) | Label must be at or before $1FF AND within 511 instructions |
-| COGRAM + LUTRAM | $000-$3FF | 1024 longs (4KB) | Label must be at or before $3FF AND within 511 instructions |
-| LUTRAM only | $200-$3FF | 512 longs (2KB) | Label must be at or before $3FF AND within 511 instructions |
-| HUBRAM | $00000-$7FFFF | 512KB | Label must be within 511 instructions of REP |
+So a block that starts near the end of cog RAM and runs on into LUT needs a limit on the `ORG`:
 
-**COG Execution Mode (ORG) - COGRAM Only:**
-- End label must be within COGRAM ($000-$1FF)
-- If REP is at $000, max end label is $1FF (511 instructions)
-- If REP is at $100, max end label is $1FF (only 255 instructions due to cog boundary)
-- The constraint is: `min(511 instructions, $1FF - current_address)`
-
-**COG + LUT Execution Mode (ORG with SETQ+EXECF or similar):**
-- Code can span COGRAM ($000-$1FF) and LUTRAM ($200-$3FF)
-- End label must be within combined space ($000-$3FF)
-- If REP is at $000, max end label is $1FF (511 instructions - encoding limit reached first)
-- If REP is at $100, max end label is $2FF (511 instructions - encoding limit)
-- If REP is at $200 (in LUT), max end label is $3FF (only 511 instructions available anyway)
-- The constraint is: `min(511 instructions, $3FF - current_address)`
-
-**LUT Execution Mode (code in LUTRAM only):**
-- End label must be within LUTRAM ($200-$3FF)
-- If REP is at $200, max end label is $3FF (511 instructions, but only 512 longs available)
-- The constraint is: `min(511 instructions, $3FF - current_address)`
-
-**HUB Execution Mode (ORGH):**
-- End label can be anywhere in HUBRAM
-- Distance from REP to end label is always limited to 511 instructions (9-bit encoding)
-- Memory size is not the constraint; the encoding is
-
-**Examples:**
-```pasm2
-' COG mode near boundary
-                org     $1F0              ' Near end of cog
-                rep     @.end, #10        ' ERROR if .end would be past $1FF
-                add     sum, #1
-                ...                       ' Only ~15 instructions available
-.end                                      ' Must be at or before $1FF
-
-' COG+LUT mode - REP can span into LUT
-                org     $1F0              ' Near end of cog
-                rep     @.end, #32        ' OK - .end can be in LUT ($200+)
-                add     sum, #1
-                ...                       ' Block continues into LUTRAM
-.end                                      ' Can be up to $3FF (if within 511 instructions)
+```spin2
+DAT
+            ORG     $1F0, $3FF          ' allow code to run past $1FF into LUT
+            REP     @.end, #32
+            ADD     sum, #1
+            ADD     sum, #1
+.end
+sum         LONG    0
 ```
 
-### Repetition Count (S field) - Iteration Count
-The S field specifies how many times to repeat the block:
+Without the `, $3FF`, an instruction past `$1FF` stops the compile with `Cog address exceeds limit (m113)`.
 
-| Form | Compiler Behavior | Compiler Limit |
-|------|-------------------|----------------|
-| `#count` | Validates via `tryValueCon()` | 0-511 (error: "Constant must be from 0 to 511") |
-| `##count` | Emits AUGS prefix, stores lower 9 bits in S field | 0 to 2^32-1 |
-| `register` | Stores register address in S field | Register address 0-511; register value 0 to 2^32-1 |
+### Effects
 
-The repetition count is independent of memory configuration - it specifies the number of loop iterations.
+`REP` accepts no effect, as above.
 
-**Examples:**
-```pasm2
-                rep     @.end, #511       ' 511 iterations (max for single # immediate)
-                rep     @.end, ##1000     ' 1000 iterations (AUGS prefix emitted)
-                rep     @.end, counter    ' Iterations determined by register value at runtime
-```
+## Nesting
 
-### Alignment
-- Block end must be long-aligned (byte offset & 0b11 == 0)
-- In COG mode, this is inherently satisfied since COG addresses are long-aligned
-- In HUB mode, the compiler validates that the end label is at a 4-byte boundary
+A cog has one repeat state, so **`REP` blocks cannot be nested**. A `REP` that runs inside a running `REP` block replaces the outer one: the inner block runs, and the outer block does not repeat. The compiler does not check for this. The next fragment assembles without an error and does not do what its layout suggests.
 
-### Effects Not Allowed
-- REP cannot use WC, WZ, or WCZ effects
-- Allowed effects value: 0b00
-
-### Nesting Restrictions
-
-**CRITICAL: REP instructions cannot be nested.**
-
-The P2 hardware uses a single internal counter for REP execution. Starting a new REP while one is active will overwrite the existing repeat state. The compiler does not enforce this restriction - it is a hardware limitation.
-
-**Invalid (will not work as expected):**
-```pasm2
-' DO NOT DO THIS - nesting is not supported
-                rep     @.outer_end, #10      ' Outer loop
-                rep     @.inner_end, #5       ' OVERWRITES outer REP!
-                add     sum, #1
+```spin2
+' assembles, but the inner REP replaces the outer one
+            REP     @.outer_end, #10
+            REP     @.inner_end, #5
+            ADD     sum, #1
 .inner_end
-                add     counter, #1
+            ADD     counter, #1
 .outer_end
 ```
 
-For nested loops, use branch-based loops for the outer loop:
-```pasm2
-' Alternative using branch for outer loop
-                mov     outer_count, #10
-.outer_loop     rep     @.inner_end, #5       ' Inner REP is fine
-                add     sum, #1
+Use a branch loop for the outer loop, and let `REP` do the inner one:
+
+```spin2
+            MOV     outer_count, #10
+.outer_loop REP     @.inner_end, #5
+            ADD     sum, #1
 .inner_end
-                add     counter, #1
-                djnz    outer_count, #.outer_loop   ' Branch for outer
+            ADD     counter, #1
+            DJNZ    outer_count, #.outer_loop
 ```
 
-## Usage Examples
+A branch inside a `REP` block, such as `JMP`, `CALL`, `DJNZ` or a taken conditional jump, **cancels** the repeat. That is how you leave a block early.
 
-### Basic Repetition with Label
+## Interrupts and CORDIC
 
-```pasm2
-' Repeat 3 instructions, 5 times
-                rep     @.end, #5
-                add     sum, #1
-                sub     counter, #1
-                nop
-.end
-```
+A `REP` block is shielded from interrupts while it runs, including the debug interrupt that cannot normally be stalled. A branch that cancels the `REP` ends the shield.
 
-### Basic Repetition with Explicit Count
+The Spin2 interpreter (`src/ext/Spin2_interpreter.spin2`) uses this to protect its CORDIC operations, so Spin2 code needs no help. It does it in two ways:
 
-```pasm2
-' Repeat 8 instructions, 9 times
-                rep     #8, #9
-                testp   sda                   wc
-    if_c        jmp     #.done
-                drvl    scl
-                waitx   tix
-                waitx   tix
-                drvh    scl
-                waitx   tix
-                waitx   tix
+- For the unary `SQRT`, `LOG` and `EXP` (`op_quna`) and the binary `*`, `/`, `+/`, `//`, `+//`, `SCA`, `SCAS` and `FRAC`, it starts with `rep #99, #1`, a block size larger than the code that follows, with a count of 1. The shield lasts until the routine's `ret` or `_ret_` leaves the block.
+- For the timing routines such as `WAITUS` and `WAITMS`, it wraps just the CORDIC instructions with `rep @.stall, #1` and a label after them.
+
+In your own PASM2, a CORDIC sequence (`QMUL`, `QDIV`, `QFRAC`, `QSQRT`, `QROTATE`, `QLOG`, `QEXP` followed by `GETQX` and `GETQY`) needs the same shield **only if interrupts are enabled** and an interrupt routine might also use the CORDIC:
+
+```spin2
+            REP     @.done, #1
+            QMUL    y, x                ' CORDIC multiply
+            GETQX   x                   ' low long of the product
+            GETQY   y                   ' high long
 .done
 ```
 
-### Repetition with Register Count
+## Examples
 
-```pasm2
-' Count from register
-                mov     counter, #8
-                rep     @.end, counter
-                add     sum, #2
+### A Label-Counted Block
+
+```spin2
+' repeat 3 instructions, 5 times
+            REP     @.end, #5
+            ADD     sum, #1
+            SUB     counter, #1
+            NOP
 .end
 ```
 
-### Interrupt Stalling Behavior
+### An Explicit Count
 
-REP stalls interrupt handling until all repeated instructions complete. This behavior is used internally by the Spin2 interpreter to protect CORDIC operations.
+`REP #8, #9` repeats the next 8 instructions. The `JMP` is a taken branch, so it ends the repeat early:
 
-**Spin2 vs PASM2 CORDIC Operations:**
-
-| Context | CORDIC Protection | User Action Required |
-|---------|-------------------|---------------------|
-| Spin2 operators (SQRT, QLOG, QEXP, SCA, SCAS, FRAC, etc.) | Built into interpreter | None - interpreter uses REP internally |
-| PASM2 instructions (QMUL, QDIV, QSQRT, QROTATE, etc.) | User's responsibility | Only if interrupts are enabled |
-
-**Spin2 Interpreter Implementation:**
-
-The Spin2 interpreter (`src/ext/Spin2_interpreter.spin2`) uses REP to protect its internal CORDIC operations:
-
-```pasm2
-' From Spin2 interpreter - protects CORDIC until ret/_ret_
-op_quna         rep     #99, #1
-                qsqrt   x, #0
-                qlog    x
-                qexp    x
-                ...
-        _ret_   mov     result, x
-```
-
-This pattern uses a large instruction count (99) with repetition count of 1, creating an interrupt-free zone that terminates at the first `ret`, `_ret_`, or branch instruction.
-
-**PASM2 User Code:**
-
-When writing PASM2 code that uses CORDIC instructions directly (QMUL, QDIV, QFRAC, QSQRT, QROTATE, QLOG, QEXP) with interrupts enabled, the user may need to implement similar protection:
-
-```pasm2
-' PASM2 user code - only needed if interrupts are enabled
-                rep     @.done, #1
-                qmul    y, x              ' CORDIC multiply
-                getqx   x                 ' Get result
-                getqy   y                 ' Get overflow
+```spin2
+' repeat 8 instructions, 9 times
+            REP     #8, #9
+            TESTP   sda                 WC
+  if_c      JMP     #.done
+            DRVL    scl
+            WAITX   tix
+            WAITX   tix
+            DRVH    scl
+            WAITX   tix
+            WAITX   tix
 .done
 ```
 
-### Array Operations
+### A Count in a Register
 
-```pasm2
-' Fill array with incrementing values
-                mov     counter, #0
-                loc     ptra, #\hub_array
-                rep     @.arr_end, #8
-                add     counter, #1
-                wrlong  counter, ptra++
+```spin2
+            MOV     counter, #8
+            REP     @.end, counter
+            ADD     sum, #2
+.end
+```
+
+### A Big Count
+
+```spin2
+            REP     @.end, ##1000       ' 1000 repeats, AUGS word in front
+            ADD     sum, #1
+.end
+```
+
+### A Count of Zero Runs Forever
+
+A count of 0 repeats the block with no end, until a branch cancels it. If the count can be 0, test it first:
+
+```spin2
+            CMP     counter, #0         WZ
+  if_z      JMP     #.skip              ' a count of 0 would repeat forever
+            REP     @.end, counter
+            ADD     sum, #100
+.end
+.skip
+```
+
+### Filling an Array
+
+```spin2
+            MOV     counter, #0
+            LOC     PTRA, #\hub_array
+            REP     @.arr_end, #8
+            ADD     counter, #1
+            WRLONG  counter, PTRA++
 .arr_end
 ```
 
-### Bit-Bang I2C Pattern
-
-```pasm2
-' Output 8 bits, MSB first
-.wr_byte        rep     #8, #8
-                shl     data, #1          wc
-                drvc    sda
-                drvh    scl
-                waitx   delay
-                drvl    scl
-                waitx   delay
-                nop
-                nop
-```
-
-### Zero Count Behavior
-
-When the repetition count (S) is 0, the block executes 0 times (skipped entirely):
-
-```pasm2
-                mov     counter, #0
-                rep     @.end, counter    ' Block will not execute
-                add     sum, #100         ' Skipped
-.end
-```
-
-## Conditional Execution
-
-REP can be conditionally executed:
-
-```pasm2
-                testp   pin               wc
-    if_c        rep     @.end, #5         ' Only repeat if C set
-                add     sum, #1
-.end
-```
-
-Instructions within the REP block can also be conditional:
-
-```pasm2
-                rep     @.end, #4
-                add     sum, #1
-                test    sum, #1           wz
-    if_z        add     result, #1        ' Conditional within block
-.end
-```
-
-## Error Messages
-
-The compiler generates these errors for REP:
-
-| Error | Cause | Solution |
-|-------|-------|----------|
-| `REP block end is out of alignment` | Label address not long-aligned in hub mode | Ensure label is at a long boundary |
-| `REP block end is out of range` | Block exceeds 511 instructions | Reduce block size or restructure code |
-
-## Inline PASM Usage
-
-REP works within inline PASM blocks:
+### Bit-Banged Output, MSB First
 
 ```spin2
-PUB ReadByte() : value
+' output 8 bits, MSB first
+.wr_byte    REP     #8, #8
+            SHL     data, #1            WC
+            DRVC    sda
+            DRVH    scl
+            WAITX   delay
+            DRVL    scl
+            WAITX   delay
+            NOP
+            NOP
+```
+
+## Conditional REP
+
+`REP` can carry a condition. When the condition is false, the `REP` does nothing and the instructions after it run once, as ordinary code:
+
+```spin2
+            TESTP   pin                 WC
+  if_c      REP     @.end, #5           ' repeats the block only when C is set
+            ADD     sum, #1
+.end
+```
+
+Instructions inside a `REP` block can have conditions too:
+
+```spin2
+            REP     @.end, #4
+            ADD     sum, #1
+            TEST    sum, #1             WZ
+  if_z      ADD     result, #1          ' conditional inside the block
+.end
+```
+
+## Inline PASM
+
+`REP` works inside an inline `ORG` ... `END` block in a method. Local labels start with a dot:
+
+```spin2
+PUB ReadByte(sda, scl, tix) : value
   ORG
-                rep     #8, #9
-                testp   sda               wc
-    if_c        jmp     #.done
-                drvl    scl
-                waitx   tix
-                waitx   tix
-                drvh    scl
-                waitx   tix
-                waitx   tix
+                REP     #8, #9
+                TESTP   sda             WC
+    if_c        JMP     #.done
+                DRVL    scl
+                WAITX   tix
+                WAITX   tix
+                DRVH    scl
+                WAITX   tix
+                WAITX   tix
 .done
   END
 ```
 
-## Behavioral Characteristics
+## REP Compared with a Branch Loop
 
-1. **Loop overhead**: REP executes with no branch instruction per iteration
-2. **Interrupt handling**: Interrupts are stalled during REP block execution
-3. **Nesting**: REP uses a single hardware counter; nested REP overwrites the outer REP state
-4. **Atomic execution**: The entire REP block executes without interruption
+| Aspect | `REP` | `DJNZ` loop |
+|--------|-------|-------------|
+| Branch overhead | None in cog or LUT code | One instruction per iteration |
+| Nesting | One at a time | Any depth |
+| Interrupts | Shielded during the block | Taken between instructions |
+| Count with `#` | 0 to 511 | Limited by the register |
+| Count with `##` or a register | Up to 32 bits | Limited by the register |
+| Block size | 511 instructions at most | No limit |
 
-## Comparison with Branch Loops
+## Compiler Source References
 
-| Aspect | REP | DJNZ Loop |
-|--------|-----|-----------|
-| Branch overhead | None | 1 instruction per iteration |
-| Nesting | Single level (hardware counter) | Multiple levels supported |
-| Interrupts | Stalled during block | Handled between instructions |
-| Max iterations (`#`) | 511 | Register-limited |
-| Max iterations (`##`/register) | 2^32-1 | Register-limited |
-| Max block size (`@label`/`#`) | 511 instructions | No limit |
-| Max block size (`##`/register) | 2^32-1 | No limit |
+- `parseUtils.ts`, `setAsmcodeValue(0b110011010, 0b00, eValueType.operand_rep)`: the opcode, with allowed effects `0b00`
+- `spinResolver.ts`, `case eValueType.operand_rep`: the operand handling, the alignment and range errors
+- `types.ts`: the `operand_rep` value type
 
-## Implementation Notes
+## How to Contribute
 
-### Compiler Source References
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
 
-The REP instruction is implemented in:
-- `src/classes/parseUtils.ts:1416` - Opcode definition
-- `src/classes/spinResolver.ts:2044-2078` - Operand handling
-- `src/classes/types.ts:331` - operand_rep value type
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
 
-### Opcode Details
+---
 
-```typescript
-// From parseUtils.ts
-ac_rep: opcode=0b110011010, allowedEffects=0b00, operandType=operand_rep
-```
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
 
-## See Also
+---
 
-- [PASM2-Authoring-Guide.md](PASM2-Authoring-Guide.md) - General PASM2 guidance
-- [Inline-PASM-Usage-Guide.md](Inline-PASM-Usage-Guide.md) - Using REP in inline PASM
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

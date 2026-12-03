@@ -1,155 +1,118 @@
-# BYTEFIT and WORDFIT Usage Guide for Spin2/PASM2
+# PNut-TS - BYTEFIT and WORDFIT Usage Guide
+A joint project between Chip Gracey and Stephen M Moraco.
 
-This document describes the `BYTEFIT` and `WORDFIT` directives in the Spin2 and PASM2 languages for the Parallax Propeller 2 (P2) microcontroller as implemented in the PNut-TS compiler.
+![Project Maintenance][maintenance-shield]
 
-## Language Version
+[![License][license-shield]](../../../LICENSE)
 
-The `BYTEFIT` and `WORDFIT` directives are part of the base Spin2 language and do not require a special language version directive. They work with any supported Spin2 version.
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how `BYTEFIT` and `WORDFIT` declare data like `BYTE` and `WORD` while making the compiler check that every value fits. Every claim here was checked against `enterData()` in `src/classes/spinResolver.ts`, against the original PNut source (`REF-V52A/p2com.asm`), and by compiling the examples.
+
+## Table of Contents
+
+On this Page:
+
+- [Overview](#overview) - what the two directives do and which values they accept
+- [Syntax](#syntax) - the forms, and where they can appear
+- [Which Values Fit](#which-values-fit) - the exact ranges
+- [Examples](#examples) - values, repeats, size overrides and expressions
+- [BYTE versus BYTEFIT](#byte-versus-bytefit) - truncation against an error
+- [Error Messages](#error-messages) - what you see, and which values cause it
+- [When to Use Them](#when-to-use-them) - and when plain `BYTE` or `WORD` is the right tool
+- [Common Uses](#common-uses) - tables, protocol bytes, configuration, offsets
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [BYTE, WORD, LONG Usage Guide](BYTE-WORD-LONG-Usage-Guide.md) - the plain size directives
+- [Data Packing and Alignment Guide](Data-Packing-Alignment-Guide.md) - where each declaration lands
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ## Overview
 
-`BYTEFIT` and `WORDFIT` are data declaration directives used in DAT blocks that work similarly to `BYTE` and `WORD`, but with **compile-time range validation**. They ensure that the values you declare actually fit within the specified size, catching potential overflow errors during compilation rather than at runtime.
+`BYTEFIT` and `WORDFIT` are data directives for `DAT` blocks. They store data exactly like `BYTE` and `WORD`, and add one check: if a value does not fit the size, the compile stops with an error. With plain `BYTE` and `WORD` the extra bits are dropped without a word.
 
-| Directive | Storage Size | Valid Range (Unsigned) | Valid Range (Signed) |
-|-----------|-------------|------------------------|----------------------|
-| `BYTEFIT` | 8 bits (1 byte) | 0 to $FF (255) | -$80 to $7F (-128 to 127) |
-| `WORDFIT` | 16 bits (2 bytes) | 0 to $FFFF (65535) | -$8000 to $7FFF (-32768 to 32767) |
+They are part of the base Spin2 language, so no version directive is needed.
 
----
+| Directive | Storage | Accepted range |
+|-----------|---------|----------------|
+| `BYTEFIT` | 1 byte | -$80 to $FF (-128 to 255) |
+| `WORDFIT` | 2 bytes | -$8000 to $FFFF (-32768 to 65535) |
 
 ## Syntax
 
-```spin2
+The general form, with placeholder names (`label` and `value1` stand for your own names and values):
+
+```text
 DAT
-  [label]  BYTEFIT  value1 [, value2, ...]
-  [label]  WORDFIT  value1 [, value2, ...]
+  label  BYTEFIT  value1, value2, value3
+  label  WORDFIT  value1, value2, value3
 ```
 
-### Key Points
+- The label is optional. A line with no label continues the data of the line above it.
+- No parentheses. These are data directives, not method calls.
+- Each value can be a constant expression, and each can be followed by `[count]` to repeat it.
+- They work in `DAT` blocks and in inline `ORG`/`END` code. In a `VAR` block or a method body they are rejected.
 
-- **No parentheses required** - These are data declaration directives, not function calls
-- Work identically to `BYTE` and `WORD` in terms of storage
-- Add compile-time validation to ensure values fit within size constraints
-- Can only be used in DAT blocks
+## Which Values Fit
 
----
+The check looks at the whole 32-bit value, then asks whether it lies between the lowest and highest accepted number. That gives one range per directive and two ways to write the same byte:
 
-## Basic Examples
+| Directive | Lowest | Highest | Notes |
+|-----------|--------|---------|-------|
+| `BYTEFIT` | -128 (`-$80`) | 255 (`$FF`) | `$FFFFFF80` is the same number as `-$80` and is accepted. `$FFFFFF00` is not |
+| `WORDFIT` | -32768 (`-$8000`) | 65535 (`$FFFF`) | `$FFFF8000` is the same number as `-$8000` and is accepted |
 
-### BYTEFIT
+So one range covers both the signed values and the unsigned values of the size: for a byte, -128 to 127 as signed and 0 to 255 as unsigned. PNut makes the same check (`@@enter` in `REF-V52A/p2com.asm`).
 
-```spin2
-DAT
-  ' Valid BYTEFIT values
-  byteData    BYTEFIT   -$80              ' Minimum signed value: -128
-              BYTEFIT   $FF               ' Maximum unsigned value: 255
-              BYTEFIT   0, 100, 200, 255  ' Multiple values
-              BYTEFIT   -128, -1, 0, 127  ' Signed values
+A repeat count of 0 stores nothing, and the value is not checked.
 
-  ' The following would cause compile errors:
-  ' BYTEFIT   256                         ' Too large for byte
-  ' BYTEFIT   -129                        ' Too negative for signed byte
-  ' BYTEFIT   $100                        ' Exceeds $FF
-```
+## Examples
 
-### WORDFIT
+### Values
 
 ```spin2
 DAT
-  ' Valid WORDFIT values
-  wordData    WORDFIT   -$8000            ' Minimum signed value: -32768
-              WORDFIT   $FFFF             ' Maximum unsigned value: 65535
-              WORDFIT   1000, 30000       ' Multiple values
-              WORDFIT   -32768, 0, 32767  ' Signed values
+byteData    BYTEFIT   -$80              ' lowest value
+            BYTEFIT   $FF               ' highest value
+            BYTEFIT   0, 100, 200, 255  ' several values
+            BYTEFIT   -128, -1, 0, 127  ' signed values
 
-  ' The following would cause compile errors:
-  ' WORDFIT   65536                       ' Too large for word
-  ' WORDFIT   -32769                      ' Too negative for signed word
-  ' WORDFIT   $10000                      ' Exceeds $FFFF
+wordData    WORDFIT   -$8000            ' lowest value
+            WORDFIT   $FFFF             ' highest value
+            WORDFIT   1000, 30000       ' several values
+            WORDFIT   -32768, 0, 32767  ' signed values
 ```
 
----
+### Repeats
 
-## Value Range Details
-
-### BYTEFIT Range
-
-| Representation | Minimum | Maximum |
-|----------------|---------|---------|
-| Hexadecimal | -$80 | $FF |
-| Decimal (signed) | -128 | 127 |
-| Decimal (unsigned) | 0 | 255 |
-| Binary | %0000_0000 | %1111_1111 |
-
-The combined range allows both:
-- Signed byte values: -128 to +127
-- Unsigned byte values: 0 to 255
-
-This gives an effective range of **-$80 to $FF** (-128 to 255).
-
-### WORDFIT Range
-
-| Representation | Minimum | Maximum |
-|----------------|---------|---------|
-| Hexadecimal | -$8000 | $FFFF |
-| Decimal (signed) | -32768 | 32767 |
-| Decimal (unsigned) | 0 | 65535 |
-| Binary | %0000_0000_0000_0000 | %1111_1111_1111_1111 |
-
-The combined range allows both:
-- Signed word values: -32768 to +32767
-- Unsigned word values: 0 to 65535
-
-This gives an effective range of **-$8000 to $FFFF** (-32768 to 65535).
-
----
-
-## Advanced Syntax
-
-### Multiple Values
+`[count]` repeats a value. The value is checked once, then stored `count` times:
 
 ```spin2
 DAT
-  ' Multiple values on one line
-  byteTable   BYTEFIT   0, 25, 50, 75, 100, 125, 150, 175, 200, 225, 250
-
-  ' Continued on next line (no label needed)
-              BYTEFIT   10, 20, 30, 40, 50
-
-  wordTable   WORDFIT   1000, 2000, 3000, 4000, 5000
+zeros       BYTEFIT   0[100]            ' 100 bytes of 0
+pattern     WORDFIT   $ABCD[50]         ' 50 words of $ABCD
+mixed       BYTEFIT   0[10], 255[5], 128[3]
 ```
 
-### Multipliers (Repetition)
+### Size Overrides on the Same Line
 
-Use `[count]` to repeat a value multiple times:
+A line that starts with `BYTEFIT` or `WORDFIT` keeps its checking when a value on that line has its own size prefix. The prefix picks the size of that value and the check follows that size:
 
 ```spin2
 DAT
-  ' Fill 100 bytes with value 0, with range checking
-  zeros       BYTEFIT   0[100]
-
-  ' Fill 50 words with value $ABCD, with range checking
-  pattern     WORDFIT   $ABCD[50]
-
-  ' Multiple values with different repeat counts
-  mixed       BYTEFIT   0[10], 255[5], 128[3]
+data        BYTEFIT   10, 20, WORD $1234    ' $1234 is checked as a WORDFIT value
+            BYTEFIT   40, LONG $12345678    ' LONG values are never range checked
 ```
 
-### Size Overrides
-
-You can use inline size overrides just like with BYTE/WORD/LONG:
-
-```spin2
-DAT
-  ' Start with BYTEFIT, but include some word-sized data
-  data        BYTEFIT   10, 20, 30
-              WORD      $1234            ' Override to word size
-              BYTEFIT   40, 50           ' Back to BYTEFIT
-```
+A prefix that does not match the directive moves the check with it. `BYTEFIT 10, WORD $12345` stops with the WORDFIT message, and `WORDFIT 10, BYTE $1234` stops with the BYTEFIT message. A prefix on its own line, with no `BYTEFIT` or `WORDFIT` at the start of that line, is plain data and is not checked.
 
 ### Expressions
 
-BYTEFIT and WORDFIT accept constant expressions:
+Values are constant expressions, evaluated at compile time:
 
 ```spin2
 CON
@@ -157,226 +120,142 @@ CON
   MULTIPLIER = 2
 
 DAT
-  ' Expressions are evaluated at compile time
-  computed    BYTEFIT   BASE_VALUE * MULTIPLIER    ' 200, fits in byte
-              BYTEFIT   BASE_VALUE + 50            ' 150, fits in byte
-
-  ' Would fail if expression exceeds range:
-  ' BYTEFIT   BASE_VALUE * 3                       ' 300, too large!
+computed    BYTEFIT   BASE_VALUE * MULTIPLIER    ' 200 fits in a byte
+            BYTEFIT   BASE_VALUE + 50            ' 150 fits in a byte
 ```
 
----
+`BYTEFIT BASE_VALUE * 3` would be 300 and stops with `BYTEFIT values must range from -$80 to $FF`.
 
-## Comparison with BYTE and WORD
+## BYTE versus BYTEFIT
 
-### BYTE vs BYTEFIT
-
-| Feature | BYTE | BYTEFIT |
-|---------|------|---------|
-| Storage size | 8 bits | 8 bits |
+| Feature | `BYTE` | `BYTEFIT` |
+|---------|--------|-----------|
+| Storage | 8 bits | 8 bits |
 | Range checking | No | Yes |
-| Truncation | Silent | Compile error |
-| Expression handling | Stores low 8 bits | Validates full value |
+| Value too big | Low 8 bits are kept | Compile error |
+
+The same table holds for `WORD` and `WORDFIT`, with 16 bits.
 
 ```spin2
 DAT
-  ' BYTE silently truncates
-  truncated   BYTE      $1234            ' Stores $34 (low byte only)
-
-  ' BYTEFIT prevents truncation
-  ' checked   BYTEFIT   $1234            ' ERROR: value too large!
+truncated   BYTE      $1234            ' stores $34, the low byte
+wordTrunc   WORD      $12345678        ' stores $5678, the low word
 ```
 
-### WORD vs WORDFIT
+`BYTEFIT $1234` and `WORDFIT $12345678` stop the compile instead.
 
-| Feature | WORD | WORDFIT |
-|---------|------|---------|
-| Storage size | 16 bits | 16 bits |
-| Range checking | No | Yes |
-| Truncation | Silent | Compile error |
-| Expression handling | Stores low 16 bits | Validates full value |
+## Error Messages
+
+| Directive | Message |
+|-----------|---------|
+| `BYTEFIT` | `BYTEFIT values must range from -$80 to $FF` |
+| `WORDFIT` | `WORDFIT values must range from -$8000 to $FFFF` |
+
+The compiler stops at the first value that does not fit and points at its line. These values each produce the error:
+
+| Line | Why |
+|------|-----|
+| `BYTEFIT 256` | above $FF |
+| `BYTEFIT $100` | above $FF |
+| `BYTEFIT -129` | below -$80 |
+| `BYTEFIT $FFFFFF00` | below -$80 once read as a 32-bit value |
+| `WORDFIT 65536` | above $FFFF |
+| `WORDFIT $10000` | above $FFFF |
+| `WORDFIT -32769` | below -$8000 |
+| `WORDFIT $12345678` | above $FFFF |
+
+## When to Use Them
+
+Use `BYTEFIT` or `WORDFIT` when:
+
+1. The values come from `CON` constants or calculations, so a later edit could push one out of range.
+2. The data is a table or a protocol header where a dropped bit would be a silent bug.
+3. You want the declaration to say that every value must fit.
+
+Use plain `BYTE` or `WORD` when you want the truncation, for example to store the low byte of a larger value. The two cost the same at run time: the check happens only while compiling.
+
+## Common Uses
+
+### Lookup Table
 
 ```spin2
 DAT
-  ' WORD silently truncates
-  truncated   WORD      $12345678        ' Stores $5678 (low word only)
-
-  ' WORDFIT prevents truncation
-  ' checked   WORDFIT   $12345678        ' ERROR: value too large!
-```
-
----
-
-## Common Use Cases
-
-### 1. Lookup Tables with Validation
-
-```spin2
-DAT
-' Ensure all values in a gamma correction table fit in a byte
 gammaTable  BYTEFIT   0, 1, 2, 3, 4, 5, 7, 9, 12, 15, 18, 22, 27, 32, 38, 44
             BYTEFIT   51, 58, 67, 76, 86, 96, 108, 120, 134, 148, 163, 180
             BYTEFIT   197, 216, 235, 255
 
-' ADC calibration values - must fit in 16 bits
 adcOffsets  WORDFIT   -1024, -512, 0, 512, 1024
 adcGains    WORDFIT   32768, 33000, 32500, 32768
 ```
 
-### 2. Protocol Data Structures
+### Protocol Bytes
 
 ```spin2
 DAT
-' Packet header - command IDs must be valid byte values
-cmdTable    BYTEFIT   $01              ' CMD_START
-            BYTEFIT   $02              ' CMD_STOP
-            BYTEFIT   $03              ' CMD_RESET
-            BYTEFIT   $FF              ' CMD_INVALID (max byte value)
-
-' Status codes - fit in word
-statusCodes WORDFIT   $0000            ' STATUS_OK
-            WORDFIT   $0001            ' STATUS_BUSY
-            WORDFIT   $FFFF            ' STATUS_ERROR
+cmdTable    BYTEFIT   $01, $02, $03, $FF    ' start, stop, reset, invalid
+statusCodes WORDFIT   $0000, $0001, $FFFF    ' ok, busy, error
 ```
 
-### 3. Configuration Data with Safety
+### Constants That Might Change
 
 ```spin2
 CON
-  ' These constants must be safe for byte storage
   PWM_MIN    = 0
   PWM_MAX    = 255
   PWM_CENTER = 128
 
 DAT
-' Using BYTEFIT ensures these values are actually valid bytes
 pwmDefaults BYTEFIT   PWM_MIN, PWM_CENTER, PWM_MAX
-
-' If someone changes PWM_MAX to 300, compilation will fail
-' rather than silently storing 44 (300 & $FF)
 ```
 
-### 4. Sensor Calibration Data
+If someone sets `PWM_MAX = 300`, this line stops the compile. With `BYTE` it would store 44 (300 & $FF).
+
+### Computed Offsets
 
 ```spin2
 CON
-  TEMP_OFFSET = -40    ' Temperature sensor offset (-40 to +215 range)
-
-DAT
-' Temperature thresholds in sensor units (must fit in byte with offset)
-tempLow     BYTEFIT   TEMP_OFFSET + 0    ' -40 degrees
-tempHigh    BYTEFIT   TEMP_OFFSET + 125  ' +85 degrees (85 fits in byte)
-
-' ADC reference voltages in millivolts (0-65535 range)
-vrefTable   WORDFIT   0, 1000, 2048, 3300, 5000
-```
-
-### 5. Calculated Jump Tables
-
-```spin2
-CON
-  FUNC_COUNT = 8
   ENTRY_SIZE = 4
 
 DAT
-' Offsets must fit in bytes (validating they're < 256)
-funcOffsets BYTEFIT   0 * ENTRY_SIZE
-            BYTEFIT   1 * ENTRY_SIZE
-            BYTEFIT   2 * ENTRY_SIZE
-            BYTEFIT   3 * ENTRY_SIZE
-            BYTEFIT   4 * ENTRY_SIZE
-            BYTEFIT   5 * ENTRY_SIZE
-            BYTEFIT   6 * ENTRY_SIZE
-            BYTEFIT   7 * ENTRY_SIZE
-' If ENTRY_SIZE were 64, the last entries would fail (7*64=448 > 255)
+funcOffsets BYTEFIT   0 * ENTRY_SIZE, 1 * ENTRY_SIZE, 2 * ENTRY_SIZE, 3 * ENTRY_SIZE
+            BYTEFIT   4 * ENTRY_SIZE, 5 * ENTRY_SIZE, 6 * ENTRY_SIZE, 7 * ENTRY_SIZE
 ```
 
----
+With `ENTRY_SIZE = 64` the last entries would be 320 and up, and the compile would stop.
 
-## Error Messages
+## How to Contribute
 
-When values exceed the allowed range, the compiler produces these errors:
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
 
-| Directive | Error Message |
-|-----------|--------------|
-| `BYTEFIT` | `BYTEFIT values must range from -$80 to $FF` |
-| `WORDFIT` | `WORDFIT values must range from -$8000 to $FFFF` |
-
-### Examples of Errors
-
-```spin2
-DAT
-  ' These all produce compile-time errors:
-
-  ' Error: BYTEFIT values must range from -$80 to $FF
-  bad1      BYTEFIT   256                ' 256 > 255
-  bad2      BYTEFIT   -129               ' -129 < -128
-  bad3      BYTEFIT   $100               ' $100 > $FF
-
-  ' Error: WORDFIT values must range from -$8000 to $FFFF
-  bad4      WORDFIT   65536              ' 65536 > 65535
-  bad5      WORDFIT   -32769             ' -32769 < -32768
-  bad6      WORDFIT   $10000             ' $10000 > $FFFF
-```
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
 
 ---
 
-## When to Use BYTEFIT/WORDFIT
-
-### Use When:
-
-1. **Data integrity is critical** - Sensor calibration, protocol headers
-2. **Constants might change** - Values derived from CON block constants
-3. **Calculations are involved** - Computed offsets or scaling factors
-4. **Documentation is important** - Makes intent clear that values must fit
-5. **Debugging data issues** - Catch truncation bugs at compile time
-
-### Use Regular BYTE/WORD When:
-
-1. **Truncation is intentional** - Extracting low bytes/words from larger values
-2. **Legacy code compatibility** - Matching existing data layouts
-3. **Performance critical paths** - Though the difference is only at compile time
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
 
 ---
 
-## Summary
+## Disclaimer and Legal
 
-| Aspect | BYTEFIT | WORDFIT |
-|--------|---------|---------|
-| Location | DAT block only | DAT block only |
-| Storage | 8 bits (1 byte) | 16 bits (2 bytes) |
-| Min value | -$80 (-128) | -$8000 (-32768) |
-| Max value | $FF (255) | $FFFF (65535) |
-| Syntax | `BYTEFIT value [, ...]` | `WORDFIT value [, ...]` |
-| Multiplier | `BYTEFIT value[count]` | `WORDFIT value[count]` |
-| Parentheses | Not required | Not required |
-| Validation | At compile time | At compile time |
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
 
 ---
 
-## Best Practices
+## License
 
-1. **Prefer BYTEFIT/WORDFIT for critical data** - Catch errors early.
+Licensed under the MIT License.
 
-2. **Use for derived values** - When values come from calculations or constants.
-   ```spin2
-   CON
-     SCALE = 10
-   DAT
-     scaled  BYTEFIT  BASE * SCALE   ' Validates result fits
-   ```
+Follow these links for more information:
 
-3. **Document your constraints** - BYTEFIT/WORDFIT serve as documentation.
-   ```spin2
-   DAT
-   ' Command codes must be single bytes
-   commands    BYTEFIT  CMD_READ, CMD_WRITE, CMD_RESET
-   ```
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
 
-4. **Use for lookup tables** - Ensure all table entries fit the expected size.
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
 
-5. **Consider future changes** - If constants might be modified, use FIT variants.
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
 
----
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
 
-*This document describes BYTEFIT and WORDFIT usage in Spin2/PASM2 as implemented in the PNut-TS compiler.*
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

@@ -421,133 +421,133 @@
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/BYTE-WORD-LONG-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/BYTEFIT-WORDFIT-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/DEBUG-MASK-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "debug"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/DITTO-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/Data-Packing-Alignment-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": "1.55.8"
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/Debug-Pin-Piggybacking-Guide.md": {
       "class": "governed",
       "covers": [
         "debug"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/Debug-Strategy-Guide.md": {
       "class": "governed",
       "covers": [
         "debug"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/FIELD-Operator-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/FILE-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/Inline-PASM-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": "1.55.8"
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/Method-Pointer-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/ORG-Directives-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": "1.55.12"
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/PASM2-Authoring-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": "1.55.12"
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/Pointer-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/REP-Instruction-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/RES-FIT-END-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": "1.55.12"
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/STRUCT-Usage-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/usage-guides/WC-WZ-WCZ-Effects-Guide.md": {
       "class": "governed",
       "covers": [
         "compiler-core"
       ],
-      "verified": null
+      "verified": "1.55.13"
     },
     "DOCs/internals/theory-of-operations/BITMAP_Theory_of_Operations.md": {
       "class": "governed",

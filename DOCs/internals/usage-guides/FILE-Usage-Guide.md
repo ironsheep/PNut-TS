@@ -1,408 +1,324 @@
-# FILE Directive Usage Guide for Spin2/PASM2
+# PNut-TS - FILE Directive Usage Guide
+A joint project between Chip Gracey and Stephen M Moraco.
 
-This document describes the `FILE` directive in the Spin2 and PASM2 languages for the Parallax Propeller 2 (P2) microcontroller as implemented in the PNut-TS compiler.
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how to embed the raw bytes of an external file in a `DAT` block with `FILE`, where the compiler looks for that file, and which limits and error messages apply. Every claim here was checked against the compiler source (`src/classes/spinResolver.ts`, `src/classes/spinFiles.ts`, `src/classes/compiler.ts`, `src/utils/files.ts`) and, where it can be run, compiled.
+
+## Table of Contents
+
+On this Page:
+
+- [Overview](#overview) - what `FILE` does and what it is used for
+- [Syntax](#syntax) - the directive and its parts
+- [Examples](#examples) - labelled, unlabelled, and reading the data back
+- [Where the Compiler Looks for the File](#where-the-compiler-looks-for-the-file) - the search order
+- [Filename Rules](#filename-rules) - characters, length, case
+- [Limits](#limits) - file count, size, cog and hub space
+- [How Each Object Gets its Own FILE Data](#how-each-object-gets-its-own-file-data) - child objects and the parent image
+- [Files that are Empty, Odd or Unreadable](#files-that-are-empty-odd-or-unreadable) - what is placed and what is reported
+- [Alignment and ORG](#alignment-and-org) - where the bytes land
+- [Using FILE Data with DEBUG](#using-file-data-with-debug) - sending a blob to a bitmap window
+- [Error Messages](#error-messages) - the exact text
+- [Comparison with OBJ](#comparison-with-obj) - the two ways a `.spin2` build pulls in another file
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [Addressing Usage Guide](Addressing-Usage-Guide.md) - what `@` returns for DAT labels
+- [ORG Directives Usage Guide](ORG-Directives-Usage-Guide.md) - `ORG`, `ORGH` and the cog and hub limits
+- [Data Packing and Alignment Guide](Data-Packing-Alignment-Guide.md) - `ALIGNW` and `ALIGNL`
+- [Porting Guide](../../../Porting.md) - what PNut-TS accepts that PNut does not
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ## Overview
 
-The `FILE` directive is used within DAT blocks to include the raw binary contents of an external file directly into the compiled object. This is commonly used for embedding:
+`FILE` appears in a `DAT` block and copies the bytes of an external file into the object image, unchanged, at the point where the directive sits. Typical uses:
 
-- Font data
-- Firmware blobs
-- Image data (BMP files, etc.)
-- Lookup tables
-- Any binary data that needs to be stored in hub memory
+- font data
+- firmware blobs
+- image data
+- lookup tables
+- anything else you want in hub memory without typing it in as `BYTE` lines
 
-The file contents are copied verbatim into the object file at compile time.
-
----
+The bytes are copied at compile time, so the file has to be present when you compile and is not needed when the program runs.
 
 ## Syntax
 
 ```spin2
 DAT
-  [label]  FILE  "filename"
+  label  FILE  "filename"
 ```
 
-### Components
+| Part | Required | Description |
+|------|----------|-------------|
+| `label` | No | A symbol for the address of the first byte. The label is a byte-sized DAT symbol, so `@label` gives the hub address of the data |
+| `FILE` | Yes | The keyword (case-insensitive) |
+| `"filename"` | Yes | The file name in double quotes. Several strings or character codes separated by commas are joined into one name, so `FILE "da","ta.bin"` names `data.bin` |
 
-| Component | Required | Description |
-|-----------|----------|-------------|
-| `label` | Optional | A symbol name that references the start address of the included data |
-| `FILE` | Required | The FILE directive keyword (case-insensitive) |
-| `"filename"` | Required | The name of the file to include, enclosed in double quotes |
+`FILE` takes no size prefix. It always places bytes, so you do not write `BYTE` in front of it.
 
----
+## Examples
 
-## Basic Examples
-
-### With Label
+### Labelled
 
 ```spin2
 DAT
-font        file    "p2font16"           ' Include font data with label
-image1      file    "bird_lut1.bmp"      ' Include bitmap with label
-firmware    file    "device_fw.dat"      ' Include firmware blob
+font        file    "p2font16"           ' font data with a label
+image1      file    "bird_lut1.bmp"      ' bitmap with a label
+firmware    file    "device_fw.dat"      ' firmware blob
 ```
 
-### Without Label
+### Unlabelled
 
 ```spin2
 DAT
-    BYTE                                  ' Optional: establish byte context
-    FILE  "vl53l5cx_mm1_1_fw.dat"        ' Include firmware data
+    FILE  "vl53l5cx_mm1_1_fw.dat"        ' bytes only, no way to point at them
 ```
 
-### Accessing Included Data
+### Reading the Data Back
+
+An end label placed right after the `FILE` line gives you the size of the file. Hub addresses are not constants, so take the difference in a method. A `CON` line such as `DATA_SIZE = @myDataEnd - @myData` stops with `Undefined symbol`:
 
 ```spin2
 DAT
 myData      file    "lookup_table.bin"
 myDataEnd
 
-CON
-  DATA_SIZE = @myDataEnd - @myData        ' Calculate size of included file
+PUB GetDataPtr() : p
+  p := @myData                           ' pointer to the file data
 
-PUB GetDataPtr() : ^BYTE
-  return @myData                          ' Return pointer to file data
-
-PUB GetDataSize() : LONG
-  return DATA_SIZE                        ' Return size of file data
+PUB GetDataSize() : n
+  n := @myDataEnd - @myData              ' size of the file data, worked out when the method runs
 ```
 
----
-
-## File Location and Path Resolution
-
-The compiler searches for the specified file in the following order:
-
-1. **Top-Level Directory** - The directory of the **top-level** file being compiled
-2. **Library Directory** - The built-in `./lib` directory
-3. **Include Directories** - Directories specified with the `-I` command line option
-
-> **Step 1 is the top-level file's directory, not the containing file's.** When
-> a `FILE` directive sits inside a child object, the name is still resolved
-> against the directory of the file you named on the command line — not against
-> the directory the child object lives in, and not against the shell's current
-> working directory. Verified by measurement against 1.55.4.
->
-> This matters for a library object shared by more than one application: the
-> same `FILE "blob.dat"` inside one shared object resolves to a *different*
-> blob for each application that uses it, because each application is a
-> different top-level file. That is intended — it is how an application supplies
-> its own data to a shared object — and as of 1.55.4 the object cache accounts
-> for it.
-
-### Path Resolution Examples
-
-Given a project structure:
-```
-project/
-  src/
-    main.spin2
-    data/
-      font.bin
-  lib/
-    shared_data.bin
-```
-
-And compilation with: `pnut-ts -I src/data src/main.spin2`
-
-```spin2
-' In main.spin2:
-DAT
-  font1   file  "font.bin"          ' Found in src/data/ via -I option
-  shared  file  "shared_data.bin"   ' Found in lib/ directory
-  local   file  "local.bin"         ' Found in src/ (current directory)
-```
-
-### Include Directory Option
-
-Use the `-I` or `--Include` command line option to add search directories:
-
-```bash
-pnut-ts -I include_folder1 -I include_folder2 myfile.spin2
-```
-
-Include directories are searched:
-- After checking the current directory
-- Before checking the library directory
-
----
-
-## Filename Requirements
-
-### Valid Characters
-
-Filenames may contain most printable ASCII characters (0x20 to 0x7E) except:
-
-| Character | Description |
-|-----------|-------------|
-| `/` | Forward slash (path separator) |
-| `:` | Colon |
-| `*` | Asterisk (wildcard) |
-| `?` | Question mark (wildcard) |
-| `"` | Double quote |
-| `<` | Less than |
-| `>` | Greater than |
-| `\|` | Pipe |
-
-### Length Limit
-
-- Maximum filename length: **253 characters**
-- Exceeding this limit produces the error: `Filename too long`
-
-### Case Sensitivity
-
-- Filename matching is **case-insensitive** on all platforms
-- The compiler normalizes filenames to lowercase for comparison
-
----
-
-## Size and Memory Limits
-
-### File Count Limit
-
-- Maximum of **255** data files can be included across all objects in a compilation
-- This limit is shared between DAT file inclusions and OBJ file references
-
-### Size Constraints
-
-The total size of included files is limited by:
-
-1. **Hub Memory** - All included data resides in hub RAM (maximum ~1MB for P2)
-2. **Object Size Limit** - Individual object files are limited to 1MB (`obj_size_limit`)
-3. **COG/LUT Mode** - If the FILE directive appears in COG or LUT address space, stricter limits apply
-
-When limits are exceeded, the compiler reports errors such as:
-- `Hub address exceeds limit`
-- `Cog address exceeds limit`
-
----
-
-## Data Alignment
-
-### Default Alignment
-
-- FILE data is treated as **BYTE-sized** data
-- No automatic alignment is applied to the included data
-- The data starts at the current DAT block position
-
-### Controlling Alignment
-
-Use alignment directives before FILE if specific alignment is needed:
-
-```spin2
-DAT
-            ALIGNL                        ' Align to long boundary
-fontData    file    "p2font16"
-
-            ALIGNW                        ' Align to word boundary
-tableData   file    "lookup.bin"
-```
-
----
-
-## Common Use Cases
-
-### 1. Font Data for Text Display
+Here are a few typical uses. Each one is a complete block, and each needs its data file next to the source when you compile.
 
 ```spin2
 DAT
 font        file    "p2font16"            ' 16-pixel font data
 
-PUB DrawChar(ch, x, y) | pFont
-  pFont := @font + (ch * 16)              ' Calculate character offset
-  ' ... draw font data
+PUB DrawChar(ch) : pGlyph
+  pGlyph := @font + (ch * 16)             ' address of the character's rows
 ```
-
-### 2. Firmware Blobs for Peripherals
-
-```spin2
-DAT
-' VL53L5CX sensor firmware
-VL53L5CX_FIRMWARE     BYTE
-    FILE  "vl53l5cx_mm1_1_fw.dat"         ' 86,016 bytes of firmware
-VL53L5CX_FIRMWARE_END
-
-CON
-  FW_SIZE = @VL53L5CX_FIRMWARE_END - @VL53L5CX_FIRMWARE
-
-PUB LoadFirmware(pI2C)
-  pI2C.writeBlock(@VL53L5CX_FIRMWARE, FW_SIZE)
-```
-
-### 3. Image Data for Graphics
-
-```spin2
-DAT
-image1      file "bird_lut1.bmp"          ' 1-bit LUT image
-image2      file "bird_lut2.bmp"          ' 2-bit LUT image
-image3      file "bird_lut4.bmp"          ' 4-bit LUT image
-image4      file "bird_lut8.bmp"          ' 8-bit LUT image
-image5      file "bird_rgb24.bmp"         ' 24-bit RGB image
-
-PUB ShowImage(imageNum) | pImg
-  case imageNum
-    1: pImg := @image1
-    2: pImg := @image2
-    3: pImg := @image3
-    4: pImg := @image4
-    5: pImg := @image5
-  displayBitmap(pImg)
-```
-
-### 4. Configuration Data
 
 ```spin2
 DAT
 defaultConfig   file    "defaults.bin"
 defaultConfigEnd
 
-PUB LoadDefaults(^BYTE pDest)
+PUB LoadDefaults(pDest)
   BYTEMOVE(pDest, @defaultConfig, @defaultConfigEnd - @defaultConfig)
 ```
 
-### 5. Lookup Tables
-
 ```spin2
 DAT
-sinTable    file    "sine_table.bin"      ' Pre-computed sine values
+sinTable    file    "sine_table.bin"      ' pre-computed sine values, one long each
 
-PUB GetSine(angle) : LONG
-  return LONG[@sinTable][angle & $FF]
+PUB GetSine(angle) : v
+  v := LONG[@sinTable][angle & $FF]
 ```
 
----
+## Where the Compiler Looks for the File
 
-## Interaction with Other Features
+The compiler tries three places, in this order, and stops at the first file it finds:
 
-### ORG and ORGH Directives
+1. **The folder of the top-level file** - the file you named on the command line.
+2. **The library folder** - `./lib`, which is relative to the folder you ran `pnut-ts` from (not to the compiler's own folder, and not to the source file).
+3. **The `-I` folders** - in the order you gave them on the command line.
 
-FILE respects the current addressing mode:
+**NOTE:** *The folder you ran the compiler from is not searched. It only matters through `./lib` and through relative `-I` names.*
 
-```spin2
-DAT
-            ORG     0                     ' COG address space
-            ' ... COG code ...
+A `FILE` inside a child object is searched for the same way: step 1 is still the folder of the top-level file, not the folder the child lives in. This is useful for a library object shared by several applications. The same `FILE "blob.dat"` in the shared object picks up each application's own `blob.dat`, because each application is a different top-level file. The object cache (`-C`) puts the top-level folder in its key and records the contents of every `FILE` blob, so a cached object is not served to an application whose blob differs.
 
-            ORGH                          ' Return to HUB address space
-tableData   file    "table.bin"           ' Placed in HUB RAM
+A relative `-I` name is resolved against the folder you ran `pnut-ts` from, and an `-I` folder that does not exist is dropped without a message. The `OBJ` search for child `.spin2` files follows the same three steps.
+
+Given this layout:
+
+```text
+project/
+  src/
+    main.spin2
+    local.bin
+    data/
+      font.bin
+  lib/
+    shared_data.bin
 ```
 
-### Symbol References
+and this build, run from `project/`:
 
-The label created by FILE is a hub address that can be used with `@`:
-
-```spin2
-DAT
-myFile      file    "data.bin"
-
-PUB GetAddress() : LONG
-  return @myFile                          ' Returns hub address of data
+```bash
+# run from project/: ./lib is project/lib, and -I src/data is project/src/data
+pnut-ts -I src/data src/main.spin2
 ```
 
-### DEBUG Statements
-
-FILE data can be used with DEBUG bitmap displays:
+these lines in `main.spin2` all resolve:
 
 ```spin2
 DAT
-image       file "sprite.bmp"
+  font1   file  "font.bin"          ' found through -I src/data
+  shared  file  "shared_data.bin"   ' found in ./lib
+  local   file  "local.bin"         ' found next to main.spin2
+```
+
+## Filename Rules
+
+- Allowed characters are the printable ASCII range `$20` to `$7E`, except `/ : * ? " < > |`. Because `/` is not allowed, a `FILE` name cannot carry a folder path. Put the folder on the search path instead.
+- The name may be at most **253** characters. A longer name stops with `Filename too long`.
+- Duplicate detection ignores case, so `"Data.bin"` and `"data.bin"` in one object count as the same file. Finding the file on disk does not ignore case. It follows the file system of the machine you compile on, so `FILE "mixed.bin"` does not find `Mixed.bin` on Linux.
+
+## Limits
+
+### Number of Files
+
+One object may name up to **255** different files in its `DAT` blocks. The count is per object, it is separate from the `OBJ` file count, and a file named twice in one object counts once.
+
+PNut stops at the 256th file with `Limit of 32 unique DAT files exceeded` (the message says 32, the limit is 255). PNut-TS does not enforce this limit, so a source that names more than 255 files builds here and fails under PNut. This is listed in the [Porting Guide](../../../Porting.md).
+
+### Size and Space
+
+The data lands in the object image, so the space around it decides how much fits:
+
+| Where the `FILE` sits | Limit | Error |
+|-----------------------|-------|-------|
+| Hub mode (the default in `DAT`, and after `ORGH`) | The `ORGH` limit, which defaults to `$100000` (1 MB, the compiler's object ceiling) | `Hub address exceeds limit (m371)` |
+| Cog or LUT mode (after `ORG`) | The `ORG` limit: `$1F8` longs for a bare `ORG`, `$200` for `ORG` below `$200`, `$400` from `$200` up, or the limit you gave after the comma | `Cog address exceeds limit (m112)` |
+
+The P2 itself has 512 KB of hub RAM, so a file that passes the compiler's 1 MB ceiling can still be too big to run. The compiler does not check the 512 KB figure here.
+
+## How Each Object Gets its Own FILE Data
+
+Each object is compiled against its own list of `FILE` data. The compiler empties the shared `FILE` data table before it compiles each object (`datFileData.clear()` in `compiler.ts`, release 1.55.13). A child object's `FILE` data stays in that child's image. It no longer leaks into the `FILE` data its parent is compiled against.
+
+You can check this with a child that names `c.bin` and a parent that names `p.bin`: the parent's image carries `p.bin` once and the child's bytes once, inside the child's own image.
+
+```spin2
+{ child.spin2 }
+DAT
+cd      file    "c.bin"
+
+PUB get() : r
+  r := @cd
+```
+
+```spin2
+{ parent.spin2 }
+OBJ
+  ch : "child"
+
+DAT
+pd      file    "p.bin"
+
+PUB main()
+  ch.get()
+```
+
+## Files that are Empty, Odd or Unreadable
+
+- **An empty file** is placed as zero bytes. The label still exists and an end label right after it gives a size of 0.
+- **A file whose content begins with the characters `XY$$ZZY`** is placed like any other. Before 1.55.13 the loader used that text as its own failure marker, so such a file was taken as missing and left out of the image with no error. The loader now returns the bytes, or nothing when the read failed, and every byte sequence it returns is file content (`loadFileAsUint8Array` in `src/utils/files.ts`).
+- **A file that is found but cannot be read** (a folder with that name is one case) stops the compile with `Unable to read DAT file [name]`. The line number in that message is not the line of the `FILE` directive.
+- **A file that is not found** stops the compile with `DAT file not found [name] (preload)`, at the `FILE` line.
+
+## Alignment and ORG
+
+`FILE` data is byte data. Nothing is padded before it, so the first byte lands at the current offset in the `DAT` block. If the data will be read as words or longs, align first:
+
+```spin2
+DAT
+            ALIGNL                        ' align to a long boundary
+fontData    file    "p2font16"
+
+            ALIGNW                        ' align to a word boundary
+tableData   file    "lookup.bin"
+```
+
+`FILE` follows the current addressing mode. Under `ORG` the bytes count against the cog limit above. Under `ORGH` they count against the hub limit:
+
+```spin2
+DAT
+            ORG     0                     ' cog address space
+            nop
+
+            ORGH                          ' back to hub space
+tableData   file    "table.bin"           ' placed in hub RAM
+```
+
+## Using FILE Data with DEBUG
+
+A `FILE` label is an ordinary hub address, so you can hand the bytes to a debug window. This sends a 64-byte raw 8 x 8 image to a bitmap window (compile it with `-d`). Debug strings use single quotes:
+
+```spin2
+DAT
+sprite      file    "sprite.bin"          ' 64 bytes, one byte per pixel
 
 PUB ShowSprite()
-  debug(`bitmap a title 'Sprite' lut8)
-  sendBitmapData(@image)
+  debug(`bitmap a title 'Sprite' size 8 8 lut8)
+  debug(`a `UDEC_BYTE_ARRAY(@sprite, 64))
 ```
-
----
 
 ## Error Messages
 
 | Error | Cause |
 |-------|-------|
-| `Invalid filename, use "FilenameInQuotes"` | Missing quotes around filename |
-| `Invalid filename character` | Filename contains forbidden character |
-| `Filename too long` | Filename exceeds 253 characters |
-| `DAT file not found [filename]` | File cannot be located in any search path |
-| `Hub address exceeds limit` | Included data would overflow hub memory |
-| `Cog address exceeds limit` | Included data would overflow COG memory |
-| `Limit of 255 unique objects exceeded` | Too many files included across compilation |
-
----
+| `Invalid filename, use "FilenameInQuotes"` | The name is not in quotes |
+| `Invalid filename character` | The name has a character outside `$20` to `$7E`, or one of `/ : * ? " < > \|` |
+| `Filename too long` | The name is longer than 253 characters |
+| `DAT file not found [name] (preload)` | The file is not in any of the three places |
+| `Unable to read DAT file [name]` | The file was found but could not be read |
+| `Hub address exceeds limit (m371)` | The data does not fit under the hub limit |
+| `Cog address exceeds limit (m112)` | The data does not fit under the cog limit |
 
 ## Comparison with OBJ
 
-| Feature | FILE | OBJ |
-|---------|------|-----|
-| Purpose | Include raw binary data | Include compiled Spin2 objects |
-| Block | DAT only | OBJ block |
-| Content | Any binary file | Compiled .spin2 files |
-| Path search | Current, lib, include dirs | Current, lib, include dirs |
-| Label type | Hub address | Object reference |
-| Max count | 255 (shared with OBJ) | 255 (shared with FILE) |
+| Feature | `FILE` | `OBJ` |
+|---------|--------|-------|
+| Purpose | Include raw bytes | Include another compiled `.spin2` object |
+| Block | `DAT` only | `OBJ` block |
+| Folders searched | Top-level folder, `./lib`, `-I` folders | The same three, in the same order |
+| Label | Hub address of the data | Object reference |
+| Limit on unique files | 255 per object, not enforced by PNut-TS | 255; the 256th stops with `Limit of 32 unique DAT files exceeded` (the message says 32) |
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
 
 ---
 
-## Best Practices
-
-1. **Use Descriptive Labels**: Name FILE labels to indicate the data purpose.
-
-   ```spin2
-   DAT
-   sensorFirmware  file  "sensor_fw.bin"   ' Good: descriptive
-   f1              file  "sensor_fw.bin"   ' Avoid: cryptic
-   ```
-
-2. **Calculate Sizes at Compile Time**: Use end labels to determine file size.
-
-   ```spin2
-   DAT
-   myData      file    "data.bin"
-   myDataEnd
-
-   CON
-     DATA_SIZE = @myDataEnd - @myData
-   ```
-
-3. **Organize External Files**: Keep data files in a dedicated directory and use `-I`.
-
-   ```bash
-   pnut-ts -I data/ main.spin2
-   ```
-
-4. **Document File Requirements**: Comment the expected format and size of included files.
-
-   ```spin2
-   DAT
-   ' Font: 8x16 pixels, 256 characters, 4096 bytes total
-   font8x16    file    "font_8x16.bin"
-   ```
-
-5. **Verify File Existence**: Ensure all required data files are present before distribution.
-
-6. **Consider Alignment**: Add alignment directives if the data will be accessed as WORDs or LONGs.
-
-   ```spin2
-   DAT
-               ALIGNL
-   longTable   file    "long_values.bin"   ' Accessed as LONGs
-   ```
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
 
 ---
 
-## Summary
+## Disclaimer and Legal
 
-| Aspect | Details |
-|--------|---------|
-| Location | DAT block only |
-| Syntax | `[label] FILE "filename"` |
-| Data type | BYTE (raw binary) |
-| Search order | Current dir, lib dir, include dirs |
-| Max filename | 253 characters |
-| Max file count | 255 (shared with OBJ files) |
-| Invalid chars | `/:*?"<>\|` |
-| Case sensitivity | Case-insensitive |
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
 
 ---
 
-*This document describes FILE directive usage in Spin2/PASM2 as implemented in the PNut-TS compiler.*
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

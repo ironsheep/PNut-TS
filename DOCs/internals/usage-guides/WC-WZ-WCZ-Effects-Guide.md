@@ -1,779 +1,549 @@
-# WC, WZ, and WCZ Effects Guide for PASM2
+# PNut-TS - WC, WZ and WCZ Effects Guide
+A joint project between Chip Gracey and Stephen M Moraco.
 
-This document provides a comprehensive explanation of the WC, WZ, and WCZ instruction effects in PASM2, including what they mean, why all three exist, how they are encoded, and practical usage patterns.
+![Project Maintenance][maintenance-shield]
 
----
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn what the `WC`, `WZ` and `WCZ` effects on a PASM2 instruction do, how the compiler encodes them, which instructions accept which effects, and what the extended effects (`ANDC`, `ORZ` and friends) add. The encoding and the accept lists come from the compiler (`src/classes/spinResolver.ts`, `src/classes/parseUtils.ts`) and were checked by compiling. What each instruction puts in C and Z is hardware behavior that the compiler does not model, so those tables come from the P2 Knowledge Base entry for each instruction (the Parallax documents differ from it in places, and the entries note where).
 
 ## Table of Contents
 
-1. [Overview: What Are C and Z?](#1-overview-what-are-c-and-z)
-2. [The Effect Modifiers](#2-the-effect-modifiers)
-3. [Encoding Details](#3-encoding-details)
-4. [Why Three Separate Effects?](#4-why-three-separate-effects)
-5. [What Sets C and Z](#5-what-sets-c-and-z)
-6. [Using C and Z in Conditional Execution](#6-using-c-and-z-in-conditional-execution)
-7. [Instruction Support for Effects](#7-instruction-support-for-effects)
-8. [Extended Effects (ANDC, ANDZ, etc.)](#8-extended-effects-andc-andz-etc)
-9. [Practical Examples](#9-practical-examples)
-10. [Common Patterns](#10-common-patterns)
-11. [Best Practices](#11-best-practices)
+On this Page:
 
----
+- [Quick Reference](#quick-reference) - which effects each group of instructions accepts
+- [C and Z, and How They Persist](#c-and-z-and-how-they-persist) - the two flags
+- [The Effect Modifiers](#the-effect-modifiers) - `WC`, `WZ`, `WCZ` and the `WC WZ` mistake
+- [Encoding](#encoding) - where the bits go
+- [Why There Are Three Effects](#why-there-are-three-effects) - independent flag control
+- [What Sets C and Z](#what-sets-c-and-z) - per instruction
+- [Conditional Execution](#conditional-execution) - the `IF_` conditions and their aliases
+- [Which Instructions Accept Which Effects](#which-instructions-accept-which-effects) - the full split
+- [Extended Effects](#extended-effects) - `ANDC`, `ANDZ`, `ORC`, `ORZ`, `XORC`, `XORZ`
+- [Examples](#examples) - worked fragments
+- [Common Patterns](#common-patterns) - test and branch, count and loop, locks
+- [Best Practices](#best-practices)
+- [How to Contribute](#how-to-contribute)
 
-## Quick Reference: Effect Support by Instruction Category
+Additional pages:
 
-| Category | Allowed Effects | Instructions |
-|----------|----------------|--------------|
-| **Most ALU ops** | WC, WZ, WCZ | ADD, SUB, CMP, AND, OR, XOR, MOV, SHL, SHR, etc. |
-| **WCZ-only (40)** | WCZ only | BIT*, DIR*, DRV*, FLT*, OUT* |
-| **WC-only (9)** | WC only | COGID, COGINIT, GETCT, LOCKNEW, LOCKREL, LOCKTRY, MODC, RDPIN, RQPIN |
-| **WZ-only (5)** | WZ only | MODZ, MUL, MULS, SCA, SCAS |
-| **Extended (4)** | WC, WZ, ANDC, ANDZ, ORC, ORZ, XORC, XORZ (no WCZ) | TESTP, TESTPN, TESTB, TESTBN |
+- [PASM2 Authoring Guide](PASM2-Authoring-Guide.md) - general PASM2 guidance
+- [REP Instruction Usage Guide](REP-Instruction-Usage-Guide.md) - `REP` takes no effects
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
-**Important**: You cannot write `WC WZ` as separate tokens. Use `WCZ` to update both flags.
+The PASM2 fragments below show only the instructions in question. They assemble inside a `DAT` block after an `ORG`, with the registers and labels they name declared elsewhere in that block.
 
----
+## Quick Reference
 
-## 1. Overview: What Are C and Z?
+| Group | Effects accepted | Instructions |
+|-------|------------------|--------------|
+| Most ALU, read and wait instructions (105) | `WC`, `WZ`, `WCZ` | `ADD`, `SUB`, `CMP`, `AND`, `OR`, `XOR`, `MOV`, `SHL`, `SHR`, `RDLONG`, `WAITX` and more |
+| Pin and bit operations (40) | `WCZ` only | `BIT*`, `DIR*`, `DRV*`, `FLT*`, `OUT*` |
+| Carry-only (9) | `WC` only | `COGID`, `COGINIT`, `GETCT`, `LOCKNEW`, `LOCKREL`, `LOCKTRY`, `MODC`, `RDPIN`, `RQPIN` |
+| Zero-only (5) | `WZ` only | `MODZ`, `MUL`, `MULS`, `SCA`, `SCAS` |
+| Extended (4) | one of `WC`, `WZ`, `ANDC`, `ANDZ`, `ORC`, `ORZ`, `XORC`, `XORZ`, required, no `WCZ` | `TESTP`, `TESTPN`, `TESTB`, `TESTBN` |
+| Register-form branches (5) | `WC`, `WZ`, `WCZ`, but only in the register form | `JMP`, `CALL`, `CALLA`, `CALLB`, `CALLD` |
+| Everything else | none | `DJNZ`, `NOP`, `REP`, `WRLONG`, `SETQ` and the rest |
 
-The Propeller 2 has two status flags that can be modified by instructions and used for conditional execution:
+**NOTE:** *`GETBRK` and `GETRND` are in the first row but take their effect differently: `GETBRK` must have one, and `GETRND` can be written with no register, just an effect.*
 
-### The C Flag (Carry)
+You cannot write `WC WZ` as two tokens. Use `WCZ` to update both flags.
 
-The **C flag** (Carry) is a single-bit status flag that typically indicates:
-- **Arithmetic overflow/underflow**: Set when an addition overflows or subtraction underflows
-- **Bit shifted out**: Set to the bit that was shifted out during shift/rotate operations
-- **Comparison result**: Set based on unsigned comparison (below/above)
-- **Pin state**: Set to reflect a pin's input state
-- **MSB/LSB**: Set to the most or least significant bit of a result
+## C and Z, and How They Persist
 
-### The Z Flag (Zero)
-
-The **Z flag** (Zero) is a single-bit status flag that typically indicates:
-- **Zero result**: Set when an operation produces a zero result
-- **Equality**: Set when two values are equal
-- **All bits clear**: Set when all tested bits are zero
-- **Pin state**: Can reflect a pin's state (with certain instructions)
-
-### Flag Persistence
-
-**Critical concept**: The C and Z flags **retain their values** between instructions. They only change when an instruction explicitly modifies them using WC, WZ, or WCZ. This persistence is what makes conditional execution possible.
+The P2 has two status flags, **C** (carry) and **Z** (zero). Instructions use C for things like a carry out, a shifted-out bit, a comparison result or a pin state, and Z for a zero result, equality or a pin state. The flags **keep their values** from one instruction to the next. An instruction changes them only when you give it an effect, and every later instruction, conditional or not, sees what the last effect left:
 
 ```spin2
         ADD     x, y    WC          ' C is updated, Z unchanged
-        SUB     a, b                ' Neither C nor Z changed
-        MOV     temp, x WZ          ' Z is updated, C still from ADD above
-        if_c    JMP     #somewhere  ' Uses C flag from ADD (not SUB or MOV)
+        SUB     a, b                ' neither flag changed
+        MOV     temp, x WZ          ' Z is updated, C still from the ADD
+  if_c  JMP     #somewhere          ' uses the C from the ADD
 ```
 
----
+An instruction never updates a flag on its own. If you test a flag, the instruction that produces it needs the effect.
 
-## 2. The Effect Modifiers
+## The Effect Modifiers
 
-### WC - Write Carry
-
-**WC** tells the instruction to update the C flag based on the instruction's result.
-
-```spin2
-        ADD     x, #100     WC      ' Update C flag (set if overflow)
-        SHL     value, #1   WC      ' Update C flag (set to bit shifted out)
-        CMP     a, b        WC      ' Update C flag (set if a < b unsigned)
-```
-
-### WZ - Write Zero
-
-**WZ** tells the instruction to update the Z flag based on the instruction's result.
-
-```spin2
-        ADD     x, #100     WZ      ' Update Z flag (set if result is 0)
-        MOV     value, x    WZ      ' Update Z flag (set if value is 0)
-        AND     a, b        WZ      ' Update Z flag (set if result is 0)
-```
-
-### WCZ - Write Carry and Zero
-
-**WCZ** tells the instruction to update **both** C and Z flags based on the instruction's result.
-
-```spin2
-        ADD     x, #100     WCZ     ' Update both C and Z flags
-        SUB     a, b        WCZ     ' Update both C and Z flags
-```
-
-### WCZ = WC + WZ (But You Cannot Write Both Separately)
-
-**WCZ is exactly equivalent to specifying both WC and WZ together.** It's a convenience shorthand:
-
-| Effect | C Updated? | Z Updated? | Binary Encoding |
-|--------|------------|------------|-----------------|
+| Effect | C updated | Z updated | Bits [20:19] |
+|--------|-----------|-----------|--------------|
 | (none) | No | No | `00` |
-| WZ | No | **Yes** | `01` |
-| WC | **Yes** | No | `10` |
-| WCZ | **Yes** | **Yes** | `11` |
+| `WZ` | No | Yes | `01` |
+| `WC` | Yes | No | `10` |
+| `WCZ` | Yes | Yes | `11` |
 
-**Important**: You cannot write `WC WZ` as separate tokens on the same instruction. The parser treats effects as single tokens. If you need both flags updated, you **must** use `WCZ`:
+`WC` updates C from the result of the instruction, `WZ` updates Z, and `WCZ` updates both:
 
 ```spin2
-        ADD     x, y    WC WZ   ' ERROR - invalid syntax!
-        ADD     x, y    WCZ     ' Correct - updates both flags
+        ADD     x, #100     WC      ' C = carry out
+        MOV     value, x    WZ      ' Z = 1 if value is now 0
+        SUB     a, b        WCZ     ' both flags
 ```
 
----
+Each effect is a single token. **Yes, you need `WCZ` when you want both**: the assembler stops at `ADD x, y WC WZ` and at `ADD x, y WC, WZ` with `Expected end of line (m281)`:
 
-## 3. Encoding Details
-
-### Instruction Format
-
-Effects are encoded in bits [20:19] of the 32-bit instruction word:
-
-```
-Bit 20 = WC (Write Carry)
-Bit 19 = WZ (Write Zero)
-
-[20:19] = 00  →  No effect (flags unchanged)
-[20:19] = 01  →  WZ only
-[20:19] = 10  →  WC only
-[20:19] = 11  →  WCZ (both)
+```spin2
+        ADD     x, y    WCZ     ' correct: updates both flags
 ```
 
-### Compiler Implementation
+## Encoding
 
-From the PNut-TS compiler (`parseUtils.ts`):
+Effects live in bits [20:19] of the instruction word. The compiler gives each effect symbol a value and ORs it in, shifted left by 19 (`parseUtils.ts` and `spinResolver.ts`):
 
-```typescript
-// Effect encoding values
-WC  = 0b0010  // Bit 1 set → WC
-WZ  = 0b0001  // Bit 0 set → WZ
-WCZ = 0b0011  // Bits 0 and 1 set → WC + WZ
-```
+```text
+WC  = 0b0010   bit 20
+WZ  = 0b0001   bit 19
+WCZ = 0b0011   both
 
-When the compiler processes an effect, it ORs the effect value shifted left by 19 bits into the instruction:
-
-```typescript
-// From spinResolver.ts
 this.instructionImage |= attemptedEffects << 19;
 ```
 
----
+For each instruction the compiler's table carries a 2-bit permission: bit 1 allows `WC`, bit 0 allows `WZ`. Before it ORs an effect in, it checks the permission with this test (`spinResolver.ts`):
 
-## 4. Why Three Separate Effects?
-
-### Independent Flag Control
-
-Having separate WC and WZ effects provides **fine-grained control** over which flags are modified. This is essential for several reasons:
-
-#### 1. Flag Preservation Across Operations
-
-You may need to preserve one flag while updating another:
-
-```spin2
-        CMP     a, b        WC      ' Set C based on comparison
-        ' ... other code that must not change C ...
-        MOV     temp, x     WZ      ' Set Z based on value, preserve C
-        if_c_and_z  JMP #special    ' Use BOTH flags together
-```
-
-#### 2. Separate Condition Testing
-
-Different flags often represent different conditions:
-
-```spin2
-        SUB     count, #1   WCZ     ' Update both flags
-        if_z    JMP #done           ' If count reached zero
-        if_c    JMP #underflow      ' If count went negative (unsigned)
-```
-
-#### 3. Efficiency - Only Update What You Need
-
-Updating flags has no performance cost, but choosing which flags to update makes your code's intent clearer:
-
-```spin2
-        ' We only care about zero/non-zero
-        MOV     value, x    WZ
-        if_z    JMP #is_zero
-
-        ' We only care about carry (overflow)
-        ADD     sum, delta  WC
-        if_c    JMP #overflow
-```
-
-#### 4. Complex Conditional Logic
-
-The P2 supports 16 different conditions based on C and Z combinations. Having independent control lets you build complex conditions:
-
-```spin2
-        CMP     x, #10      WC      ' C=1 if x < 10 (unsigned)
-        CMP     y, #20      WZ      ' Z=1 if y == 20
-        if_c_and_z  ...             ' Execute if x<10 AND y==20
-```
-
----
-
-## 5. What Sets C and Z
-
-Different instructions set C and Z to different values. Here's a comprehensive reference:
-
-### Arithmetic Instructions
-
-| Instruction | C Flag | Z Flag |
-|-------------|--------|--------|
-| `ADD D,S` | Unsigned overflow (carry out) | Result is zero |
-| `ADDX D,S` | Unsigned overflow with carry | Result is zero |
-| `ADDS D,S` | Signed overflow | Result is zero |
-| `ADDSX D,S` | Signed overflow with carry | Result is zero |
-| `SUB D,S` | Unsigned underflow (borrow) | Result is zero |
-| `SUBX D,S` | Unsigned underflow with borrow | Result is zero |
-| `SUBS D,S` | Signed overflow | Result is zero |
-| `SUBSX D,S` | Signed overflow with borrow | Result is zero |
-
-### Comparison Instructions
-
-| Instruction | C Flag | Z Flag |
-|-------------|--------|--------|
-| `CMP D,S` | D < S (unsigned) | D == S |
-| `CMPS D,S` | D < S (signed) | D == S |
-| `CMPX D,S` | D < S (unsigned, extended) | D == S (extended) |
-| `CMPSX D,S` | D < S (signed, extended) | D == S (extended) |
-| `CMPR D,S` | D < S (reversed) | D == S |
-| `TEST D,S` | Parity of (D AND S) | (D AND S) == 0 |
-
-### Logical Instructions
-
-| Instruction | C Flag | Z Flag |
-|-------------|--------|--------|
-| `AND D,S` | Parity of result | Result is zero |
-| `OR D,S` | Parity of result | Result is zero |
-| `XOR D,S` | Parity of result | Result is zero |
-| `NOT D` | Parity of result | Result is zero |
-
-### Shift/Rotate Instructions
-
-| Instruction | C Flag | Z Flag |
-|-------------|--------|--------|
-| `SHL D,S` | Last bit shifted out (MSB→) | Result is zero |
-| `SHR D,S` | Last bit shifted out (→LSB) | Result is zero |
-| `SAR D,S` | Last bit shifted out | Result is zero |
-| `ROL D,S` | Last bit rotated out | Result is zero |
-| `ROR D,S` | Last bit rotated out | Result is zero |
-| `RCL D,S` | MSB before rotation | Result is zero |
-| `RCR D,S` | LSB before rotation | Result is zero |
-
-### Move Instructions
-
-| Instruction | C Flag | Z Flag |
-|-------------|--------|--------|
-| `MOV D,S` | S[31] (MSB of source) | S == 0 |
-| `ABS D,S` | S was negative | Result is zero |
-| `NEG D,S` | S was non-zero | Result is zero |
-
-### Pin Instructions
-
-| Instruction | C Flag | Z Flag |
-|-------------|--------|--------|
-| `TESTP #pin` | Pin input state | (varies by mode) |
-| `TESTPN #pin` | Inverted pin input | (varies by mode) |
-
-### Special Instructions
-
-| Instruction | C Flag | Z Flag |
-|-------------|--------|--------|
-| `GETCT D` | CT[32] (bit 32 of counter) | - |
-| `GETRND D` | Random bit | Random result is zero |
-| `LOCKTRY #n` | Lock was acquired | - |
-| `LOCKREL #n` | Lock was already free | - |
-
----
-
-## 6. Using C and Z in Conditional Execution
-
-### Condition Codes
-
-Every PASM2 instruction can be conditionally executed based on C and Z flags:
-
-| Condition | C | Z | Meaning | Aliases |
-|-----------|---|---|---------|---------|
-| `IF_ALWAYS` | X | X | Always execute | (default) |
-| `IF_C` | 1 | X | Carry set | IF_B, IF_LT |
-| `IF_NC` | 0 | X | Carry clear | IF_AE, IF_GE |
-| `IF_Z` | X | 1 | Zero set | IF_E |
-| `IF_NZ` | X | 0 | Zero clear | IF_NE |
-| `IF_C_AND_Z` | 1 | 1 | Both set | IF_SAME |
-| `IF_C_AND_NZ` | 1 | 0 | C set, Z clear | |
-| `IF_NC_AND_Z` | 0 | 1 | C clear, Z set | |
-| `IF_NC_AND_NZ` | 0 | 0 | Both clear | IF_GT, IF_A |
-| `IF_C_OR_Z` | 1+ | 1+ | Either set | |
-| `IF_C_OR_NZ` | 1 | 0+ | C or not Z | |
-| `IF_NC_OR_Z` | 0+ | 1 | Not C or Z | IF_LE, IF_BE |
-| `IF_NC_OR_NZ` | 0+ | 0+ | Either clear | |
-| `IF_C_EQ_Z` | = | = | C equals Z | |
-| `IF_C_NE_Z` | ≠ | ≠ | C differs from Z | IF_DIFF |
-
-### Example: Conditional Execution
-
-```spin2
-        CMP     value, #100     WCZ     ' Compare value to 100
-        if_z    MOV     result, #0      ' If equal: result = 0
-        if_c    MOV     result, #-1     ' If below: result = -1
-        if_nc_and_nz  MOV result, #1    ' If above: result = 1
-```
-
----
-
-## 7. Instruction Support for Effects
-
-### Why WC, WZ, and WCZ Are Defined Separately in Instructions
-
-You might wonder: **Why do instruction definitions specify allowed effects as WC, WZ, and WCZ separately? Why not just define WC and WZ permissions, with WCZ being automatically allowed when both are?**
-
-The answer lies in the **hardware encoding** and what the flags actually mean for each instruction:
-
-#### The Effect Permission Field
-
-Each instruction definition includes a 2-bit **allowedEffects** field:
-
-```
-Bit 1 = WC permission (can write to C flag)
-Bit 0 = WZ permission (can write to Z flag)
-
-0b00 = Neither WC nor WZ allowed
-0b01 = Only WZ allowed (C has no meaningful result)
-0b10 = Only WC allowed (Z has no meaningful result)
-0b11 = WC, WZ, and WCZ all allowed
-```
-
-#### Why Some Instructions Only Support WC or WZ
-
-Some instructions only produce meaningful results for **one flag**:
-
-| Scenario | Example | Why |
-|----------|---------|-----|
-| Only C meaningful | `LOCKTRY`, `COGID` | C=1 means lock acquired or cog is on; Z has no defined meaning |
-| Only Z meaningful | `MUL`, `MULS` | Z=1 if either operand was zero; no carry concept |
-| Neither meaningful | `NOP` | No result that relates to C or Z |
-| Both meaningful | `ADD`, `CMP` | C=overflow/compare, Z=zero result |
-
-#### WCZ Is NOT Just "WC + WZ"
-
-While the **encoding** of WCZ (0b11) equals WC (0b10) + WZ (0b01), the **permission** to use WCZ requires that **both** individual effects are meaningful for the instruction.
-
-The compiler validates this with:
-
-```typescript
-// From spinResolver.ts
+```text
 if ((attemptedEffects & allowedEffects) == 0 ||
     (attemptedEffects == 0b11 && allowedEffects != 0b11)) {
   throw new Error('This effect is not allowed for this instruction');
 }
 ```
 
-This means:
-- If you try `WCZ` but the instruction only allows `WZ`, you get an error
-- Even though `WCZ` includes the `WZ` bit, you can't use it unless `WC` is also allowed
+## Why There Are Three Effects
 
-#### Practical Example
+`WC` and `WZ` are separate so that you can update one flag and keep the other. A `WCZ` is allowed only on an instruction that allows both, because an instruction whose second flag means nothing has no result to write there.
 
-Consider a hypothetical instruction that only produces a meaningful carry:
+Keep one flag while updating the other:
 
 ```spin2
-        SOMEOP  D, S    WC      ' OK - C has meaning
-        SOMEOP  D, S    WZ      ' ERROR - Z has no meaning for this instruction
-        SOMEOP  D, S    WCZ     ' ERROR - WCZ requires both to be meaningful
+        CMP     a, b        WC      ' C = a < b
+        MOV     temp, x     WZ      ' Z = temp is zero, C kept
+  if_c_and_z  JMP #special          ' uses both
 ```
 
-This design ensures you don't accidentally request a flag update that would give you undefined/garbage values.
-
-### Not All Instructions Support All Effects
-
-Instructions have different effect permissions encoded in their definition:
-
-| Permission | Binary | Meaning |
-|------------|--------|---------|
-| None | `00` | No effects allowed |
-| WZ only | `01` | Only WZ allowed |
-| WC only | `10` | Only WC allowed |
-| WC/WZ/WCZ | `11` | All effects allowed |
-
-### Instructions with Full Effect Support (WC/WZ/WCZ)
-
-Most ALU instructions support all effects:
-- `ADD`, `SUB`, `AND`, `OR`, `XOR`, `MOV`, `NOT`
-- `CMP`, `CMPS`, `TEST`
-- `SHL`, `SHR`, `SAR`, `ROL`, `ROR`
-- `ABS`, `NEG`, `SIGNX`, `ZEROX`
-- And many more...
-
-### Instructions with Restricted Effects
-
-Some instructions only support specific effects. The PNut-TS compiler implementation reveals several distinct categories:
-
-#### WCZ-Only Instructions (40 instructions)
-
-These instructions **only accept WCZ** - not WC or WZ individually. This is because for these pin/bit operations, both C and Z are set to the **same value** (the original state of the bit/pin before modification), so it doesn't make sense to update just one flag.
-
-| Category | Instructions (8 each) |
-|----------|----------------------|
-| BIT* | BITL, BITH, BITC, BITNC, BITZ, BITNZ, BITRND, BITNOT |
-| DIR* | DIRL, DIRH, DIRC, DIRNC, DIRZ, DIRNZ, DIRRND, DIRNOT |
-| DRV* | DRVL, DRVH, DRVC, DRVNC, DRVZ, DRVNZ, DRVRND, DRVNOT |
-| FLT* | FLTL, FLTH, FLTC, FLTNC, FLTZ, FLTNZ, FLTRND, FLTNOT |
-| OUT* | OUTL, OUTH, OUTC, OUTNC, OUTZ, OUTNZ, OUTRND, OUTNOT |
+Test two different conditions on one result:
 
 ```spin2
-        DRVH    #pin        WCZ     ' Valid - C and Z both set to original OUT state
-        DRVH    #pin        WC      ' ERROR: This effect is not allowed for this instruction
-        DRVH    #pin        WZ      ' ERROR: This effect is not allowed for this instruction
-        DRVH    #pin                ' Valid - no effect, flags unchanged
+        SUB     count, #1   WCZ
+  if_z  JMP     #done               ' count reached zero
+  if_c  JMP     #underflow          ' count was zero before the subtract
 ```
 
-The compiler uses a special `tryWCZ()` function that specifically checks for WCZ (value 0b11). If you use WC or WZ alone, the standard effect validation rejects it.
-
-#### WC Only Instructions (9 instructions)
-
-These have `allowedEffects = 0b10` and only support WC:
-
-| Instruction | C Flag Meaning |
-|-------------|----------------|
-| COGID | 1 if cog is on |
-| COGINIT | 1 if no free cog |
-| GETCT | CT[32] (bit 32 of counter) |
-| LOCKNEW | 1 if no LOCK available |
-| LOCKREL | 1 if lock was already free |
-| LOCKTRY | 1 if got LOCK |
-| MODC | cccc[{C,Z}] |
-| RDPIN | modal result |
-| RQPIN | modal result |
+Combine two comparisons into one condition:
 
 ```spin2
-        COGID   result      WC      ' Valid - C = 1 if cog is on
-        COGID   result      WZ      ' ERROR: This effect is not allowed
-        COGID   result      WCZ     ' ERROR: This effect is not allowed
+        CMP     x, #10      WC      ' C = x < 10
+        CMP     y, #20      WZ      ' Z = y == 20
+  if_c_and_z  JMP #both             ' x < 10 and y == 20
 ```
 
-#### WZ Only Instructions (5 instructions)
+An effect adds no clock cycles.
 
-These have `allowedEffects = 0b01` and only support WZ:
+## What Sets C and Z
 
-| Instruction | Z Flag Meaning |
-|-------------|----------------|
-| MODZ | zzzz[{C,Z}] |
-| MUL | (S == 0) \| (D == 0) |
-| MULS | (S == 0) \| (D == 0) |
-| SCA | result == 0 |
-| SCAS | result == 0 |
+These are the flag results for the instructions people reach for most. All of them are `Dest, {#}Src` with `WC`, `WZ` or `WCZ` unless noted.
+
+### Arithmetic
+
+| Instruction | C | Z |
+|-------------|---|---|
+| `ADD` | unsigned carry out | result is zero |
+| `ADDX` | unsigned carry of D + S + C | previous Z and result is zero |
+| `ADDS` | sign of the true sum (1 if negative, correct even when the sum overflows). It is not a plain overflow flag | result is zero |
+| `ADDSX` | sign of the true sum D + S + C | previous Z and result is zero |
+| `SUB` | unsigned borrow | result is zero |
+| `SUBX` | unsigned borrow of D - (S + C) | previous Z and result is zero |
+| `SUBS` | sign of the true difference | result is zero |
+
+### Comparison
+
+| Instruction | C | Z |
+|-------------|---|---|
+| `CMP` | D < S, unsigned | D == S |
+| `CMPS` | D < S, signed | D == S |
+| `CMPX` | D < S + C, unsigned | previous Z and D == S + C |
+| `CMPSX` | D < S + C, signed | previous Z and D == S + C |
+| `CMPR` | S < D, unsigned (CMP with the operands swapped) | D == S |
+| `TEST D,S` | odd parity of D AND S | D AND S is zero |
+
+### Logic, Shift and Rotate
+
+| Instruction | C | Z |
+|-------------|---|---|
+| `AND`, `OR`, `XOR` | odd parity of the result | result is zero |
+| `NOT` | inverse of S[31] | result is zero |
+| `SHL`, `ROL` | last bit shifted out, or D[31] when the count is 0 | result is zero |
+| `SHR`, `SAR`, `ROR`, `RCR` | last bit shifted out, or D[0] when the count is 0 | result is zero |
+| `RCL` | last bit shifted out, or D[31] when the count is 0 | result is zero |
+
+### Move and Convert
+
+| Instruction | C | Z |
+|-------------|---|---|
+| `MOV` | S[31] | result is zero |
+| `ABS` | S[31] (the sign before the absolute value) | result is zero |
+| `NEG` | sign of the result (1 if negative) | result is zero |
+| `ENCOD` | source is not zero | result is zero |
+| `GETRND` | RND[31] | RND[30] |
+
+`ENCOD` with `WZ` sets Z when the **result** is 0, and the result is 0 both for an input of 0 and for an input of 1. To tell those apart, use `WC`: C is 0 only when the input was 0.
+
+### Pins, Time and Hub
+
+| Instruction | C | Z |
+|-------------|---|---|
+| `TESTP #pin` | with `WC`: the pin's input state | with `WZ`: the pin's input state |
+| `TESTPN #pin` | the inverse of the pin state, same rules | the same |
+| `TESTB D,#n` | with `WC`: bit n of D | with `WZ`: bit n of D |
+| `DRVH`, `DRVL`, `OUTH`, `DIRH`... with `WCZ` | the original state of the bit that was changed | the same value as C |
+| `GETCT` | not written. `WC` makes D receive the upper 32 bits of the counter instead of the lower | not used |
+| `COGID #n` | with `WC`: 1 if cog n is running | not used |
+| `COGINIT` | with `WC`: 1 if no cog was available, 0 if one started | not used |
+| `LOCKNEW` | with `WC`: 1 if no lock was available | not used |
+| `LOCKTRY #n` | with `WC`: 1 if you got the lock | not used |
+| `LOCKREL #n` | with `WC`: 1 if the lock is currently taken | not used |
+
+## Conditional Execution
+
+Every PASM2 instruction can carry a condition. These are the 16 combinations of C and Z, with the names the compiler accepts (`parseUtils.ts`):
+
+| Condition | True when | Aliases |
+|-----------|-----------|---------|
+| `IF_ALWAYS` | always (the default) | |
+| `IF_C` | C = 1 | `IF_B`, `IF_LT` |
+| `IF_NC` | C = 0 | `IF_AE`, `IF_GE` |
+| `IF_Z` | Z = 1 | `IF_E` |
+| `IF_NZ` | Z = 0 | `IF_NE` |
+| `IF_C_AND_Z` | C = 1 and Z = 1 | |
+| `IF_C_AND_NZ` | C = 1 and Z = 0 | |
+| `IF_NC_AND_Z` | C = 0 and Z = 1 | |
+| `IF_NC_AND_NZ` | C = 0 and Z = 0 | `IF_GT`, `IF_A` |
+| `IF_C_OR_Z` | C = 1 or Z = 1 | `IF_LE`, `IF_BE` |
+| `IF_C_OR_NZ` | C = 1 or Z = 0 | |
+| `IF_NC_OR_Z` | C = 0 or Z = 1 | |
+| `IF_NC_OR_NZ` | C = 0 or Z = 0 | |
+| `IF_C_EQ_Z` | C equals Z | `IF_SAME` |
+| `IF_C_NE_Z` | C differs from Z | `IF_DIFF` |
+
+Each name also has an order-swapped form (`IF_NZ_AND_C` for `IF_C_AND_NZ`), and the four-bit forms `IF_00`, `IF_01`, `IF_10`, `IF_11` and `IF_X0`, `IF_X1`, `IF_0X`, `IF_1X` name the C and Z values directly. `NOP` cannot carry a condition.
+
+A comparison followed by three conditions:
 
 ```spin2
-        MUL     a, b        WZ      ' Valid - Z = 1 if either operand was 0
-        MUL     a, b        WC      ' ERROR: This effect is not allowed
-        MUL     a, b        WCZ     ' ERROR: This effect is not allowed
+        CMP     value, #100     WCZ     ' compare value to 100
+  if_z  MOV     result, #0              ' equal
+  if_c  NEG     result, #1              ' below: result = -1
+  if_nc_and_nz  MOV result, #1          ' above
 ```
 
-#### Extended Effects Only - TEST* Instructions (4 instructions)
+## Which Instructions Accept Which Effects
 
-These use `getCorZ()` which supports WC, WZ, and extended effects, but **explicitly rejects WCZ**:
+The compiler's table splits the instruction set this way (counted from `parseUtils.ts`):
 
-- TESTP, TESTPN, TESTB, TESTBN
+| Permission | Count | What it means |
+|------------|-------|---------------|
+| `WC`, `WZ` and `WCZ` | 105 | the common case |
+| `WC` only | 9 | Z has no meaning for the instruction |
+| `WZ` only | 5 | C has no meaning |
+| `WCZ` only, via a special check | 40 | the pin and bit operations, whose permission field is `00` |
+| Extended effects, no `WCZ` | 4 | `TESTP`, `TESTPN`, `TESTB`, `TESTBN` |
+| None | the rest | an effect is an error |
 
-Supported effects: WC, WZ, ANDC, ANDZ, ORC, ORZ, XORC, XORZ
+### WCZ Only: the Pin and Bit Operations
+
+`BITL BITH BITC BITNC BITZ BITNZ BITRND BITNOT`, and the same eight endings on `DIR`, `DRV`, `FLT` and `OUT` (40 instructions). For these, C and Z both take the same value, the original state of the bit or pin the instruction changes, so one flag alone has no use. The compiler checks for an upcoming `WCZ` (`tryWCZ()`) and accepts only that. `WC` and `WZ` fall to the general check and are refused:
 
 ```spin2
-        TESTP   #pin        WC      ' Valid
-        TESTP   #pin        WZ      ' Valid
-        TESTP   #pin        ANDC    ' Valid - C = C AND pin_state
-        TESTP   #pin        WCZ     ' ERROR: Expected WC, WZ, ANDC, ANDZ, ORC, ORZ, XORC, or XORZ
+        DRVH    #pin        WCZ     ' valid: C and Z = the original OUT bit
+        DRVH    #pin                ' valid: no effect
+        ' DRVH  #pin        WC      ' error: This effect is not allowed for this instruction
+        ' DRVH  #pin        WZ      ' same error
 ```
 
-#### Branch Instructions (5 instructions - register mode only)
+### WC Only
 
-CALL, CALLA, CALLB, CALLD, JMP support all effects only when using register mode:
+| Instruction | C with `WC` |
+|-------------|-------------|
+| `COGID` | 1 if the cog is running |
+| `COGINIT` | 1 if no cog was available |
+| `GETCT` | not written (see the table above) |
+| `LOCKNEW` | 1 if no lock was available |
+| `LOCKREL` | 1 if the lock is currently taken |
+| `LOCKTRY` | 1 if you got the lock |
+| `MODC` | `cccc[{C,Z}]`, the modifier applied to the old flags |
+| `RDPIN`, `RQPIN` | the smart pin's modal result |
 
 ```spin2
-        CALL    #address            ' Immediate mode - no effects supported
-        CALL    reg         WCZ     ' Register mode - WC, WZ, WCZ all valid
-        JMP     #label              ' Immediate mode - no effects
-        JMP     reg         WC      ' Register mode - effects supported
+        COGID   result      WC      ' valid: C = 1 if the cog is running
+        ' COGID result      WZ      ' error: This effect is not allowed for this instruction
+        ' COGID result      WCZ     ' same error
 ```
 
-### Effect Validation
+### WZ Only
 
-The compiler checks effect permissions and produces an error if invalid:
-
-```
-"This effect is not allowed for this instruction"
-```
-
----
-
-## 8. Extended Effects (ANDC, ANDZ, etc.)
-
-Beyond the basic WC/WZ/WCZ, certain instructions support **extended effects** that combine logic operations with flag updates:
-
-### Extended Effect Table
-
-| Effect | Encoding | Operation |
-|--------|----------|-----------|
-| ANDC | `0110` | C = C AND instruction_result_C |
-| ANDZ | `0101` | Z = Z AND instruction_result_Z |
-| ORC | `1010` | C = C OR instruction_result_C |
-| ORZ | `1001` | Z = Z OR instruction_result_Z |
-| XORC | `1110` | C = C XOR instruction_result_C |
-| XORZ | `1101` | Z = Z XOR instruction_result_Z |
-
-### Encoding Structure
-
-Extended effects use a 4-bit encoding:
-```
-Bits [1:0] = Which flag (01=Z, 10=C)
-Bits [3:2] = Logic operation (00=direct, 01=AND, 10=OR, 11=XOR)
-```
-
-### Usage with TESTP/TESTPN
-
-The most common use is with pin test instructions:
+| Instruction | Z with `WZ` |
+|-------------|-------------|
+| `MODZ` | `zzzz[{C,Z}]` |
+| `MUL`, `MULS` | S or D was 0 |
+| `SCA`, `SCAS` | result is 0 |
 
 ```spin2
-        ' Test multiple pins and AND the results
-        TESTP   #pin0       WC      ' C = pin0 state
-        TESTP   #pin1       ANDC    ' C = C AND pin1 state
-        TESTP   #pin2       ANDC    ' C = C AND pin2 state
-        if_c    JMP #all_high       ' Jump if ALL pins were high
-
-        ' Test multiple pins and OR the results
-        TESTP   #pin0       WC      ' C = pin0 state
-        TESTP   #pin1       ORC     ' C = C OR pin1 state
-        TESTP   #pin2       ORC     ' C = C OR pin2 state
-        if_c    JMP #any_high       ' Jump if ANY pin was high
+        MUL     a, b        WZ      ' valid
+        ' MUL   a, b        WC      ' error: This effect is not allowed for this instruction
 ```
 
-### Usage with TESTB/TESTBN
+### TESTP, TESTPN, TESTB, TESTBN
 
-Test bits and combine results:
+These four **require** one of `WC`, `WZ`, `ANDC`, `ANDZ`, `ORC`, `ORZ`, `XORC`, `XORZ`. With none, or with `WCZ`, the compile stops with `Expected WC, WZ, ANDC, ANDZ, ORC, ORZ, XORC, or XORZ`. The compiler does this in `getCorZ()`.
+
+### JMP, CALL, CALLA, CALLB, CALLD
+
+The effects work only in the register form. The `#` forms take none:
 
 ```spin2
-        ' Check if multiple bits are set
-        TESTB   flags, #0   WC      ' C = bit 0
-        TESTB   flags, #4   ANDC    ' C = C AND bit 4
-        TESTB   flags, #7   ANDC    ' C = C AND bit 7
-        if_c    JMP #all_set        ' Jump if bits 0, 4, and 7 all set
+        CALL    r           WCZ     ' register form: all three effects accepted
+        JMP     r           WC      ' register form
+        ' JMP   #lbl        WC      ' error: This effect is not allowed for this instruction
+        ' CALL  #lbl        WC      ' same error
 ```
 
----
+`CALLD d, s` (two registers) takes effects. `CALLD d, #rel` does not: the effect is refused in both PNut-TS and PNut (`@@op_calld_ir` in `REF-V52A/p2com.asm` returns on pass 0 before it enables effects).
 
-## 9. Practical Examples
+### Everything Else
 
-### Example 1: 64-bit Addition
+`DJNZ`, `NOP`, `REP`, `WRLONG` and the rest take no effect: `DJNZ r, #$ WC` and `NOP WC` both stop with `This effect is not allowed for this instruction`. `GETBRK` must have an effect and says `Expected WC, WZ, or WCZ` if you leave it off.
+
+## Extended Effects
+
+`ANDC`, `ANDZ`, `ORC`, `ORZ`, `XORC` and `XORZ` combine the new bit with the flag instead of replacing it. They exist only on the four test instructions:
+
+| Effect | Value | Result |
+|--------|-------|--------|
+| `ANDC` | `0110` | C = C AND the tested bit |
+| `ANDZ` | `0101` | Z = Z AND the tested bit |
+| `ORC` | `1010` | C = C OR the tested bit |
+| `ORZ` | `1001` | Z = Z OR the tested bit |
+| `XORC` | `1110` | C = C XOR the tested bit |
+| `XORZ` | `1101` | Z = Z XOR the tested bit |
+
+The low two bits pick the flag (`01` is Z, `10` is C) and go into bits [20:19] like any effect. The high two bits pick the operation (`01` AND, `10` OR, `11` XOR) and the compiler places them elsewhere in the word: bits [23:22] for `TESTB` and `TESTBN`, bits [2:1] for `TESTP` and `TESTPN` (`logicFunction` in `assembleInstructionFromLine()`).
 
 ```spin2
-' Add two 64-bit values: [hi1:lo1] + [hi2:lo2] → [hi_r:lo_r]
-        ADD     lo_r, lo2       WC      ' Add low words, save carry
-        ADDX    hi_r, hi2               ' Add high words with carry
+        ' all three pins high?
+        TESTP   #pin0       WC      ' C = pin0
+        TESTP   #pin1       ANDC    ' C = C AND pin1
+        TESTP   #pin2       ANDC    ' C = C AND pin2
+  if_c  JMP     #all_high
+
+        ' any of three pins high?
+        TESTP   #pin0       WC
+        TESTP   #pin1       ORC
+        TESTP   #pin2       ORC
+  if_c  JMP     #any_high
 ```
 
-### Example 2: Multi-Precision Comparison
-
 ```spin2
-' Compare 64-bit values: [hi1:lo1] vs [hi2:lo2]
-        CMP     lo1, lo2        WCZ     ' Compare low, set both flags
-        CMPX    hi1, hi2        WCZ     ' Compare high with extended
-        if_c    JMP #less_than          ' [hi1:lo1] < [hi2:lo2]
-        if_z    JMP #equal              ' [hi1:lo1] == [hi2:lo2]
-        JMP     #greater_than           ' [hi1:lo1] > [hi2:lo2]
+        ' bits 0, 4 and 7 of flags all set?
+        TESTB   flags, #0   WC
+        TESTB   flags, #4   ANDC
+        TESTB   flags, #7   ANDC
+  if_c  JMP     #all_set
 ```
 
-### Example 3: Loop with Counter
+## Examples
+
+### 64-bit Add
 
 ```spin2
-' Execute loop 10 times
+        ADD     lo_r, lo2       WC      ' add the low longs, keep the carry
+        ADDX    hi_r, hi2               ' add the high longs plus the carry
+```
+
+### 64-bit Compare
+
+```spin2
+        CMP     lo1, lo2        WCZ     ' compare the low longs
+        CMPX    hi1, hi2        WCZ     ' compare the high longs, extended
+  if_c  JMP     #less_than              ' hi1:lo1 < hi2:lo2
+  if_z  JMP     #equal                  ' hi1:lo1 == hi2:lo2
+        JMP     #greater_than
+```
+
+### Loop with a Counter
+
+`DJNZ` decrements and jumps while the result is not zero, and it needs no effect:
+
+```spin2
         MOV     count, #10
 .loop
         ' ... loop body ...
-        DJNZ    count, #.loop           ' Decrement and jump if not zero
-        ' (DJNZ implicitly tests for zero)
+        DJNZ    count, #.loop
 ```
 
-### Example 4: Wait for Pin High
+### Wait for a Pin to go High
 
 ```spin2
-' Wait for pin to go high
 .wait   TESTP   #input_pin  WC
-        if_nc   JMP #.wait              ' Loop while pin is low
+  if_nc JMP     #.wait                  ' loop while the pin is low
 ```
 
-### Example 5: Serial Bit Output
+### Serial Bit Out, MSB First
 
 ```spin2
-' Shift out 8 bits, MSB first
         MOV     bits, #8
 .bitloop
-        SHL     data, #1        WC      ' Shift MSB into C
-        DRVC    #tx_pin                 ' Drive pin to C state
-        WAITX   bit_time                ' Wait one bit time
+        SHL     data, #1        WC      ' the top bit goes to C
+        DRVC    #tx_pin                 ' drive the pin to C
+        WAITX   bit_time
         DJNZ    bits, #.bitloop
 ```
 
-### Example 6: Finding First Set Bit
+### Highest Set Bit
+
+`ENCOD` gives the position of the top set bit, and `WC` tells you whether there was one:
 
 ```spin2
-' Find position of highest set bit in value
-        ENCOD   result, value   WZ      ' Encode (find MSB), set Z if value=0
-        if_z    MOV result, #-1         ' Return -1 if no bits set
+        ENCOD   result, value   WC      ' C = 1 if value was not zero
+  if_nc NEG     result, #1              ' no bits set: result = -1
 ```
 
-### Example 7: Conditional Value Selection
+### Pick a Value
 
 ```spin2
-' result = (a < b) ? x : y
-        CMP     a, b            WC      ' C=1 if a < b (unsigned)
-        if_c    MOV result, x
-        if_nc   MOV result, y
+        CMP     a, b            WC      ' C = a < b, unsigned
+  if_c  MOV     result, x
+  if_nc MOV     result, y
 ```
 
-### Example 8: Accumulating Pin States
+### Read Pins into a Byte
 
 ```spin2
-' Read 8 input pins into a byte
         MOV     result, #0
-        TESTP   #pin7           WC      ' Get MSB
-        RCL     result, #1              ' Shift into result
+        TESTP   #pin7           WC      ' the top pin first
+        RCL     result, #1              ' C shifts into the low bit
         TESTP   #pin6           WC
         RCL     result, #1
-        ' ... repeat for pins 5-0 ...
+        ' ... repeat for pins 5 to 0 ...
 ```
 
----
+## Common Patterns
 
-## 10. Common Patterns
-
-### Pattern 1: Test-and-Branch
+Test and branch:
 
 ```spin2
-        TEST    flags, #MASK    WZ      ' Test bits
-        if_nz   JMP #bits_set           ' Branch if any bit set
+        TEST    flags, #MASK    WZ
+  if_nz JMP     #bits_set               ' any bit of MASK is set
 ```
 
-### Pattern 2: Count-and-Loop
+Count and loop with the effect on `SUB`:
 
 ```spin2
         MOV     count, #N
 .loop   ' ... body ...
-        SUB     count, #1       WZ      ' Decrement counter
-        if_nz   JMP #.loop              ' Continue if not zero
+        SUB     count, #1       WZ
+  if_nz JMP     #.loop
 ```
 
-### Pattern 3: Compare-and-Select
+Clamp to a minimum:
 
 ```spin2
         CMP     value, limit    WC
-        if_c    MOV value, limit        ' Clamp to minimum
+  if_c  MOV     value, limit            ' value was below limit
 ```
 
-### Pattern 4: Overflow Detection
+Saturate on overflow:
 
 ```spin2
         ADD     sum, delta      WC
-        if_c    MOV sum, #$FFFFFFFF     ' Saturate on overflow
+  if_c  MOV     sum, ##$FFFFFFFF        ' carry out: saturate
 ```
 
-### Pattern 5: Multi-Condition Testing
+Two conditions on one decision (`CMPS` is signed, `CMP` is unsigned):
 
 ```spin2
-        ' Note: CMP is unsigned, CMPS is signed
-        CMPS    x, #0           WC      ' C=1 if x < 0 (signed comparison)
-        CMPS    x, #100         WZ      ' Z=1 if x == 100
-        if_c_or_z  JMP #special         ' If x<0 OR x==100
+        CMPS    x, #0           WC      ' C = x < 0
+        CMPS    x, #100         WZ      ' Z = x == 100, C kept
+  if_c_or_z JMP #special                ' x < 0 or x == 100
 ```
 
-### Pattern 6: Lock Acquisition
+Take a lock:
 
 ```spin2
-.retry  LOCKTRY #lock_num       WC      ' Try to acquire lock
-        if_nc   JMP #.retry             ' Retry if not acquired
+.retry  LOCKTRY #lock_num       WC
+  if_nc JMP     #.retry                 ' try again until we have it
         ' ... critical section ...
-        LOCKREL #lock_num               ' Release lock
+        LOCKREL #lock_num
 ```
+
+## Best Practices
+
+1. **Put the effect on the instruction that produces the flag.** An instruction does not update flags unless you ask:
+
+   ```spin2
+           SUB     count, #1               ' no effect: Z is stale
+     if_z  JMP     #done                   ' tests an old Z
+
+           SUB     count, #1       WZ      ' updates Z
+     if_z  JMP     #done                   ' tests this result
+   ```
+
+2. **Use `WCZ` when you need both flags.** `WC WZ` does not assemble.
+
+3. **Keep track of what changes flags in between.** Instructions without an effect leave C and Z alone:
+
+   ```spin2
+           CMP     a, b            WC      ' set C
+           MOV     temp, x                 ' no effect: C kept
+           ADD     y, #1                   ' no effect: C kept
+     if_c  JMP     #a_less_b               ' still the C from the CMP
+   ```
+
+4. **Pick the compare that matches your data.** `CMP` is unsigned, `CMPS` is signed, `TEST` is parity and zero of a bit mask.
+
+5. **Comment complex flag logic:**
+
+   ```spin2
+           ' (pin0 AND pin1) OR pin2
+           TESTP   #pin0       WC
+           TESTP   #pin1       ANDC
+           TESTP   #pin2       ORC
+     if_c  JMP     #condition_met
+   ```
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
 
 ---
 
-## 11. Best Practices
-
-### 1. Be Explicit About Flag Usage
-
-Always use effects when you need the flags, even if the instruction "naturally" produces them:
-
-```spin2
-' BAD: Relies on implicit flag behavior
-        SUB     count, #1
-        if_z    JMP #done       ' Might work, but unclear
-
-' GOOD: Explicitly requests flag update
-        SUB     count, #1   WZ
-        if_z    JMP #done       ' Clear intent
-```
-
-### 2. Use WCZ When You Need Both Flags
-
-Don't try to update flags separately when you need both:
-
-```spin2
-' This is NOT valid syntax:
-        ADD     x, y    WC WZ   ' ERROR!
-
-' Use WCZ instead:
-        ADD     x, y    WCZ     ' Correct
-```
-
-### 3. Preserve Flags When Needed
-
-Be aware that most instructions between a flag-setting operation and its use will NOT change the flags (unless they have WC/WZ/WCZ):
-
-```spin2
-        CMP     a, b        WC      ' Set C flag
-        MOV     temp, x             ' Does NOT change C (no effect)
-        ADD     y, #1               ' Does NOT change C (no effect)
-        if_c    JMP #a_less_b       ' Still uses C from CMP
-```
-
-### 4. Use the Right Comparison Instruction
-
-- `CMP` - Unsigned comparison (C = D < S unsigned)
-- `CMPS` - Signed comparison (C = D < S signed)
-- `TEST` - Bit testing (Z = (D AND S) == 0, C = parity)
-
-### 5. Document Complex Flag Logic
-
-```spin2
-        ' Build condition: (pin0 AND pin1) OR pin2
-        TESTP   #pin0       WC      ' C = pin0
-        TESTP   #pin1       ANDC    ' C = pin0 AND pin1
-        TESTP   #pin2       ORC     ' C = (pin0 AND pin1) OR pin2
-        if_c    JMP #condition_met
-```
-
-### 6. Remember: Effects Have Zero Performance Cost
-
-Using WC, WZ, or WCZ adds no execution time. Use them freely when you need flag information.
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
 
 ---
 
-## Summary
+## Disclaimer and Legal
 
-| Effect | Bits [20:19] | C Updated | Z Updated | Usage |
-|--------|--------------|-----------|-----------|-------|
-| (none) | `00` | No | No | Don't need flags |
-| WZ | `01` | No | Yes | Only need zero test |
-| WC | `10` | Yes | No | Only need carry/comparison |
-| WCZ | `11` | Yes | Yes | Need both flags |
-
-**Key Takeaways:**
-1. **WCZ = WC + WZ** - It's a shorthand for updating both flags
-2. **You cannot write `WC WZ`** - Effects are single tokens; use `WCZ` for both
-3. **Flags persist** - They only change when explicitly modified
-4. **Not all instructions support all effects** - The compiler validates:
-   - 40 instructions (BIT\*, DIR\*, DRV\*, FLT\*, OUT\*) accept **only WCZ**
-   - 9 instructions accept **only WC** (COGID, COGINIT, GETCT, LOCKNEW, LOCKREL, LOCKTRY, MODC, RDPIN, RQPIN)
-   - 5 instructions accept **only WZ** (MODZ, MUL, MULS, SCA, SCAS)
-   - 4 instructions (TESTP, TESTPN, TESTB, TESTBN) accept WC/WZ/extended but **not WCZ**
-5. **Extended effects** (ANDC, ORC, etc.) combine logic with flag updates
-6. **Zero cost** - Effects don't slow down execution
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
 
 ---
 
-*This document describes WC, WZ, and WCZ effects in PASM2 as implemented in the PNut-TS compiler.*
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

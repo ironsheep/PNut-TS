@@ -1,38 +1,98 @@
-# Pointer Usage Guide for Spin2/PASM2
+# PNut-TS - Pointer Usage Guide
+A joint project between Chip Gracey and Stephen M Moraco.
 
-This document describes pointers in Spin2/PASM2, including typed pointers (`^BYTE`, `^WORD`, `^LONG`), structure pointers (`^structName`), and all the operations that can be performed with them.
+![Project Maintenance][maintenance-shield]
+
+[![License][license-shield]](../../../LICENSE)
+
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
+
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
+
+On this page you'll learn how typed pointers (`^BYTE`, `^WORD`, `^LONG`) and structure pointers (`^structName`) work in Spin2: how to declare them, point them at data, read and write through them, and step them along an array. One rule carries most of the page, so it comes first. Every example compiles as written; the ones that compile only as part of a larger file say so.
+
+## Table of Contents
+
+On this Page:
+
+- [Language Version Requirement](#language-version-requirement) - typed pointers need Spin2 v45 or later
+- [The One Rule](#the-one-rule) - a pointer named alone is the thing it points to
+- [Overview](#overview) - the four pointer types
+- [Declaring Pointers](#declaring-pointers) - VAR, locals, parameters, return values
+- [Getting Addresses: The @ Operator](#getting-addresses-the--operator) - pointing a pointer at data
+- [Dereferencing Pointers](#dereferencing-pointers) - reading, writing, indexing, structure members
+- [Pointer Arithmetic](#pointer-arithmetic) - stepping a pointer along memory
+- [Modify-and-Assign Through Pointers](#modify-and-assign-through-pointers) - `+=`, `|=` and friends
+- [Common Pointer Patterns](#common-pointer-patterns) - traversal, buffers, strings, structure arrays
+- [Pointer Safety and Best Practices](#pointer-safety-and-best-practices) - initialization, bounds, null, alignment
+- [Summary Table](#summary-table) - the syntax at a glance
+- [Comparison with BYTE[]/WORD[]/LONG[] Memory Access](#comparison-with-bytewordlong-memory-access) - when to use which
+- [How to Contribute](#how-to-contribute)
+
+Additional pages:
+
+- [STRUCT Usage Guide](STRUCT-Usage-Guide.md) - structures and their members
+- [Method Pointer Usage Guide](Method-Pointer-Usage-Guide.md) - pointers to methods, which are a different thing
+- [Addressing Usage Guide](Addressing-Usage-Guide.md) - the `@`, `@@` and `^@` operators
+- [BYTE, WORD and LONG Usage Guide](BYTE-WORD-LONG-Usage-Guide.md) - `BYTE[]`, `WORD[]` and `LONG[]` memory access
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
 
 ## Language Version Requirement
 
-**Typed pointers are a language extension that requires Spin2 version 45 or later.**
+**Typed pointers arrived with Spin2 version 45, so write `{Spin2_v45}` or later.**
 
-To use typed pointers (`^BYTE`, `^WORD`, `^LONG`) or structure pointers (`^structName`) in your code, you must include the language version directive at the very beginning of your source file:
+Put the language version directive in a comment ahead of the first line of code (`getVersionFromHeader()` in `src/classes/spinDocument.ts` reads only the header comments):
 
 ```spin2
 {Spin2_v45}
+CON
+  _clkfreq = 200_000_000
+
 VAR
-  ^BYTE  pByteData
-  ^WORD  pWordData
-  ^LONG  pLongData
-  ' ... rest of your code
+  ^BYTE  byteDataPtr
+  ^WORD  wordDataPtr
+  ^LONG  longDataPtr
+
+PUB main()
+  repeat
 ```
 
-The directive `{Spin2_v45}` (or a later version like `{Spin2_v51}`) must appear before any other code. Without this directive, the compiler will not recognize the `^` pointer type syntax.
+`{Spin2_v44}` is refused outright, with `{Spin2_v44} is no longer supported due to changes in data structures beginning in v45`. That message is where the v45 date comes from.
 
-**Note**: Basic pointer operations using `@` (address-of) and `BYTE[]`/`WORD[]`/`LONG[]` memory access are part of the base Spin2 language and do not require a version directive.
+The directive does not gate the `^` syntax, though. Neither PNut (`REF-V52A/p2com.asm`, `check_ptr`) nor PNut-TS tests the language version before it accepts `^`. The `VAR ^BYTE byteDataPtr` block above also compiles with `{Spin2_v41}`, `{Spin2_v43}` and with no directive at all. Write the v45 directive anyway: it records the level the code was written for, and it is what the other language-level features you are likely to use alongside pointers (STRUCT, for one) need.
+
+**NOTE:** *`@` (address-of) and `BYTE[]`/`WORD[]`/`LONG[]` memory access are part of the base Spin2 language and need no version directive.*
+
+The examples below that start without a directive are fragments. Read them as living in a file that starts with `{Spin2_v45}` or later.
+
+## The One Rule
+
+**A pointer variable named alone is the variable it points to. The pointer itself is written in brackets: `[ptr]`.**
+
+| You write | You get |
+|-----------|---------|
+| `ptr` | the value that `ptr` points to (`v := ptr` reads it, `ptr := v` writes it) |
+| `[ptr]` | the pointer itself, a plain 32-bit address (`[ptr] := @buffer` points it) |
+| `ptr[i]` | the element `i` places along from the one `ptr` points to |
+| `[ptr]++` | the pointer, stepped by the element size |
+| `ptr++` | the pointed-to value, incremented |
+
+The compiler proves this itself. For a `^LONG` named `ptr`, `v := ptr` compiles to the same bytecode as `v := LONG[ptr]` (where `ptr` is a plain LONG holding the address). `[ptr] := 4` and `v := [ptr]` compile to the same bytecode as for a plain LONG. The grammar sits in the comment above `checkVariable()` in `src/classes/spinResolver.ts`: `hubptr {.BYTE/WORD/LONG} {[index]}` reads the pointed-to element, and `[hubptr]` is the pointer.
+
+Everything else on this page follows from it.
 
 ## Overview
 
-Pointers in Spin2 are 32-bit values that hold memory addresses. They enable:
-- Direct memory access at arbitrary addresses
-- Efficient array traversal without index calculations
-- Pass-by-reference for method parameters
-- Dynamic data structure manipulation
+A pointer is a 32-bit value holding a memory address, with the type of the data at that address attached. That gives you:
+- direct access to memory at any address,
+- array traversal without index arithmetic,
+- pass-by-reference method parameters,
+- structures linked by address.
 
-Spin2 supports four types of pointers:
+Spin2 has four kinds of typed pointer:
 
-| Pointer Type | Syntax | Points To | Increment Size |
-|--------------|--------|-----------|----------------|
+| Pointer Type | Syntax | Points To | Step Size |
+|--------------|--------|-----------|-----------|
 | Byte pointer | `^BYTE` | 8-bit data | 1 byte |
 | Word pointer | `^WORD` | 16-bit data | 2 bytes |
 | Long pointer | `^LONG` | 32-bit data | 4 bytes |
@@ -45,129 +105,167 @@ Spin2 supports four types of pointers:
 ### VAR Block Declarations
 
 ```spin2
+CON
+  _clkfreq = 200_000_000
+  STRUCT myStruct(a, b)
+
 VAR
-  ^BYTE  pByteData          ' Pointer to byte data
-  ^WORD  pWordData          ' Pointer to word data
-  ^LONG  pLongData          ' Pointer to long data
-  ^myStruct pStructData     ' Pointer to structure data
+  ^BYTE  byteDataPtr          ' Pointer to byte data
+  ^WORD  wordDataPtr          ' Pointer to word data
+  ^LONG  longDataPtr          ' Pointer to long data
+  ^myStruct structDataPtr     ' Pointer to structure data
+
+PUB main()
+  repeat
 ```
+
+### Names to avoid
+
+A pointer name that spells a cog register, in any capitalization, is rejected. `pB` is the register `PB`, so `PUB main() | ^BYTE pB` stops with `Expected a unique variable name, STRUCT name, BYTE, WORD, LONG, "^", ALIGNW, or ALIGNL (m241)`. Use descriptive names (`bytePtr`, `bufferPtr`) and you will not trip over `PA`, `PB`, `PR0` and the other register names.
 
 ### Local Variable Declarations
 
-Declare pointer locals after `|` in method signatures:
+Declare pointer locals after `|` in the method signature:
 
 ```spin2
-PUB Process() | ^BYTE ptr, ^LONG dataPtr, ^point pPoint
-  ' ptr, dataPtr, and pPoint are local pointers
+CON
+  _clkfreq = 200_000_000
+  STRUCT point(x, y)
+
+PUB Process() | ^BYTE bytePtr, ^LONG dataPtr, ^point pointPtr
+  ' bytePtr, dataPtr, and pointPtr are local pointers
 ```
 
 ### Parameter Declarations
 
-Pointers can be method parameters:
+A pointer can be a method parameter. Every name in a parameter list is a plain LONG unless it carries `^BYTE`, `^WORD`, `^LONG` or `^structName`. Writing `LONG length` in the list is an error (`Expected a unique parameter name (m220)`), so just write `length`:
 
 ```spin2
-PUB ProcessBuffer(^BYTE pBuffer, LONG length)
-  ' pBuffer points to byte data
+CON
+  _clkfreq = 200_000_000
+  STRUCT point(x, y)
 
-PUB ModifyValue(^LONG pValue)
-  ' pValue points to a long
+PUB ProcessBuffer(^BYTE bufferPtr, length)
+  ' bufferPtr points to byte data, length is a plain LONG
 
-PUB UpdatePoint(^point pPt)
-  ' pPt points to a point structure
+PUB ModifyValue(^LONG valuePtr)
+  ' valuePtr points to a long
+
+PUB UpdatePoint(^point pointPtr)
+  ' pointPtr points to a point structure
 ```
 
 ### Return Value Declarations
 
-Methods can return pointers:
+A method can return a pointer. A return pointer is a pointer variable like any other, so you set it with `[name] := ...` or return an address with `return`:
 
 ```spin2
+CON
+  _clkfreq = 200_000_000
+  STRUCT point(x, y)
+
+VAR
+  BYTE  myBuffer[32]
+  LONG  items[8]
+  point origin
+
 PUB GetBuffer() : ^BYTE result
-  result := @myBuffer
+  [result] := @myBuffer
 
-PUB FindItem() : ^LONG pItem
-  ' Search and return pointer to found item
+PUB FindItem() : ^LONG itemPtr
+  return @items[3]
 
-PUB GetOrigin() : ^point pOrigin
-  pOrigin := @origin
+PUB GetOrigin() : ^point originPtr
+  [originPtr] := @origin
 ```
 
 ### Pointer Arrays
 
-**Note**: Pointers themselves cannot be arrays:
+Pointers themselves cannot be arrays. The next block fails to compile, with `Pointers cannot be arrays (m480)`:
 
 ```spin2
+{Spin2_v45}
+CON
+  _clkfreq = 200_000_000
+
 VAR
-  ^BYTE pArray              ' OK: single pointer
-  ^BYTE pArrays[10]         ' ERROR: Pointers cannot be arrays
+  ^BYTE pointerArray[10]    ' ERROR: Pointers cannot be arrays
+
+PUB main()
+  repeat
 ```
 
-However, pointers can point to arrays of data.
+A local in a method's `|` list gives the same error with `(m481)`. A pointer can point at an array of data, and a LONG array can hold raw addresses that you load into a pointer with `[ptr] := addressTable[0]`.
 
 ---
 
 ## Getting Addresses: The `@` Operator
 
-The `@` operator returns the address of a variable, array element, or structure member.
+`@` returns the address of a variable, array element or structure member. To point a pointer at it, assign to `[ptr]`.
 
 ### Basic Address-Of
 
 ```spin2
+CON
+  _clkfreq = 200_000_000
+
 VAR
   BYTE  myByte
   WORD  myWord
   LONG  myLong
   BYTE  buffer[256]
 
-PUB Example() | ^BYTE pB, ^WORD pW, ^LONG pL
-  pB := @myByte             ' Address of myByte
-  pW := @myWord             ' Address of myWord
-  pL := @myLong             ' Address of myLong
-  pB := @buffer             ' Address of buffer[0]
+PUB Example() | ^BYTE bytePtr, ^WORD wordPtr, ^LONG longPtr
+  [bytePtr] := @myByte      ' Point at myByte
+  [wordPtr] := @myWord      ' Point at myWord
+  [longPtr] := @myLong      ' Point at myLong
+  [bytePtr] := @buffer      ' Point at buffer[0]
 ```
 
 ### Array Element Addresses
 
 ```spin2
+CON
+  _clkfreq = 200_000_000
+
 VAR
   LONG values[100]
 
-PUB Example() | ^LONG ptr
-  ptr := @values            ' Address of values[0]
-  ptr := @values[0]         ' Same as above
-  ptr := @values[50]        ' Address of values[50]
+PUB Example() | ^LONG longPtr
+  [longPtr] := @values      ' Address of values[0]
+  [longPtr] := @values[0]   ' Same as above
+  [longPtr] := @values[50]  ' Address of values[50]
 ```
 
 ### Structure Member Addresses
 
 ```spin2
 CON
+  _clkfreq = 200_000_000
   STRUCT point(x, y)
   STRUCT line(point a, point b)
 
 VAR
   line myLine
 
-PUB Example() | ^LONG pX, ^point pA
-  pX := @myLine.a.x         ' Address of the x member
-  pA := @myLine.a           ' Address of point a
+PUB Example() | ^LONG xPtr, ^point pointPtr
+  [xPtr] := @myLine.a.x     ' Address of the x member
+  [pointPtr] := @myLine.a   ' Address of point a
 ```
 
 ### Method Pointers
 
-Get the address of a method for indirect calls:
-
-```spin2
-PUB Example() | methodPtr
-  methodPtr := @ProcessData ' Address of ProcessData method
-  methodPtr()               ' Call through pointer
-```
+A pointer to a method is a different mechanism from a typed data pointer. The [Method Pointer Usage Guide](Method-Pointer-Usage-Guide.md) covers it.
 
 ### String Addresses
 
 ```spin2
-PUB Example() | ^BYTE pStr
-  pStr := @"Hello, World!"  ' Address of inline string
-  pStr := string("Test")    ' Address of string constant
+CON
+  _clkfreq = 200_000_000
+
+PUB Example() | ^BYTE strPtr
+  [strPtr] := @"Hello, World!"  ' Address of an inline string
+  [strPtr] := string("Test")    ' Address of a string constant
 ```
 
 ---
@@ -176,199 +274,234 @@ PUB Example() | ^BYTE pStr
 
 ### Reading Through Pointers
 
-Access the data a pointer points to:
+Name the pointer, and you read what it points to:
 
 ```spin2
+CON
+  _clkfreq = 200_000_000
+
 VAR
-  ^BYTE pByte
-  ^WORD pWord
-  ^LONG pLong
+  ^BYTE bytePtr
+  ^WORD wordPtr
+  ^LONG longPtr
 
 PUB Example() | value
-  ' Read value at pointer location
-  value := BYTE[pByte]      ' Read byte at pByte
-  value := WORD[pWord]      ' Read word at pWord
-  value := LONG[pLong]      ' Read long at pLong
+  value := bytePtr          ' Read the byte at bytePtr
+  value := wordPtr          ' Read the word at wordPtr
+  value := longPtr          ' Read the long at longPtr
 ```
 
 ### Writing Through Pointers
 
 ```spin2
+CON
+  _clkfreq = 200_000_000
+
+VAR
+  ^BYTE bytePtr
+  ^WORD wordPtr
+  ^LONG longPtr
+
 PUB Example()
-  BYTE[pByte] := $FF        ' Write byte at pByte
-  WORD[pWord] := $1234      ' Write word at pWord
-  LONG[pLong] := $DEADBEEF  ' Write long at pLong
+  bytePtr := $FF            ' Write a byte at bytePtr
+  wordPtr := $1234          ' Write a word at wordPtr
+  longPtr := $DEADBEEF      ' Write a long at longPtr
 ```
 
 ### Indexed Access Through Pointers
 
-Access elements at offsets from the pointer:
+Index with brackets. The index counts elements of the pointer's type:
 
 ```spin2
-PUB Example() | ^BYTE pData, i
-  ' Access elements at index offsets
-  value := BYTE[pData][0]   ' Same as BYTE[pData]
-  value := BYTE[pData][5]   ' Element 5 bytes from pData
+CON
+  _clkfreq = 200_000_000
 
-  ' Loop through array
+PUB Example() | ^BYTE dataPtr, value, i
+  value := dataPtr[0]       ' Same as dataPtr
+  value := dataPtr[5]       ' The element 5 bytes from dataPtr
+
   repeat i from 0 to 99
-    BYTE[pData][i] := 0     ' Clear 100 bytes
+    dataPtr[i] := 0         ' Clear 100 bytes
+```
+
+`v := longPtr[3]` compiles to the same bytecode as `v := LONG[address][3]`, so the index is scaled by 4 for a `^LONG`.
+
+### Overriding the Access Size
+
+Add `.byte`, `.word` or `.long` after the pointer name to read or write a different size at the same address:
+
+```spin2
+CON
+  _clkfreq = 200_000_000
+
+PUB Example() | ^LONG longPtr, value
+  value := longPtr.byte[2]  ' Byte 2 of the long
+  longPtr.word[1] := 3      ' The upper word of the long
+  value := longPtr.long[1]  ' The next long
 ```
 
 ### Structure Pointer Access
 
-For structure pointers, use dot notation directly:
+For structure pointers, use dot notation directly on the pointer:
 
 ```spin2
 CON
+  _clkfreq = 200_000_000
   STRUCT point(x, y)
 
 VAR
-  ^point pPt
+  ^point pointPtr
 
-PUB Example()
-  ' Access structure members through pointer
-  pPt.x := 100              ' Write to x member
-  pPt.y := 200              ' Write to y member
-  value := pPt.x            ' Read x member
+PUB Example() | value
+  pointPtr.x := 100         ' Write to the x member
+  pointPtr.y := 200         ' Write to the y member
+  value := pointPtr.x       ' Read the x member
 ```
 
-### Bracket Dereference Notation
+### Whole-Structure Access
 
-Use `[ptr]` to access the value a pointer points to (especially for structures):
+Named alone, a structure pointer is the whole structure it points to, so a plain assignment copies the structure. The pointer itself is still `[ptr]`:
 
 ```spin2
+CON
+  _clkfreq = 200_000_000
+  STRUCT point(x, y)
+
 VAR
-  ^point ptr
+  ^point pointPtr
   point storage
 
 PUB Example() | point temp
-  ptr := @storage
+  [pointPtr] := @storage    ' Point at storage
 
-  temp := [ptr]             ' Read entire structure
-  [ptr] := temp             ' Write entire structure
+  temp := pointPtr          ' Copy the whole structure out
+  pointPtr := temp          ' Copy the whole structure in
 ```
 
 ---
 
 ## Pointer Arithmetic
 
-### Increment and Decrement
+### Stepping the Pointer
 
-Pointers support `++` and `--` operations that advance by the appropriate size:
+`++` and `--` applied to the pointer, `[ptr]++`, step it by the size of what it points to:
 
-| Pointer Type | `ptr++` / `ptr--` Advances By |
+| Pointer Type | `[ptr]++` / `[ptr]--` Steps By |
 |--------------|-------------------------------|
-| `^BYTE`      | 1 byte |
-| `^WORD`      | 2 bytes |
-| `^LONG`      | 4 bytes |
-| `^struct`    | Structure size (bytes) |
-
-### Basic Increment/Decrement
-
-```spin2
-VAR
-  ^BYTE pByte
-  ^LONG pLong
-
-PUB Example()
-  pByte++                   ' Advance by 1 byte
-  pByte--                   ' Go back 1 byte
-
-  pLong++                   ' Advance by 4 bytes
-  pLong--                   ' Go back 4 bytes
-```
-
-### Pre-Increment/Decrement
-
-Increment/decrement before using the pointer:
-
-```spin2
-PUB Example() | value
-  value := ++pLong          ' Increment first, then read value
-  value := --pByte          ' Decrement first, then read value
-```
-
-### Post-Increment/Decrement
-
-Use the pointer, then increment/decrement:
-
-```spin2
-PUB Example() | value
-  value := pLong++          ' Read value, then increment
-  value := pByte--          ' Read value, then decrement
-```
-
----
-
-## Advanced Pointer Operations
-
-### Bracket Pre/Post Increment Notation
-
-Spin2 provides bracket notation for pointer operations:
-
-```spin2
-' Post-increment: use current, then advance
-ptr[++]                     ' Return current address, then advance ptr
-ptr[--]                     ' Return current address, then go back
-
-' Pre-increment: advance first, then use
-[++]ptr                     ' Advance ptr first, then return new address
-[--]ptr                     ' Go back first, then return new address
-```
-
-### Structure Pointer with Increment
+| `^BYTE` | 1 byte |
+| `^WORD` | 2 bytes |
+| `^LONG` | 4 bytes |
+| `^structName` | Structure size (bytes) |
 
 ```spin2
 CON
+  _clkfreq = 200_000_000
+
+VAR
+  ^BYTE bytePtr
+  ^LONG longPtr
+
+PUB Example()
+  [bytePtr]++               ' Advance by 1 byte
+  [bytePtr]--               ' Go back 1 byte
+
+  [longPtr]++               ' Advance by 4 bytes
+  [longPtr]--               ' Go back 4 bytes
+```
+
+Without the brackets, `ptr++` changes the pointed-to value instead. The compiler gives `longPtr++` the same bytecode as `LONG[address]++`.
+
+### Pre-Increment and Post-Increment
+
+Combine the step with an access. The bracket sits on the side where the step happens:
+
+| Form | What happens |
+|------|--------------|
+| `ptr[++]` | Use the pointed-to value, then step the pointer forward |
+| `ptr[--]` | Use the pointed-to value, then step the pointer back |
+| `[++]ptr` | Step the pointer forward, then use the pointed-to value |
+| `[--]ptr` | Step the pointer back, then use the pointed-to value |
+
+```spin2
+CON
+  _clkfreq = 200_000_000
+
+VAR
+  BYTE buffer[16]
+
+PUB Example() | ^BYTE bytePtr, value
+  [bytePtr] := @buffer
+  value := bytePtr[++]      ' Read buffer[0], then advance to buffer[1]
+  value := [++]bytePtr      ' Advance to buffer[2], then read it
+  value := bytePtr[--]      ' Read buffer[2], then go back to buffer[1]
+  value := [--]bytePtr      ' Go back to buffer[0], then read it
+  bytePtr[++] := 0          ' Clear buffer[0], then advance
+```
+
+### Structure Pointers with Stepping
+
+```spin2
+CON
+  _clkfreq = 200_000_000
   STRUCT point(x, y)
 
 VAR
   point points[10]
-  ^point ptr
+  ^point pointPtr
 
 PUB Example() | value
-  ptr := @points[0]
+  [pointPtr] := @points[0]
 
-  ' Post-increment: access current, then advance
-  value := ptr[++].x        ' Read x from current point, advance ptr
-
-  ' Pre-increment: advance, then access
-  value := [++]ptr.x        ' Advance ptr, then read x
-
-  ' Combined with member operations
-  value := ptr[++].x--      ' Read x (post-dec), then advance ptr
-  value := --[++]ptr.x      ' Advance ptr, then pre-dec and read x
+  value := pointPtr[++].x   ' Read x from the current point, then advance
+  value := [++]pointPtr.x   ' Advance, then read x
 ```
 
-### Modify-and-Assign Through Pointers
+### Plain Arithmetic on the Pointer
+
+`[ptr]` is an ordinary LONG, so `+=`, `-=` and `:=` on it work in bytes, not elements. `[longPtr] += 4` moves a `^LONG` by one long. Only `++` and `--` scale by the type.
 
 ```spin2
-PUB Example()
-  ' Arithmetic assignments through dereference
-  LONG[ptr] += 10           ' Add 10 to value at ptr
-  BYTE[ptr] -= 5            ' Subtract 5 from value at ptr
-  WORD[ptr] *= 2            ' Multiply by 2
+CON
+  _clkfreq = 200_000_000
 
-  ' Bitwise operations
-  BYTE[ptr] |= $80          ' Set high bit
-  BYTE[ptr] &= $0F          ' Mask to low nibble
-  LONG[ptr] ^= $FF          ' XOR with $FF
-
-  ' Using bracket notation with pointers
-  [ptr] += 100              ' Add to value at ptr (for struct pointers)
+PUB Example() | ^LONG longPtr, nextAddress
+  [longPtr] += 4            ' Move the pointer 4 bytes (one long)
+  nextAddress := [longPtr] + 4
 ```
 
-### Pointer Value Modification
-
-Modify the pointer while dereferencing:
+### Clearing the Pointer
 
 ```spin2
-PUB Example()
-  [ptr]++                   ' Increment value at ptr
-  [ptr]--                   ' Decrement value at ptr
-  [ptr]~                    ' Clear value at ptr (set to 0)
-  [ptr]~~                   ' Set all bits at ptr
+CON
+  _clkfreq = 200_000_000
+
+PUB Example() | ^LONG longPtr
+  [longPtr]~                ' Set the pointer to 0 (null)
+  [longPtr]~~               ' Set the pointer to -1 (all bits set)
+```
+
+---
+
+## Modify-and-Assign Through Pointers
+
+Operators applied to the named pointer change the pointed-to value in place:
+
+```spin2
+CON
+  _clkfreq = 200_000_000
+
+PUB Example() | ^LONG longPtr, ^BYTE bytePtr
+  longPtr += 10             ' Add 10 to the value at longPtr
+  bytePtr -= 5              ' Subtract 5 from the value at bytePtr
+
+  bytePtr |= $80            ' Set the high bit
+  bytePtr &= $0F            ' Mask to the low nibble
+  longPtr ^= $FF            ' XOR with $FF
+
+  longPtr++                 ' Increment the pointed-to value
+  longPtr--                 ' Decrement the pointed-to value
+  longPtr~                  ' Clear the pointed-to value to 0
+  longPtr~~                 ' Set all bits of the pointed-to value
 ```
 
 ---
@@ -378,88 +511,106 @@ PUB Example()
 ### Array Traversal
 
 ```spin2
+CON
+  _clkfreq = 200_000_000
+
 VAR
   BYTE buffer[256]
 
-PUB ClearBuffer() | ^BYTE ptr, i
-  ptr := @buffer
+PUB ClearBuffer() | ^BYTE bytePtr
+  [bytePtr] := @buffer
   repeat 256
-    BYTE[ptr++] := 0        ' Clear and advance
+    bytePtr[++] := 0        ' Clear a byte and advance
 
-' Or equivalently:
-PUB ClearBuffer2() | ^BYTE ptr
-  ptr := @buffer
+PUB ClearBuffer2() | ^BYTE bytePtr
+  [bytePtr] := @buffer
   repeat 256
-    [ptr]~
-    ptr++
+    bytePtr~                ' Clear the pointed-to byte
+    [bytePtr]++             ' Then advance the pointer
 ```
 
 ### Linked List Traversal
 
+A STRUCT member cannot itself be a typed pointer (`STRUCT node(^node next, data)` stops with `Expected ")" (m301)`). Store the next address in a plain LONG member and load it into the pointer with `[...] :=`:
+
 ```spin2
 CON
-  STRUCT node(^node next, data)
+  _clkfreq = 200_000_000
+  STRUCT node(nextNode, data)
 
 VAR
   ^node head
+  node firstNode, secondNode
 
-PUB TraverseList() | ^node current
-  current := head
-  repeat while current <> 0
-    ProcessNode(current)
-    current := current.next
+PUB TraverseList() | ^node current, total
+  [head] := @firstNode
+  firstNode.nextNode := @secondNode
+  secondNode.nextNode := 0
+
+  total := 0
+  [current] := [head]
+  repeat while [current] <> 0
+    total += current.data
+    [current] := current.nextNode
 ```
 
 ### Buffer Processing
 
 ```spin2
-PUB ProcessPacket(^BYTE pData, LONG length) | ^BYTE ptr, i
-  ptr := pData
-  repeat length
-    ProcessByte(BYTE[ptr++])
+CON
+  _clkfreq = 200_000_000
 
-PUB FillBuffer(^LONG pBuffer, LONG count, LONG value)
+PUB ProcessPacket(^BYTE dataPtr, length) | total
+  total := 0
+  repeat length
+    total += dataPtr[++]    ' Add each byte, advancing the pointer
+
+PUB FillBuffer(^LONG bufferPtr, count, value)
   repeat count
-    LONG[pBuffer++] := value
+    bufferPtr[++] := value
 ```
 
 ### String Operations
 
 ```spin2
-PUB StringLength(^BYTE pStr) : length
+CON
+  _clkfreq = 200_000_000
+
+PUB StringLength(^BYTE strPtr) : length
   length := 0
-  repeat while BYTE[pStr++] <> 0
+  repeat while strPtr[++] <> 0
     length++
 
-PUB CopyString(^BYTE pDest, ^BYTE pSrc)
-  repeat while BYTE[pSrc] <> 0
-    BYTE[pDest++] := BYTE[pSrc++]
-  BYTE[pDest] := 0          ' Null terminator
+PUB CopyString(^BYTE destPtr, ^BYTE srcPtr)
+  repeat while srcPtr <> 0
+    destPtr[++] := srcPtr[++]
+  destPtr := 0              ' Null terminator
 ```
 
 ### Structure Array Processing
 
 ```spin2
 CON
+  _clkfreq = 200_000_000
   STRUCT point(x, y)
 
 VAR
   point points[100]
 
-PUB ScalePoints(scale) | ^point ptr, i
-  ptr := @points
+PUB ScalePoints(scale) | ^point pointPtr
+  [pointPtr] := @points
   repeat 100
-    ptr.x *= scale
-    ptr.y *= scale
-    ptr++
+    pointPtr.x *= scale
+    pointPtr.y *= scale
+    [pointPtr]++
 
-PUB SumPoints() : totalX, totalY | ^point ptr
-  ptr := @points
+PUB SumPoints() : totalX, totalY | ^point pointPtr
+  [pointPtr] := @points
   totalX := 0
   totalY := 0
   repeat 100
-    totalX += ptr[++].x     ' Read x, then advance
-    totalY += ptr.y         ' Note: ptr already advanced
+    totalX += pointPtr.x
+    totalY += pointPtr[++].y
 ```
 
 ---
@@ -468,59 +619,73 @@ PUB SumPoints() : totalX, totalY | ^point ptr
 
 ### Initialize Before Use
 
-Always initialize pointers before dereferencing:
+A pointer you have not pointed at anything holds whatever was in that variable, and `ptr := value` writes through it:
 
 ```spin2
-PUB Example() | ^BYTE ptr
-  ptr := @buffer            ' Initialize first!
-  BYTE[ptr] := value        ' Now safe to use
+CON
+  _clkfreq = 200_000_000
+
+VAR
+  BYTE buffer[16]
+
+PUB Example() | ^BYTE bytePtr
+  [bytePtr] := @buffer      ' Initialize first!
+  bytePtr := $5A            ' Now safe to write through it
 ```
 
 ### Bounds Checking
 
-Pointers don't have automatic bounds checking:
+Pointers have no automatic bounds checking, so a loop must carry its own limit:
 
 ```spin2
-PUB SafeCopy(^BYTE pDest, ^BYTE pSrc, LONG maxLen) | i
+CON
+  _clkfreq = 200_000_000
+
+PUB SafeCopy(^BYTE destPtr, ^BYTE srcPtr, maxLen) | i
   repeat i from 0 to maxLen - 1
-    if BYTE[pSrc] == 0
+    if srcPtr == 0
       quit
-    BYTE[pDest++] := BYTE[pSrc++]
-  BYTE[pDest] := 0
+    destPtr[++] := srcPtr[++]
+  destPtr := 0
 ```
 
 ### Null Pointer Checks
 
-Check for null (0) before dereferencing:
+Test the pointer itself, in brackets, before you dereference it:
 
 ```spin2
-PUB ProcessIfValid(^LONG ptr)
-  if ptr <> 0
-    LONG[ptr] := ProcessValue(LONG[ptr])
+CON
+  _clkfreq = 200_000_000
+
+PUB ProcessIfValid(^LONG valuePtr)
+  if [valuePtr] <> 0
+    valuePtr := valuePtr + 1
 ```
 
 ### Alignment Considerations
 
-- `^BYTE` pointers can point anywhere
-- `^WORD` pointers work best at even addresses
-- `^LONG` pointers work best at 4-byte aligned addresses
+- `^BYTE` pointers can point anywhere.
+- `^WORD` pointers work best at even addresses.
+- `^LONG` pointers work best at 4-byte aligned addresses.
 
-The P2 handles misaligned access, but aligned access is more efficient.
+Spin2 does not stop you from using an unaligned address for a word or long. An aligned address is cheaper on the P2. This is general P2 hub behaviour, not something measured for this page.
 
 ### Pointer Type Consistency
 
-Use the correct pointer type for the data:
+Use the pointer type that matches the data. When you do want another view of the same memory, set a second pointer to the same address:
 
 ```spin2
+CON
+  _clkfreq = 200_000_000
+
 VAR
   LONG values[10]
 
-PUB Example() | ^LONG pL, ^BYTE pB
-  pL := @values             ' Correct: ^LONG for LONG array
+PUB Example() | ^LONG longPtr, ^BYTE bytePtr
+  [longPtr] := @values      ' Correct: ^LONG for a LONG array
 
-  ' Accessing as different sizes (advanced usage):
-  pB := @values             ' Points to first byte of values[0]
-  BYTE[pB] := $12           ' Modifies low byte of values[0]
+  [bytePtr] := @values      ' Points to the first byte of values[0]
+  bytePtr := $12            ' Modifies the low byte of values[0]
 ```
 
 ---
@@ -533,18 +698,19 @@ PUB Example() | ^LONG pL, ^BYTE pB
 | Declare word ptr | `^WORD ptr` | Pointer to word data |
 | Declare long ptr | `^LONG ptr` | Pointer to long data |
 | Declare struct ptr | `^structName ptr` | Pointer to structure |
-| Get address | `ptr := @var` | Assign address of variable |
-| Read through ptr | `v := BYTE[ptr]` | Read byte at address |
-| Write through ptr | `BYTE[ptr] := v` | Write byte at address |
-| Indexed read | `v := LONG[ptr][i]` | Read at offset i |
-| Struct member | `ptr.member` | Access structure member |
-| Dereference struct | `[ptr]` | Access entire structure |
-| Post-increment | `ptr++` | Use ptr, then advance |
-| Pre-increment | `++ptr` | Advance, then use ptr |
-| Post-increment (bracket) | `ptr[++]` | Access current, advance |
-| Pre-increment (bracket) | `[++]ptr` | Advance, then access |
-| Value increment | `[ptr]++` | Increment value at ptr |
-| Modify-assign | `LONG[ptr] += v` | Add v to value at ptr |
+| Point at data | `[ptr] := @var` | Store the address of a variable in the pointer |
+| Read through ptr | `v := ptr` | Read the pointed-to value |
+| Write through ptr | `ptr := v` | Write the pointed-to value |
+| Indexed access | `v := ptr[i]` | Element `i` along from the pointed-to one |
+| Size override | `ptr.byte[2]` | Access the same address at another size |
+| Struct member | `ptr.member` | Access a structure member |
+| Whole structure | `temp := ptr` | Copy the pointed-to structure |
+| Step pointer | `[ptr]++` | Advance the pointer by the element size |
+| Post-step | `ptr[++]` | Use the pointed-to value, then advance |
+| Pre-step | `[++]ptr` | Advance, then use the pointed-to value |
+| Modify value | `ptr++` | Increment the pointed-to value |
+| Modify-assign | `ptr += v` | Add `v` to the pointed-to value |
+| Clear pointer | `[ptr]~` | Set the pointer to 0 |
 
 ---
 
@@ -554,21 +720,54 @@ Pointers and direct memory access are related but serve different purposes:
 
 | Direct Access | Pointer Equivalent | Use Case |
 |---------------|-------------------|----------|
-| `BYTE[addr]` | `BYTE[ptr]` where `ptr := addr` | One-time access |
-| `BYTE[addr][i]` | `BYTE[ptr][i]` or `ptr++` | Indexed access |
-| `BYTE[@var]` | `ptr := @var; BYTE[ptr]` | Variable address |
+| `BYTE[addr]` | `[ptr] := addr`, then `ptr` | One-time access |
+| `BYTE[addr][i]` | `ptr[i]` or `ptr[++]` | Indexed access |
+| `BYTE[@var]` | `[ptr] := @var`, then `ptr` | Variable address |
 
 **Use direct access** for:
-- One-time or infrequent access
-- Known addresses
-- Simple indexed access
+- one-time or infrequent access,
+- known addresses,
+- simple indexed access.
 
 **Use pointers** for:
-- Repeated access to same location
-- Sequential traversal
-- Pass-by-reference parameters
-- Dynamic data structures
+- repeated access to the same location,
+- sequential traversal,
+- pass-by-reference parameters,
+- structures stored in arrays.
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
 
 ---
 
-*This document describes pointer usage in Spin2/PASM2 as implemented in the PNut-TS compiler.*
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg

@@ -1,162 +1,163 @@
-# Debug Strategy Guide: Managing the 255-Record Limit
+# PNut-TS - Debug Strategy Guide
+A joint project between Chip Gracey and Stephen M Moraco.
 
-This guide helps you choose the right debug strategy for your Spin2/PASM2 project. It contrasts the available debug mechanisms, explains when to use each, and shows how they work together to keep you within the P2's hard limit of 255 unique debug records.
+![Project Maintenance][maintenance-shield]
 
-For detailed syntax and configuration reference, see [DEBUG-MASK-Usage-Guide.md](DEBUG-MASK-Usage-Guide.md).
+[![License][license-shield]](../../../LICENSE)
 
----
+[![Release][Release-shield]](https://github.com/ironsheep/PNut-TS/releases)
 
-## The Problem: Why You Need a Strategy
+[![GitHub issues][Issues-shield]](https://github.com/ironsheep/PNut-TS/issues)
 
-Every `debug()` statement that compiles into your program consumes a **debug record slot**. The P2 debug system has three hard limits:
+On this page you'll learn how to choose between the debug mechanisms available to a Spin2 or PASM2 project so that you stay inside the compiler's limit of 255 unique debug records. The limits and the behavior of each mechanism were checked against the compiler source (`src/classes/debugData.ts`, `src/classes/spinResolver.ts`) and the original PNut source (`REF-V52A/p2com.asm`), and by compiling with `-d`. For the syntax of each constant, see the [DEBUG-MASK Usage Guide](DEBUG-MASK-Usage-Guide.md).
 
-| Limit | Value | What It Means |
-|-------|-------|---------------|
-| **Unique debug records** | **255 max** | Each distinct `debug()` call uses one slot |
-| **Single record size** | 255 bytes | One debug statement can't exceed 255 bytes of encoded data |
-| **Total debug data** | 16 KB | All debug records combined can't exceed 16,384 bytes |
+## Table of Contents
 
-The 255-record limit is the one you'll hit first in any non-trivial project. A robotics application with sensor reads, motor control, communication, and error handling can easily have 300+ debug statements scattered across its source files.
+On this Page:
 
-**Key insight:** The compiler deduplicates identical debug records. Two calls to `debug("hello")` in different places share one slot. But `debug("hello A")` and `debug("hello B")` each consume their own slot.
+- [The Problem](#the-problem) - the limits, and why records run out first
+- [Checking Your Budget](#checking-your-budget) - where the compiler tells you how many you have used
+- [The Mechanisms at a Glance](#the-mechanisms-at-a-glance) - what reduces the record count and what does not
+- [Mechanism 1: The -d Flag](#mechanism-1-the--d-flag) - the master switch
+- [Mechanism 2: DEBUG_DISABLE](#mechanism-2-debug_disable) - turn one object off
+- [Mechanism 3: DEBUG_MASK and debug\[N\]](#mechanism-3-debug_mask-and-debugn) - select channels
+- [Regular debug() Always Compiles](#regular-debug-always-compiles) - the mask does not touch it
+- [Runtime Mechanisms](#runtime-mechanisms) - `DEBUG_COGS` and `IF`/`IFNOT`, which do not save records
+- [Which Mechanism to Use](#which-mechanism-to-use) - by situation
+- [Deduplication](#deduplication) - when two statements share a record
+- [Recommended Setups](#recommended-setups) - small, medium and large projects
+- [Quick Reference](#quick-reference) - the five mechanisms side by side
+- [Common Mistakes](#common-mistakes)
+- [How to Contribute](#how-to-contribute)
 
----
+Additional pages:
+
+- [DEBUG-MASK Usage Guide](DEBUG-MASK-Usage-Guide.md) - the syntax and configuration reference
+- [Debug Pin Piggybacking Guide](Debug-Pin-Piggybacking-Guide.md) - sharing the debug pins
+- [Porting Guide](../../../Porting.md) - the DEBUG data limit, which both compilers share
+- [PNut-TS documentation index](../../README.md) - the rest of the documentation
+
+## The Problem
+
+Every `debug()` statement that compiles into your program uses one **debug record**. The compiler has these limits (`DebugData` and `DebugRecord` in `debugData.ts`):
+
+| Limit | Value | What it means | Error |
+|-------|-------|---------------|-------|
+| Unique debug records | **255** | Each distinct `debug()` statement takes one slot. The 256th stops the compile | `DEBUG data is too long (m153)` |
+| One record | 255 bytes | The bytes of one statement, its zero terminator included. A statement that is one quoted string of 252 characters is already too long (251 fits) | `DEBUG data is too long (m150)` |
+| Values per statement | 31 | Each value you print is pushed on the stack. The 32nd stops the compile | `DEBUG data is too long (m152)` |
+| All debug data | 10,752 bytes | Counted after the compiler packs the records, with one word per record and one end word. A raw table over 16 KB stops earlier | `DEBUG data is too long (m154)` (packed) or `(m151)` (raw) |
+
+The same 10,752 bytes appear in the [Porting Guide](../../../Porting.md), because PNut has the same limit.
+
+The 255-record limit is the one you reach first in a project of any size. A robotics program with sensor reads, motor control, communication and error handling can easily have 300 debug statements across its files.
+
+The compiler **deduplicates** identical records. Two `debug("hello")` statements in different places share one slot, while `debug("hello A")` and `debug("hello B")` use two.
+
+## Checking Your Budget
+
+Compile with `-d` and `-l` and the listing ends with your budget:
+
+```text
+DEBUG records:         255 of 255 (100.0%)
+DEBUG data:          1_930 of 10240 bytes (18.8%)
+```
+
+The second number on the data line is the 10,752-byte limit less the record index the packed table needs, so it shrinks by 2 bytes with each record you add.
 
 ## The Mechanisms at a Glance
 
-The P2 debug system gives you tools at three levels. Only the **compile-time** tools reduce your record count:
+Only the compile-time tools reduce your record count:
 
-| Mechanism | Level | Reduces Record Count? | Granularity |
+| Mechanism | Level | Reduces record count? | Granularity |
 |-----------|-------|-----------------------|-------------|
-| `-d` compiler flag | Compile-time | Yes (all or nothing) | Global |
-| `DEBUG_DISABLE` | Compile-time | Yes (all or nothing) | Global (per source file) |
-| `DEBUG_MASK` + `debug[N]()` | Compile-time | **Yes (selective)** | Per channel (32 channels) |
+| `-d` compiler flag | Compile time | Yes, all or nothing | Whole build |
+| `DEBUG_DISABLE` | Compile time | Yes, all or nothing | One object (one source file) |
+| `DEBUG_MASK` and `debug[N]()` | Compile time | **Yes, selectively** | Per channel (32 channels) |
 | `DEBUG_COGS` | Runtime | No | Per cog |
-| `debug IF()` / `IFNOT()` | Runtime | No | Per statement |
+| `debug(IF(...))` and `debug(IFNOT(...))` | Runtime | No | Per statement |
 
-**Runtime mechanisms still compile the debug record and consume a slot.** They only suppress *output* at execution time. For staying within 255 records, only compile-time mechanisms matter.
+**The runtime mechanisms still compile their records and use their slots.** They only suppress the output when the program runs. To stay under 255, use a compile-time mechanism.
 
----
+## Mechanism 1: The -d Flag
 
-## Mechanism 1: The `-d` Compiler Flag
+The `-d` (or `--debug`) flag is the master switch. Without it, **no** debug records are compiled, whatever your source says.
 
-### What it does
-
-The `-d` (or `--debug`) flag is the master switch. Without it, **zero** debug records are compiled regardless of anything else in your source.
-
-### When to use it
-
-- **Always required** to enable any debug output
-- Omit it for final production builds to guarantee zero debug overhead
-
-### Record impact
-
-| Flag | Records consumed |
-|------|-----------------|
+| Flag | Records used |
+|------|--------------|
 | No `-d` | 0 |
-| `-d` | Up to 255 (depends on source) |
-
-### Example
+| `-d` | Up to 255, depending on the source |
 
 ```bash
-# Development: debug enabled
+# development: debug enabled
 pnut-ts -d myapp.spin2
 
-# Production: no debug code at all
+# production: no debug code at all
 pnut-ts myapp.spin2
 ```
 
----
+It is required for any debug output. Leave it off for the final build.
 
-## Mechanism 2: `DEBUG_DISABLE`
+## Mechanism 2: DEBUG_DISABLE
 
-### What it does
+`DEBUG_DISABLE` is a source-level switch. Set it to any non-zero integer constant and **every** debug statement in that object is dropped, even under `-d`. It is read per object, so a child object can switch itself off without touching its parent's statements. A value that is not an integer constant stops the compile with `DEBUG_DISABLE can only be defined as an integer constant`.
 
-`DEBUG_DISABLE` is a source-level kill switch. When set to any non-zero value, **all** debug statements are excluded from compilation, even when building with `-d`.
+Use it for a release build from source (change one constant and recompile), or in a library object so that its statements do not count against the parent's 255.
 
-### When to use it
-
-- **Release builds from source**: Toggle between debug and release without changing the build command
-- **Library/object files**: Disable debug in a child object so its debug statements don't count against the parent's 255-record budget
-- **Quick toggling**: Faster than editing a build script; change one constant and recompile
-
-### Record impact
-
-| Setting | Records consumed |
-|---------|-----------------|
-| `DEBUG_DISABLE = 0` (or not defined) | Normal compilation |
-| `DEBUG_DISABLE = 1` (any non-zero) | **0 records** |
-
-### Example
+| Setting | Records used |
+|---------|--------------|
+| `DEBUG_DISABLE = 0`, or not defined | Normal |
+| `DEBUG_DISABLE = 1` (any non-zero) | 0 from this object |
 
 ```spin2
 CON
-  RELEASE = 0                   ' Change to 1 for release
+  RELEASE = 0                   ' change to 1 for release
   DEBUG_DISABLE = RELEASE
 
-PUB main()
-  debug("Starting up")          ' Compiled only when RELEASE = 0
-  debug("Sensor: ", UDEC(val))  ' Compiled only when RELEASE = 0
+PUB main() | val
+  debug("Starting up")          ' compiled only when RELEASE = 0
+  debug("Sensor: ", UDEC(val))  ' compiled only when RELEASE = 0
 ```
 
-### Strength
+It removes all of an object's debug code at once, and it cannot keep your error messages while removing the tracing.
 
-Global, zero-effort elimination of all debug code. One constant controls everything.
+## Mechanism 3: DEBUG_MASK and debug[N]
 
-### Limitation
+`DEBUG_MASK` is a 32-bit constant where each bit turns on a debug channel from 0 to 31. A statement written `debug[N](...)` compiles only when bit N of the mask is set. **A disabled channel takes no code and no records.**
 
-All-or-nothing. You can't keep error messages while removing verbose tracing.
+PNut-TS does not require a version directive for `debug[N]`, and neither does the PNut source it follows. The [DEBUG-MASK Usage Guide](DEBUG-MASK-Usage-Guide.md) names `{Spin2_v46}` as the version that introduced it, so the examples below carry that directive.
 
----
+Use it when you are close to 255 records, when different people debug different subsystems, or when you want errors always visible and tracing optional.
 
-## Mechanism 3: `DEBUG_MASK` + `debug[N]()` (Selective Channels)
+| 80 debug statements per channel, 4 channels | Mask | Records |
+|----------------------------------------------|------|---------|
+| All 4 channels on | `%1111` | about 320, which would fail |
+| 2 channels on | `%0101` | about 160 |
+| Errors only | `%0001` | about 80 |
+| All channels off | `%0000` | 0 from channels (plain `debug()` still compiles) |
 
-### What it does
-
-`DEBUG_MASK` is a 32-bit constant where each bit enables a debug "channel" (0-31). Debug statements written as `debug[N](...)` are only compiled if bit N is set in the mask. **Disabled channels consume zero records.**
-
-**Requires:** `{Spin2_v46}` or later version directive.
-
-### When to use it
-
-- **Large projects** approaching the 255-record limit
-- **Multi-subsystem projects** where you only need to debug one area at a time
-- **Verbosity control** where you want errors always visible but trace messages optional
-- **Team projects** where different developers debug different subsystems
-
-### Record impact
-
-Only channels with their bit set in `DEBUG_MASK` generate records. Channels with cleared bits produce **zero code and zero records**.
-
-| Scenario (assume 80 debug stmts per channel) | Mask | Records |
-|-----------------------------------------------|------|---------|
-| All 4 channels enabled | `%1111` | ~320 (would FAIL) |
-| Only 2 channels enabled | `%0101` | ~160 |
-| Only errors enabled | `%0001` | ~80 |
-| All channels disabled | `%0000` | 0 (but regular `debug()` still compiles) |
-
-### Example: Channel-per-subsystem
+### Channel per Subsystem
 
 ```spin2
 {Spin2_v46}
 CON
-  ' Channel assignments (document these!)
-  CH_ERROR  = 0                 ' Error reporting
-  CH_MOTOR  = 1                 ' Motor control
-  CH_SENSOR = 2                 ' Sensor readings
-  CH_COMM   = 3                 ' Communication
+  ' channel assignments (write these down)
+  CH_ERROR  = 0                 ' error reporting
+  CH_MOTOR  = 1                 ' motor control
+  CH_SENSOR = 2                 ' sensor readings
+  CH_COMM   = 3                 ' communication
 
   ' === CHANGE THIS LINE TO CONTROL WHAT COMPILES ===
-  DEBUG_MASK = (1 << CH_ERROR) | (1 << CH_SENSOR)   ' Only errors + sensors
+  DEBUG_MASK = (1 << CH_ERROR) | (1 << CH_SENSOR)   ' errors and sensors
 
 PUB main() | sensorVal, motorSpeed
-  debug[CH_ERROR]("System OK")                       ' COMPILED (bit 0 set)
-  debug[CH_SENSOR]("Temp: ", SDEC(sensorVal))        ' COMPILED (bit 2 set)
-  debug[CH_MOTOR]("Speed: ", UDEC(motorSpeed))       ' SKIPPED (bit 1 clear)
-  debug[CH_COMM]("Packet TX")                        ' SKIPPED (bit 3 clear)
+  debug[CH_ERROR]("System OK")                       ' compiled (bit 0 set)
+  debug[CH_SENSOR]("Temp: ", SDEC(sensorVal))        ' compiled (bit 2 set)
+  debug[CH_MOTOR]("Speed: ", UDEC(motorSpeed))       ' skipped (bit 1 clear)
+  debug[CH_COMM]("Packet TX")                        ' skipped (bit 3 clear)
 ```
 
-### Example: Verbosity levels
+### Verbosity Levels
 
 ```spin2
 {Spin2_v46}
@@ -166,240 +167,215 @@ CON
   LVL_INFO  = 2
   LVL_TRACE = 3
 
-  VERBOSITY = 1                 ' Show errors and warnings only
+  VERBOSITY = 1                 ' show errors and warnings only
   DEBUG_MASK = (1 << (VERBOSITY + 1)) - 1   ' = %11
 
 PUB main()
-  debug[LVL_ERROR]("Fatal: null pointer")       ' COMPILED
-  debug[LVL_WARN]("Buffer 90% full")            ' COMPILED
-  debug[LVL_INFO]("Processing record 42")       ' SKIPPED
-  debug[LVL_TRACE]("Entering subroutine X")     ' SKIPPED
+  debug[LVL_ERROR]("Fatal: null pointer")       ' compiled
+  debug[LVL_WARN]("Buffer 90% full")            ' compiled
+  debug[LVL_INFO]("Processing record 42")       ' skipped
+  debug[LVL_TRACE]("Entering subroutine X")     ' skipped
 ```
 
-### Strength
+With the mask you can take a 400-statement project down to the 80 records you need right now. The cost is planning: you give each statement a channel as you write it, and a plain `debug()` is not affected by the mask.
 
-**Surgical control.** You pick exactly which categories of debug code compile. Disabled channels have zero overhead and consume zero records. You can bring a 400-statement project down to 80 compiled records by enabling only the channels you need right now.
+## Regular debug() Always Compiles
 
-### Limitation
-
-Requires upfront planning. You must assign channels when writing debug statements and use the `debug[N]()` syntax. Regular `debug()` statements are unaffected by the mask and always compile.
-
----
-
-## Important: Regular `debug()` Always Compiles
-
-Standard `debug()` statements (without a channel number) are **not** controlled by `DEBUG_MASK`. They compile whenever `-d` is used and `DEBUG_DISABLE` is not set.
+A plain `debug()` with no channel is **not** controlled by `DEBUG_MASK`. It compiles whenever `-d` is on and `DEBUG_DISABLE` is not set:
 
 ```spin2
 CON
-  DEBUG_MASK = 0                ' ALL channels disabled
+  DEBUG_MASK = 0                ' every channel disabled
 
 PUB main()
-  debug("I always compile")     ' YES - regular debug(), unaffected by mask
-  debug[0]("I am disabled")     ' NO  - channel 0 is masked off
+  debug("I always compile")     ' compiled: a plain debug() ignores the mask
+  debug[0]("I am disabled")     ' not compiled: channel 0 is masked off
 ```
 
-**Strategy tip:** Use regular `debug()` sparingly for critical always-on messages (boot confirmation, fatal errors). Use `debug[N]()` for everything else so you can control it with the mask.
+Keep plain `debug()` for the few messages you always want, such as a boot confirmation or a fatal error. Give everything else a channel.
 
----
+## Runtime Mechanisms
 
-## Runtime Mechanisms (Don't Reduce Record Count)
+These help with noise on the debug output. They do **not** help with the 255-record limit, because they still compile the record.
 
-These are useful tools, but they **do not** help you stay within the 255-record limit because they still compile the debug record.
+### DEBUG_COGS
 
-### `DEBUG_COGS` - Per-Cog Runtime Filtering
-
-An 8-bit mask controlling which cogs can produce debug output at runtime. Useful for silencing noisy cogs without recompiling, but every debug statement on every cog is still compiled and still consumes a record slot.
+An 8-bit mask of the cogs allowed to produce debug output at run time (bit 0 is cog 0). The compiler patches it into the debugger's cog-enable byte. Every statement on every cog is still compiled and still takes a slot.
 
 ```spin2
 CON
-  DEBUG_COGS = %00000001        ' Only cog 0 outputs debug
+  DEBUG_COGS = %00000001        ' only cog 0 produces debug output
 ```
 
-**Use for:** Reducing runtime debug noise in multi-cog applications.
-**Does NOT help with:** The 255-record limit.
+### debug(IF(...)) and debug(IFNOT(...))
 
-### `debug IF()` / `debug IFNOT()` - Conditional Output
-
-Evaluates a condition at runtime and suppresses the debug output if the condition is false. The debug record is still compiled.
+`IF` and `IFNOT` are the first item inside the parentheses of the `debug`. The condition is tested when the statement runs, and the output is suppressed when the test fails. The record is still compiled.
 
 ```spin2
 PUB main() | errorCount
-  debug IF(errorCount > 0)("Errors: ", UDEC(errorCount))   ' Always compiled, conditionally shown
+  debug(IF(errorCount > 0), "Errors: ", UDEC(errorCount))   ' always compiled, shown only when errorCount > 0
 ```
 
-**Use for:** Reducing runtime debug noise without recompiling.
-**Does NOT help with:** The 255-record limit.
+## Which Mechanism to Use
 
----
+| Situation | What to do |
+|-----------|------------|
+| Fewer than 100 debug statements | Plain `debug()` everywhere. You are well inside 255 |
+| 100 to 255 statements | Plain `debug()`, and watch the count in the listing. Give new subsystems a channel so you can switch them off later |
+| 255 or more, or growing toward it | `DEBUG_MASK` and `debug[N]()`. Give each subsystem a channel and enable only what you are working on |
+| Shipping a release | Leave off `-d`, or set `DEBUG_DISABLE = 1`. Either one gives zero debug code |
+| A reusable object | Set `DEBUG_DISABLE` in the object, or use documented channels, so its statements do not use the parent's budget |
+| A multi-cog project with too much output | `DEBUG_COGS` to silence cogs, and `IF`/`IFNOT` to filter. Neither reduces the record count |
 
-## Decision Flowchart: Which Mechanism to Use
+## Deduplication
 
-```
-Start: "I need debug output in my P2 project"
-  │
-  ├─ Project has < 100 debug statements?
-  │   └─ YES → Use regular debug() everywhere. You're well within 255.
-  │
-  ├─ Project has 100-255 debug statements?
-  │   └─ Use regular debug() but monitor your count.
-  │       Consider debug[N]() for new subsystems so you can
-  │       disable them later if you approach the limit.
-  │
-  ├─ Project has 255+ debug statements (or is growing toward it)?
-  │   └─ USE DEBUG_MASK + debug[N](). Assign channels to subsystems.
-  │       Enable only the channels you're actively debugging.
-  │
-  ├─ Shipping a release build?
-  │   └─ Either omit -d flag, or set DEBUG_DISABLE = 1.
-  │       Both produce zero debug overhead.
-  │
-  ├─ Writing a reusable object/library?
-  │   └─ Use DEBUG_DISABLE in the object so its debug statements
-  │       don't consume the parent project's record budget.
-  │       Or use debug[N]() with documented channel assignments.
-  │
-  └─ Multi-cog project with too much debug output at runtime?
-      └─ Use DEBUG_COGS to silence cogs you're not investigating.
-          Use debug IF()/IFNOT() for conditional runtime filtering.
-          (These don't reduce record count, only runtime output.)
-```
-
----
-
-## Deduplication: Free Savings
-
-The compiler automatically deduplicates identical debug records. Two calls to the exact same debug statement share one record slot:
+Records are compared byte for byte. Two identical statements share one slot:
 
 ```spin2
 PUB main()
-  debug("tick")                 ' Slot 1
+  debug("tick")                 ' slot 1
   waitms(100)
-  debug("tick")                 ' Reuses slot 1 (identical content)
+  debug("tick")                 ' reuses slot 1, identical content
   waitms(100)
-  debug("tock")                 ' Slot 2 (different content)
+  debug("tock")                 ' slot 2, different content
 ```
 
-This means:
-- Repeated identical debug statements in a loop cost only **one** slot
-- But `debug("val=", UDEC(x))` and `debug("val=", UDEC(y))` are different records (different variable references) and each consume a slot
+A statement in a loop, or in a method called from many places, is one statement and uses one slot. Statements are different when their text differs: a record holds the source text of each expression you print, so `debug("val=", UDEC(x))` and `debug("val=", UDEC(y))` are two records. Spacing does not matter, so `UDEC(x)` and `UDEC( x )` share one.
 
-**Strategy tip:** If you have debug statements inside frequently-called methods, the deduplication handles it automatically. You don't need to worry about loops or repeated calls inflating your record count.
+## Recommended Setups
 
----
-
-## Putting It All Together: Recommended Project Setup
-
-### Small project (< 100 debug statements)
+### Small Project, under 100 Statements
 
 ```spin2
 CON
   _clkfreq = 200_000_000
 
-PUB main()
+PUB main() | sensor
   debug("System starting")
-  debug("Sensor: ", SDEC(readSensor()))
-  ' Just use regular debug() everywhere. Simple and effective.
+  debug("Sensor: ", SDEC(sensor))
+  ' plain debug() everywhere is simple and enough
 ```
 
-### Medium project (100-200 debug statements)
+### Medium Project, 100 to 200 Statements
 
 ```spin2
 {Spin2_v46}
 CON
   _clkfreq = 200_000_000
 
-  ' Channel assignments
+  ' channel assignments
   CH_MAIN   = 0
   CH_SENSOR = 1
   CH_MOTOR  = 2
   CH_COMM   = 3
 
-  ' Enable channels you're currently debugging
+  ' enable the channels you are debugging now
   DEBUG_MASK = (1 << CH_MAIN) | (1 << CH_SENSOR)
 
-PUB main()
-  debug[CH_MAIN]("System starting")                  ' Compiled
-  debug[CH_SENSOR]("Temp: ", SDEC(readTemp()))        ' Compiled
-  debug[CH_MOTOR]("PWM: ", UDEC(dutyCycle))           ' Skipped
-  debug("CRITICAL: watchdog timeout!")                 ' Always compiled (no channel)
+PUB main() | temp, dutyCycle
+  debug[CH_MAIN]("System starting")                  ' compiled
+  debug[CH_SENSOR]("Temp: ", SDEC(temp))             ' compiled
+  debug[CH_MOTOR]("PWM: ", UDEC(dutyCycle))          ' skipped
+  debug("CRITICAL: watchdog timeout!")               ' always compiled, no channel
 ```
 
-### Large project (200+ debug statements)
+### Large Project, 200 or More Statements
 
 ```spin2
 {Spin2_v46}
 CON
   _clkfreq = 200_000_000
 
-  ' --- Debug channel plan ---
-  ' Channels 0-3:  Core subsystems
-  CH_ERROR  = 0                 ' Errors (always enabled in dev)
-  CH_INIT   = 1                 ' Initialization
-  CH_STATE  = 2                 ' State machine transitions
-  CH_PERF   = 3                 ' Performance metrics
+  ' --- debug channel plan ---
+  ' channels 0 to 3: core
+  CH_ERROR  = 0                 ' errors (on while developing)
+  CH_INIT   = 1                 ' initialization
+  CH_STATE  = 2                 ' state machine transitions
+  CH_PERF   = 3                 ' performance metrics
 
-  ' Channels 4-7:  Hardware subsystems
+  ' channels 4 to 7: hardware
   CH_SENSOR = 4
   CH_MOTOR  = 5
   CH_SERVO  = 6
   CH_LED    = 7
 
-  ' Channels 8-11: Communication
+  ' channels 8 to 11: communication
   CH_UART   = 8
   CH_SPI    = 9
   CH_I2C    = 10
   CH_CAN    = 11
 
   ' === ACTIVE DEBUG SELECTION ===
-  ' Enable only what you're investigating right now.
-  ' This keeps compiled records well under 255.
+  ' enable only what you are investigating right now
   DEBUG_MASK = (1 << CH_ERROR) | (1 << CH_SENSOR) | (1 << CH_I2C)
 
-  ' Runtime: only debug cogs 0 and 1
+  ' runtime: only debug cogs 0 and 1
   DEBUG_COGS = %00000011
 
-  ' Give terminal time to connect
+  ' give the terminal time to connect (milliseconds)
   DEBUG_DELAY = 500
 
-PUB main()
-  debug[CH_INIT]("Boot complete")                     ' Skipped (CH_INIT not in mask)
-  debug[CH_ERROR]("Self-test passed")                 ' Compiled
-  debug[CH_SENSOR]("Accel X: ", SDEC(ax))             ' Compiled
-  debug[CH_MOTOR]("RPM: ", UDEC(rpm))                 ' Skipped
-  debug[CH_I2C]("ACK from $", UHEX_BYTE(addr))        ' Compiled
+PUB main() | ax, rpm, addr
+  debug[CH_INIT]("Boot complete")                     ' skipped (CH_INIT not in the mask)
+  debug[CH_ERROR]("Self-test passed")                 ' compiled
+  debug[CH_SENSOR]("Accel X: ", SDEC(ax))             ' compiled
+  debug[CH_MOTOR]("RPM: ", UDEC(rpm))                 ' skipped
+  debug[CH_I2C]("ACK from $", UHEX_BYTE(addr))        ' compiled
 ```
 
----
+## Quick Reference
 
-## Quick Reference: Mechanism Comparison
-
-| | `-d` flag | `DEBUG_DISABLE` | `DEBUG_MASK` + `debug[N]()` | `DEBUG_COGS` | `debug IF()` |
+| | `-d` flag | `DEBUG_DISABLE` | `DEBUG_MASK` and `debug[N]` | `DEBUG_COGS` | `debug(IF(...))` |
 |---|---|---|---|---|---|
-| **Level** | Compile-time | Compile-time | Compile-time | Runtime | Runtime |
-| **Granularity** | All debug | All debug | Per channel (32) | Per cog (8) | Per statement |
-| **Eliminates records?** | Yes (all) | Yes (all) | Yes (per channel) | No | No |
-| **Eliminates code?** | Yes | Yes | Yes | No | No |
-| **Zero overhead?** | Yes | Yes | Yes (disabled channels) | No | No |
-| **Requires code changes?** | No (build flag) | CON constant | CON constant + `debug[N]` syntax | CON constant | Wrap each statement |
-| **Version requirement** | Base | Base | `{Spin2_v46}` | Base | Base |
-
----
+| **Level** | Compile time | Compile time | Compile time | Runtime | Runtime |
+| **Granularity** | All debug | One object | Per channel (32) | Per cog (8) | Per statement |
+| **Removes records?** | Yes, all | Yes, all of the object | Yes, per channel | No | No |
+| **Removes code?** | Yes | Yes | Yes | No | No |
+| **How you use it** | Build flag | `CON` constant | `CON` constant and `debug[N]` syntax | `CON` constant | Wrap each statement |
 
 ## Common Mistakes
 
-**1. Using `debug IF()` to manage record count**
-`debug IF(condition)(...)` still compiles the record. It only suppresses runtime output. If you're hitting the 255 limit, `debug IF()` won't help. Use `DEBUG_MASK` instead.
+1. **Using `debug(IF(...))` to manage record count.** The record is still compiled and the condition only filters the output. If you are at 255, use `DEBUG_MASK`.
 
-**2. Forgetting that regular `debug()` ignores the mask**
-`DEBUG_MASK = 0` disables all channels, but `debug("hello")` still compiles. Use `debug[N]()` syntax for statements you want to be maskable.
+2. **Expecting the mask to switch off a plain `debug()`.** `DEBUG_MASK = 0` disables every channel, and `debug("hello")` still compiles. Use `debug[N]()` for anything you want to mask.
 
-**3. Not defining `DEBUG_MASK` before using `debug[N]()`**
-If you write `debug[0]("test")` without defining `DEBUG_MASK`, you'll get a compile error. Always define the mask constant, even if you set it to `$FFFF_FFFF` to enable everything.
+3. **Using `debug[N]()` without defining `DEBUG_MASK`.** Compiling with `-d` stops with `DEBUG_MASK symbol must be defined for DEBUG[0..31] usage`. Define the mask, even as `$FFFF_FFFF` to enable everything. A channel number above 31 stops with `DEBUG mask bit-number must be 0..31`.
 
-**4. Using the same debug string with different variables and expecting deduplication**
-`debug("x=", UDEC(x))` and `debug("x=", UDEC(y))` are different records. Deduplication only helps when the entire record is byte-for-byte identical.
+4. **Expecting two statements with different variables to share a record.** `debug("x=", UDEC(x))` and `debug("x=", UDEC(y))` are different records. Deduplication needs the whole record to match.
+
+## How to Contribute
+
+This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:
+
+- File **Feature Requests** or **Issues** (describing things you are seeing while using our code) at the [Project Issue Tracking Page](https://github.com/ironsheep/PNut-TS/issues)
+- Fork this repo and then add your code to it. Finally, create a Pull Request to contribute your code back to this repository for inclusion with the projects code. See [Preparing a pull request](../../../BUILD-RUN.md#preparing-a-pull-request)
 
 ---
 
-*This guide covers debug strategy for the Parallax Propeller 2 as implemented in the PNut-TS compiler. For complete syntax reference, see [DEBUG-MASK-Usage-Guide.md](DEBUG-MASK-Usage-Guide.md).*
+> If you find this kind of written explanation useful, helpful I would be honored by your helping me out for a couple of :coffee:'s or :pizza: slices -or- you can support my efforts by contributing at my Patreon site!
+>
+> [![coffee](https://www.buymeacoffee.com/assets/img/custom_images/black_img.png)](https://www.buymeacoffee.com/ironsheep) &nbsp;&nbsp; -OR- &nbsp;&nbsp; [![Patreon](../../images/patreon.png)](https://www.patreon.com/IronSheep?fan_landing=true)[Patreon.com/IronSheep](https://www.patreon.com/IronSheep?fan_landing=true)
+
+---
+
+## Disclaimer and Legal
+
+Parallax, Propeller Spin, and the Parallax and Propeller Hat logos are trademarks of Parallax Inc., dba Parallax Semiconductor
+
+---
+
+## License
+
+Licensed under the MIT License.
+
+Follow these links for more information:
+
+### [Copyright](../../../copyright) | [License](../../../LICENSE)
+
+[maintenance-shield]: https://img.shields.io/badge/maintainer-stephen%40ironsheep%2ebiz-blue.svg?style=for-the-badge
+
+[license-shield]: https://img.shields.io/badge/License-MIT-yellow.svg
+
+[Release-shield]: https://img.shields.io/github/release/ironsheep/PNut-TS/all.svg
+
+[Issues-shield]: https://img.shields.io/github/issues/ironsheep/PNut-TS.svg
