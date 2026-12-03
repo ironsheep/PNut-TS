@@ -1,0 +1,46 @@
+' Report for regression testing
+' Run: 12/03/2026
+#
+' ---------------------------------------
+[000] 2: '' gen_cor_pre_brace_comment_state: generated from scripts/fixtures/fixtures.json row "cor_pre_brace_comment_state"; edit the row, not this file. Covers: src/classes/spinDocument.ts scanLineComments, blankCommentSpans: a directive inside a brace or doc comment opened after code or indentation, or on a line an inactive #ifdef skips, is comment text
+[001] 3: CON
+[002] 4:   X = 1 { mid-line comment left open
+[003] 5: #define INSIDE_MID
+[004] 6: }
+[005] 7:   { indented comment left open
+[006] 8: #define INSIDE_INDENT
+[007] 9: }
+[008] 10:   {{ indented doc comment left open
+[009] 11: #define INSIDE_DOC
+[010] 12: }}
+[011] 13:   Z = 3 { closed { nested } on its line }
+[012] 14:   W = 4 { a { nested } still open
+[013] 15:   more comment
+[014] 16: }, V = 5
+[015] 17: ' #ifdef NOPE
+[016] 22: ' #endif
+[017] 23: ' #ifdef INSIDE_MID
+[018] 25: ' #else
+[019] 26:   Y1 = 0
+[020] 27: ' #endif
+[021] 28: ' #ifdef INSIDE_INDENT
+[022] 30: ' #else
+[023] 31:   Y2 = 0
+[024] 32: ' #endif
+[025] 33: ' #ifdef INSIDE_DOC
+[026] 35: ' #else
+[027] 36:   Y3 = 0
+[028] 37: ' #endif
+[029] 38: ' #ifdef INSIDE_SKIP
+[030] 40: ' #else
+[031] 41:   Y4 = 0
+[032] 42: ' #endif
+[033] 43: DAT
+[034] 44:   s byte "a { b", 0 ' a tick { opens nothing
+[035] 45: ' #define AFTER_STRING
+[036] 46: ' #ifdef AFTER_STRING
+[037] 47:   t byte 1
+[038] 50: ' #endif
+[039] 51: PUB main()
+[040] 52: 
+' ---------------------------------------

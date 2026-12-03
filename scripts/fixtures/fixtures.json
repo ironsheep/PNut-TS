@@ -3956,6 +3956,13 @@
       "source": ["{Spin2_v55}", "#pragma exportdef FOO", "#pragma exportdef BAR", "#define GUARD_A 1", "#ifndef GUARD_A", "#define SIDE_ONE 1", "#elseifndef GUARD_B", "#define SIDE_TWO 2", "#endif", "{ lead }{{ inline doc }}", "{ lead }{{ doc opens here", " doc closes here }}", "PUB main() | i", "  i := 1"]
     },
     {
+      "id": "cor_pre_brace_comment_state",
+      "suite": "PREPROC-tests", "kind": "accept", "goldSource": "pnut-ts",
+      "covers": "src/classes/spinDocument.ts scanLineComments, blankCommentSpans: a directive inside a brace or doc comment opened after code or indentation, or on a line an inactive #ifdef skips, is comment text",
+      "note": "The .pre output is PNut-TS's own; PNut writes no preprocessed file. PNut finds directives with its elementizer (asm v52 p2com.asm 3461-3476), so none of the four hidden #defines runs there either; the compiled result is the pending accept row con_pre_directive_in_brace_comment.",
+      "source": ["{Spin2_v55}", "CON", "  X = 1 { mid-line comment left open", "#define INSIDE_MID", "}", "  { indented comment left open", "#define INSIDE_INDENT", "}", "  {{ indented doc comment left open", "#define INSIDE_DOC", "}}", "  Z = 3 { closed { nested } on its line }", "  W = 4 { a { nested } still open", "  more comment", "}, V = 5", "#ifdef NOPE", "  A = 1 { opened on a line the inactive branch skips", "#endif", "#define INSIDE_SKIP", "}", "#endif", "#ifdef INSIDE_MID", "  Y1 = 1", "#else", "  Y1 = 0", "#endif", "#ifdef INSIDE_INDENT", "  Y2 = 1", "#else", "  Y2 = 0", "#endif", "#ifdef INSIDE_DOC", "  Y3 = 1", "#else", "  Y3 = 0", "#endif", "#ifdef INSIDE_SKIP", "  Y4 = 1", "#else", "  Y4 = 0", "#endif", "DAT", "  s byte \"a { b\", 0 ' a tick { opens nothing", "#define AFTER_STRING", "#ifdef AFTER_STRING", "  t byte 1", "#else", "  t byte 0", "#endif", "PUB main()"]
+    },
+    {
       "id": "cor_con_int_fold_after_float_const",
       "suite": "SPIN-tests", "kind": "accept", "goldSource": "pnut",
       "covers": "src/classes/spinResolver.ts resolveExp: an integer fold of 1 + -3 in a method after a float constant was defined in CON (Spin2 constant folding is always integer)",
@@ -4068,8 +4075,8 @@
     {
       "id": "err_a_comment_open_midline",
       "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut", "expectLine": 3,
-      "note": "The preprocessor tracks only a brace comment opening at the start of a line, so this one reaches the elementizer (asm v52 p2com.asm 8738-8741). GOLD reports end of file, written-file line 5, one past the last line; expectLine cannot go past the source, so it holds the last line.",
-      "covers": "src/classes/spinElementizer.ts skipToLineWithNonDocCommentClose: a brace comment opened mid-line and never closed",
+      "note": "The preprocessor tracks a brace comment opened anywhere on a line and reports one still open at end of file, where PNut reports it (asm v52 p2com.asm 8738-8741). GOLD reports end of file, written-file line 5, one past the last line; expectLine cannot go past the source, so it holds the last line.",
+      "covers": "src/classes/spinDocument.ts preProcess end of file: a brace comment opened mid-line and never closed",
       "source": ["{Spin2_v55}", "PUB main()", "  return { oops"]
     },
     {

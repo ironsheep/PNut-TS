@@ -1,0 +1,51 @@
+{Spin2_v55}
+'' gen_cor_pre_brace_comment_state: generated from scripts/fixtures/fixtures.json row "cor_pre_brace_comment_state"; edit the row, not this file. Covers: src/classes/spinDocument.ts scanLineComments, blankCommentSpans: a directive inside a brace or doc comment opened after code or indentation, or on a line an inactive #ifdef skips, is comment text
+CON
+  X = 1 { mid-line comment left open
+#define INSIDE_MID
+}
+  { indented comment left open
+#define INSIDE_INDENT
+}
+  {{ indented doc comment left open
+#define INSIDE_DOC
+}}
+  Z = 3 { closed { nested } on its line }
+  W = 4 { a { nested } still open
+  more comment
+}, V = 5
+#ifdef NOPE
+  A = 1 { opened on a line the inactive branch skips
+#endif
+#define INSIDE_SKIP
+}
+#endif
+#ifdef INSIDE_MID
+  Y1 = 1
+#else
+  Y1 = 0
+#endif
+#ifdef INSIDE_INDENT
+  Y2 = 1
+#else
+  Y2 = 0
+#endif
+#ifdef INSIDE_DOC
+  Y3 = 1
+#else
+  Y3 = 0
+#endif
+#ifdef INSIDE_SKIP
+  Y4 = 1
+#else
+  Y4 = 0
+#endif
+DAT
+  s byte "a { b", 0 ' a tick { opens nothing
+#define AFTER_STRING
+#ifdef AFTER_STRING
+  t byte 1
+#else
+  t byte 0
+#endif
+PUB main()

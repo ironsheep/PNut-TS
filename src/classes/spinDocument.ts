@@ -69,6 +69,55 @@ export class PreprocessorError extends Error {
   }
 }
 
+/**
+ * Brace-comment state carried from one source line to the next.
+ *
+ * One instance per SpinDocument, created with the document and advanced exactly once
+ * per raw line by SpinDocument.scanLineComments() -- for every line, kept or skipped,
+ * directive or not. Everything that needs to know which characters of a line are
+ * comment reads that line's LineScan; nothing keeps a second copy of this state.
+ *
+ * The two fields are never both set: inside a '{' comment a '{{' only nests deeper,
+ * and inside a '{{' comment a '{' is text.
+ */
+export interface SubstState {
+  /** nesting depth of the '{ }' comment the next line begins inside; 0 when none */
+  braceDepth: number;
+  /** the next line begins inside a '{{ }}' doc comment, which the first '}}' closes */
+  docComment: boolean;
+}
+
+/** The kinds of non-code text a line scan reports. */
+export enum eLineSpan {
+  /** a '{ }' comment; nests */
+  LS_BRACE,
+  /** a '{{ }}' doc comment; does not nest */
+  LS_DOC,
+  /** a tick comment, from the tick to the end of the line */
+  LS_TICK,
+  /** a double-quoted string, quotes included */
+  LS_STRING
+}
+
+/** One run of non-code characters within a line. */
+export interface LineSpan {
+  kind: eLineSpan;
+  /** index of the first character */
+  start: number;
+  /** index just past the last character */
+  end: number;
+  /** the closing brace(s) or quote are inside this span; false when it runs on to the end of the line (always false for a tick comment) */
+  closes: boolean;
+}
+
+/** What one line holds, as found by SpinDocument.scanLineComments(). */
+export interface LineScan {
+  /** the line began inside a comment opened on an earlier line; spans[0] is its continuation and starts at 0 */
+  carriedIn: boolean;
+  /** the non-code runs of the line, left to right and not overlapping; everything between them is code */
+  spans: LineSpan[];
+}
+
 // The message is taken from the capture group rather than a fixed offset, so it is
 // immune both to leading indentation and to the two directives differing in length.
 const ERROR_DIRECTIVE = /^\s*#error\s+(.*)$/i;
@@ -211,9 +260,9 @@ export class SpinDocument {
   private trailerComments: string[] = [];
   private gatheringHeaderComment: boolean = true;
   private gatheringTrailerComment: boolean = true;
-  private inDocComment: boolean = false;
-  private inNonDocComment: boolean = false;
-  private nonDocNestCount: number = 0;
+  // brace-comment state carried from one source line to the next; advanced exactly
+  // once per raw line by scanLineComments(), whether or not the line is kept
+  private substState: SubstState = { braceDepth: 0, docComment: false };
   // PNut-ts version number handling for this .spin2 file
   private defaultVersion: number = 41;
   private legalVersions: number[] = [41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55];
@@ -505,44 +554,51 @@ export class SpinDocument {
     // Process raw-lines into file content lines w/original line numbers based on #ifdef/#ifndef, etc. directives
     this.logMessage(`SpinPP: preProcess() file=[${this.fileBaseName}], id=(${this.fileId})- ENTRY`);
     let replaceCurrent: string = ``;
+    // the open '{' comment carried into the next line was opened on a code line, so its
+    // lines are emitted as written rather than blanked (see the code-line case below)
+    let passCarriedComment: boolean = false;
     for (let lineIdx = 0; lineIdx < this.rawLines.length; lineIdx++) {
       let skipThisline: boolean = false;
       let forceKeepThisline: boolean = false;
       let insertTextLines: TextLine[] = [];
       let currLine = this.rawLines[lineIdx];
       this.logMessage(`SpinPP: currLine[${lineIdx}]: [${currLine}](${currLine.length})`);
-      if (this.inNonDocComment) {
+      // Every line advances the carried comment state, whatever happens to it below:
+      // a line skipped by an inactive #ifdef can still open or close a comment, as in
+      // PNut, whose preprocessor reads every line with the elementizer
+      // (REF-V52A/p2com.asm:3465-3476).
+      const lineScan: LineScan = this.scanLineComments(currLine, this.substState);
+      const carriedKind: eLineSpan | undefined = lineScan.carriedIn ? lineScan.spans[0].kind : undefined;
+      if (carriedKind === eLineSpan.LS_BRACE && passCarriedComment) {
+        // continuing a '{..' comment a code line opened: emitted as written, never a
+        // directive, until the line that closes it
+        this.logMessage(`SpinPP: IN-{ (code): pass through [${currLine}]`);
+        passCarriedComment = this.substState.braceDepth > 0;
+      } else if (carriedKind === eLineSpan.LS_BRACE) {
         // continuing a '{..' non-doc comment opened on an earlier line. Tested before the
-        // tick test: inside a brace comment a leading tick is comment text, not a line
-        // comment, so a '}' after it still closes (PNut p2com.asm @@bcom3).
+        // tick and directive tests: inside a brace comment a leading tick or '#' is
+        // comment text, so a '}' after a tick still closes (PNut p2com.asm @@bcom3) and
+        // a '#define' is never run.
         if (/^\s*'/.test(currLine)) {
           this.recordComment(currLine, lineIdx);
         }
-        const [tmpLine, depth, enteredDocComment] = this.blankNonDocComments(currLine, this.nonDocNestCount);
-        this.nonDocNestCount = depth;
-        this.inNonDocComment = depth > 0;
-        this.inDocComment = enteredDocComment;
         // whatever follows the closing '}' is source, as in PNut -- emit it
-        currLine = tmpLine.trimEnd();
+        currLine = this.blankCommentSpans(currLine, lineScan, true).trimEnd();
         if (currLine.trim().length == 0) {
           this.logMessage(`SpinPP: IN-{: Line is comment [${this.rawLines[lineIdx]}]`);
           skipThisline = true; // is comment but let's skip emitting it
         }
+      } else if (carriedKind === eLineSpan.LS_DOC) {
+        // continuing a '{{..' doc comment opened on an earlier line. Its text is kept for
+        // the elementizer, which handles a multi-line doc comment itself. Tested before
+        // the tick and directive tests for the same reason as the '{' case above.
+        const docSpan: LineSpan = lineScan.spans[0];
+        // record only comment portion of line
+        this.recordComment(docSpan.closes ? currLine.substring(0, docSpan.end - 1) : currLine, lineIdx);
+        currLine = this.blankOpenComment(currLine, lineScan);
       } else if (/^\s*'/.test(currLine)) {
         // have single line non-doc (') or doc ('') comment
         this.recordComment(currLine, lineIdx);
-      } else if (this.inDocComment) {
-        // handle {{..}}
-        const docClosePosn: number = currLine.indexOf('}}');
-        // record only comment portion of line
-        if (docClosePosn == -1) {
-          this.recordComment(currLine, lineIdx);
-        } else {
-          this.recordComment(currLine.substring(0, docClosePosn + 1), lineIdx);
-        }
-        if (docClosePosn != -1) {
-          this.inDocComment = false;
-        }
       } else if (/^\s*#/.test(currLine)) {
         // handle preprocessor #directive
         this.gatheringHeaderComment = false; // no more gathering once we hit text
@@ -839,36 +895,32 @@ export class SpinDocument {
         } else if (currLine.match(/^\s*#-*[0-9%$]+\s*,*|^\s*#_*[A-Za-z_]+\s*,*/)) {
           // ignore these enumeration starts, they are not meant to be directives
           this.logMessage(`SpinPP: SKIP ENUM [${currLine}]`);
+          // a comment left open here is code-line text: passed through, as below
+          passCarriedComment = this.substState.braceDepth > 0;
         } else {
           // generate error! vs. throwing exception
           this.reportError('Undefined symbol', lineIdx, eDiagnosticSeverity.DS_FATAL);
           skipThisline = true;
         }
       } else if (currLine.startsWith('{{')) {
-        // handle start of doc-comment {{..}}
-        if (!currLine.substring(2).includes('}}')) {
-          this.inDocComment = true;
-        }
+        // handle start of doc-comment {{..}}: its text is kept for the elementizer
         if (this.gatheringHeaderComment) {
           this.logMessage(`SpinPP: hdrCmt++[${currLine}]`);
           this.headerComments.push(new TextLine(this.fileId, currLine, lineIdx));
         }
+        currLine = this.blankOpenComment(currLine, lineScan);
       } else if (currLine.startsWith('{')) {
         // starting a line with a non-doc comment, could be one of many cases...
         // if we are positioned at the start of a '{.{..}.}' non-doc comment then skip lines until
         // NOTE: handle case where {..}{..} (the nondoc-comments are back to back with/without spaces in-between)
-        const [tmpLine, depth, enteredDocComment] = this.blankNonDocComments(currLine, 0);
-        this.nonDocNestCount = depth;
-        this.inNonDocComment = depth > 0;
-        this.inDocComment = enteredDocComment;
         if (this.gatheringHeaderComment) {
           this.logMessage(`SpinPP: hdrCmt++[${currLine}]`);
           this.headerComments.push(new TextLine(this.fileId, currLine, lineIdx));
         }
         // source outside the comment(s) is emitted, even when a comment stays open past EOL
-        currLine = tmpLine.trimEnd();
+        currLine = this.blankCommentSpans(currLine, lineScan, true).trimEnd();
         if (currLine.trim().length == 0) {
-          if (this.inNonDocComment) {
+          if (this.substState.braceDepth > 0) {
             this.logMessage(`SpinPP: STRT-{: Line is comment [${this.rawLines[lineIdx]}]`);
             skipThisline = true; // is comment but let's skip emitting it
           } else {
@@ -882,6 +934,11 @@ export class SpinDocument {
         this.gatheringHeaderComment = false; // no more gathering once we hit text
         this.gatheringTrailerComment = true; // from here on out, we are...
         this.trailerComments = []; // but every non-comment line we clear all we have so we only get final comments
+        // A '{' comment opened after indentation or after code and left open is passed
+        // through as written, with every line it covers: a comment spanning lines is how
+        // Spin2 continues a statement, f(a, { note <newline> } b), so blanking it would
+        // cut the statement in two. The elementizer reads the comment itself.
+        passCarriedComment = this.substState.braceDepth > 0;
       }
 
       // ifSideKeepsCode || inIfSide
@@ -932,26 +989,42 @@ export class SpinDocument {
     }
     this.getVersionFromHeader(this.headerComments);
 
-    // An #ifdef/#ifndef the author never closed does not fail on its own -- it just
-    // ends at EOF, leaving the rest of the file's inclusion decided by a block that
-    // was never finished. PNut's wording and position (REF-V52A/p2com.asm:3629): the
-    // error lands on the END OF FILE line, the empty entry after a trailing newline,
-    // else the final line itself.
-    if (this.inIfDef()) {
-      const unclosedLevel: PreProcState | undefined = this.currIfDef();
-      if (unclosedLevel !== undefined) {
-        this.reportError(`Expected #ENDIF`, this.rawLines.length - 1, eDiagnosticSeverity.DS_FATAL);
-      }
-    }
-
     // A '{' comment still open at EOF swallowed every line after it. PNut stops here
     // with 'Expected "}"' at the END OF FILE (REF-V52A/p2com.asm @@error_bcom2 ->
     // error_erb, pointer left at EOF; Windows GOLD pperr_unterminated_brace_comment).
     // This pass skips comment lines, so the elementizer never reaches EOF inside the
     // comment to say so -- report it here. The last rawLines entry is PNut's EOF line:
     // the empty entry after a trailing newline, else the final line itself.
-    if (this.inNonDocComment) {
+    const braceCommentOpenAtEof: boolean = this.substState.braceDepth > 0;
+    if (braceCommentOpenAtEof) {
       this.reportError(`Expected "}"`, this.rawLines.length - 1, eDiagnosticSeverity.DS_FATAL);
+    }
+
+    // A '{{' doc comment still open at EOF: PNut stops with 'Expected "}}"' at the END
+    // OF FILE (REF-V52A/p2com.asm @@error_bdoc -> error_erbb, 8743-8746, 2305; Windows
+    // GOLD err_a_erbb). The elementizer would say the same on the same line, but only
+    // for lines this pass emits -- a doc comment opened on a line an inactive #ifdef
+    // skips never reaches it -- so it is reported here, on the same EOF line as above.
+    const docCommentOpenAtEof: boolean = this.substState.docComment;
+    if (docCommentOpenAtEof) {
+      this.reportError(`Expected "}}"`, this.rawLines.length - 1, eDiagnosticSeverity.DS_FATAL);
+    }
+
+    // An #ifdef/#ifndef the author never closed does not fail on its own -- it just
+    // ends at EOF, leaving the rest of the file's inclusion decided by a block that
+    // was never finished. PNut's wording and position (REF-V52A/p2com.asm:3629): the
+    // error lands on the END OF FILE line, the empty entry after a trailing newline,
+    // else the final line itself.
+    // Not reported under an open '{' or '{{' comment, which may have swallowed the
+    // #endif: PNut's preprocessor reads that comment with the elementizer and stops at
+    // its 'Expected "}"' (p2com.asm:8573-8575, 8738-8741) or 'Expected "}}"'
+    // (p2com.asm:2305, 8743-8746) before it reaches its own end-of-file #ENDIF test
+    // (p2com.asm:3478-3479), so that is the only error.
+    if (this.inIfDef() && !braceCommentOpenAtEof && !docCommentOpenAtEof) {
+      const unclosedLevel: PreProcState | undefined = this.currIfDef();
+      if (unclosedLevel !== undefined) {
+        this.reportError(`Expected #ENDIF`, this.rawLines.length - 1, eDiagnosticSeverity.DS_FATAL);
+      }
     }
 
     // Every diagnostic has already been written to stderr as it was detected, so
@@ -1039,63 +1112,122 @@ export class SpinDocument {
     return substitutedLine;
   }
 
-  private blankNonDocComments(line: string, depthIn: number): [string, number, boolean] {
-    // Blank every '{..}' non-doc comment character on this line, starting at nesting depth
-    // depthIn (> 0 when the line begins inside a comment opened on an earlier line).
-    // Returns [blanked line, depth at end of line, entered a doc comment].
-    //
-    // The rules are PNut's own elementizer (REF-V52A/p2com.asm:8450-8582), the same ones
-    // spinElementizer applies -- this scan must agree with it or lines go missing:
-    //  - inside a non-doc comment ONLY '{' and '}' matter: they nest, and every other
-    //    character -- a tick, a quote -- is comment text.
-    //  - outside a comment a tick starts a line comment: the rest of the line is NOT
-    //    scanned, so braces after it ('  ' $2f: += {[') open and close nothing.
-    //  - outside a comment a double-quoted string runs to the next '"' (no escapes), and
-    //    braces inside it are string text.
-    //  - an unmatched '}' outside a comment is left in place: the elementizer reports it
-    //    with PNut's wording. Depth never goes negative.
-    //  - '{{' outside a comment opens a doc comment, closed by the first '}}' (no nesting).
-    //    Closed on this line, it is blanked; left open, the text is kept for the
-    //    elementizer, which handles a multi-line doc comment itself.
-    let depth: number = depthIn;
-    let enteredDocComment: boolean = false;
-    let insideString: boolean = false;
-    const chars: string[] = line.split('');
-    for (let i = 0; i < chars.length; i++) {
-      const char: string = chars[i];
-      if (depth > 0) {
-        if (char === '{') {
-          depth++;
-        } else if (char === '}') {
-          depth--;
+  /**
+   * Find the comments and strings on one source line, and advance the carried
+   * brace-comment state past it. This is the one place that state changes; call it
+   * exactly once per raw line, in order.
+   *
+   * The rules are PNut's own elementizer (REF-V52A/p2com.asm:8450-8582), the same ones
+   * spinElementizer applies -- this scan must agree with it or lines go missing:
+   *  - inside a non-doc comment ONLY '{' and '}' matter: they nest, and every other
+   *    character -- a tick, a quote -- is comment text.
+   *  - inside a doc comment only '}}' matters: the first one closes it (no nesting).
+   *  - outside a comment a tick starts a line comment: the rest of the line is NOT
+   *    scanned, so braces after it ('  ' $2f: += {[') open and close nothing.
+   *  - outside a comment a double-quoted string runs to the next '"' (no escapes), and
+   *    braces inside it are string text. A string never runs on to the next line.
+   *  - an unmatched '}' outside a comment is code: the elementizer reports it with
+   *    PNut's wording. Depth never goes negative.
+   *  - outside a comment a backtick (a DEBUG backtick string) ends the scan, as a tick
+   *    does: no brace after it opens or closes a comment here.
+   *  - outside a comment '{{' opens a doc comment and '{' a non-doc comment.
+   *
+   * @param line the raw source line
+   * @param state the document's carried state: read as the line's start, left as its end
+   * @returns the line's comment and string spans
+   */
+  private scanLineComments(line: string, state: SubstState): LineScan {
+    const spans: LineSpan[] = [];
+    const carriedIn: boolean = state.braceDepth > 0 || state.docComment;
+    const length: number = line.length;
+    // a doc comment beginning at 'start', its closer searched for from 'from'
+    const scanDocComment = (start: number, from: number): number => {
+      const closePosn: number = line.indexOf('}}', from);
+      const closes: boolean = closePosn !== -1;
+      const end: number = closes ? closePosn + 2 : length;
+      state.docComment = !closes;
+      spans.push({ kind: eLineSpan.LS_DOC, start, end, closes });
+      return end;
+    };
+    // a non-doc comment beginning at 'start' at depth state.braceDepth, nesting scanned from 'from'
+    const scanBraceComment = (start: number, from: number): number => {
+      let end: number = from;
+      while (end < length && state.braceDepth > 0) {
+        if (line[end] === '{') {
+          state.braceDepth++;
+        } else if (line[end] === '}') {
+          state.braceDepth--;
         }
-        chars[i] = ' ';
-      } else if (insideString) {
-        insideString = char !== '"';
-      } else if (char === '"') {
-        insideString = true;
+        end++;
+      }
+      spans.push({ kind: eLineSpan.LS_BRACE, start, end, closes: state.braceDepth === 0 });
+      return end;
+    };
+    let i: number = 0;
+    if (state.docComment) {
+      i = scanDocComment(0, 0);
+    } else if (state.braceDepth > 0) {
+      i = scanBraceComment(0, 0);
+    }
+    while (i < length) {
+      const char: string = line[i];
+      if (char === '"') {
+        const closePosn: number = line.indexOf('"', i + 1);
+        const end: number = closePosn !== -1 ? closePosn + 1 : length;
+        spans.push({ kind: eLineSpan.LS_STRING, start: i, end, closes: closePosn !== -1 });
+        i = end;
       } else if (char === "'") {
-        break; // line comment: the rest of the line is comment text
-      } else if (char === '{' && chars[i + 1] === '{') {
-        const docClosePosn: number = line.indexOf('}}', i + 2);
-        if (docClosePosn === -1) {
-          enteredDocComment = true;
-          break;
-        }
-        for (let j = i; j < docClosePosn + 2; j++) {
-          chars[j] = ' ';
-        }
-        i = docClosePosn + 1;
+        spans.push({ kind: eLineSpan.LS_TICK, start: i, end: length, closes: false });
+        i = length;
+      } else if (char === '`') {
+        // a DEBUG backtick string: the elementizer reads a brace inside it as string
+        // text, except one right after the backtick, which it reads as a comment. The
+        // scan stops here, so the rest of the line opens and closes nothing and is left
+        // to the elementizer.
+        i = length;
+      } else if (char === '{' && line[i + 1] === '{') {
+        i = scanDocComment(i, i + 2);
       } else if (char === '{') {
-        depth = 1;
-        chars[i] = ' ';
+        state.braceDepth = 1;
+        i = scanBraceComment(i, i + 1);
+      } else {
+        i++;
       }
     }
-    const blankedLine: string = chars.join('');
-    if (blankedLine !== line) {
-      this.logMessage(`SpinPP: blankNDC() depth (${depthIn})->(${depth}) [${line}] -> [${blankedLine}]`);
+    return { carriedIn, spans };
+  }
+
+  /**
+   * Replace comment characters on a line with spaces, keeping every column.
+   *
+   * @param closedToo true: blank every '{ }' comment and every '{{ }}' comment that closes
+   *  on this line. false: blank only a '{ }' comment still open at the end of the line,
+   *  so a comment that closes on its own line stays as written. A doc comment left
+   *  open is never blanked: its text is kept for the elementizer, which handles a
+   *  multi-line doc comment itself.
+   */
+  private blankCommentSpans(line: string, lineScan: LineScan, closedToo: boolean): string {
+    let blankedLine: string = line;
+    for (const span of lineScan.spans) {
+      const blankIt: boolean =
+        span.kind === eLineSpan.LS_BRACE ? closedToo || !span.closes : span.kind === eLineSpan.LS_DOC && closedToo && span.closes;
+      if (blankIt) {
+        blankedLine = blankedLine.substring(0, span.start) + ' '.repeat(span.end - span.start) + blankedLine.substring(span.end);
+      }
     }
-    return [blankedLine, depth, enteredDocComment];
+    if (blankedLine !== line) {
+      this.logMessage(`SpinPP: blankCS(${closedToo}) depth->(${this.substState.braceDepth}) [${line}] -> [${blankedLine}]`);
+    }
+    return blankedLine;
+  }
+
+  /**
+   * A line whose '{ }' comment is still open at its end loses that comment's opening
+   * part, and trailing space; any other line is returned exactly as written.
+   */
+  private blankOpenComment(line: string, lineScan: LineScan): string {
+    const blankedLine: string = this.blankCommentSpans(line, lineScan, false);
+    return blankedLine !== line ? blankedLine.trimEnd() : line;
   }
 
   private commentOut(line: string): string {
