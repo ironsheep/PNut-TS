@@ -185,18 +185,6 @@
       "class": "process",
       "verified": null
     },
-    "DOCs/voicing/README.md": {
-      "class": "process",
-      "verified": "1.55.2"
-    },
-    "DOCs/voicing/Usage-Guide-Voicing.md": {
-      "class": "process",
-      "verified": "1.55.2"
-    },
-    "DOCs/voicing/Shipped-Docs-Voicing.md": {
-      "class": "process",
-      "verified": "1.55.2"
-    },
     "TEST/MAP-tests/README.md": {
       "class": "process",
       "verified": null
@@ -259,7 +247,7 @@
         "object-cache"
       ],
       "verified": "1.55.8",
-      "note": "Describes the SHIPPED cache mechanism. The roadmap documents under DOCs/roadmaps/ argue decisions; this one describes behavior."
+      "note": "Describes the SHIPPED cache mechanism. The roadmap and analysis documents kept as local process records argue decisions; this one describes behavior."
     },
     "DOCs/internals/MAP-File-Format.md": {
       "class": "governed",
@@ -620,101 +608,7 @@
       "verified": null,
       "note": "Punch list 13d, closed 2026-09-17: was classed generated with no generator, frozen at v1.51.7 for two releases. Reclassified hand-maintained; a real generator (scripts/generate-coverage-report.js, npm run coverage-report) now owns the one mechanically-derivable part (the Measured Snapshot section, fenced by GENERATED:BEGIN/END markers) and everything else is hand-authored narrative."
     },
-    "DOCs/internals/DEBUG-Statement-Quoting-Briefing-for-Doc-Agents.md": {
-      "class": "historical"
-    },
-    "DOCs/internals/LUT-Immediate-Addressing-Briefing-for-Doc-Agents.md": {
-      "class": "historical"
-    },
-    "DOCs/internals/DEBUG-WINDOW-ToO-COMPLETENESS-AUDIT.md": {
-      "class": "historical"
-    },
-    "DOCs/internals/Forum-WAITSEx-WC-Without-SETQ-2026-07-04.md": {
-      "class": "historical"
-    },
-    "DOCs/internals/RDPIN-C-Flag-Bit31-vs-FlexSpin-2026-07-05.md": {
-      "class": "historical"
-    },
-    "DOCs/internals/PKG-STUDY.md": {
-      "class": "historical"
-    },
-    "DOCs/analysis/Default-Parameters-Feasibility.md": {
-      "class": "historical"
-    },
-    "DOCs/analysis/Spin2-Interpreter-Analysis.md": {
-      "class": "historical"
-    },
-    "DOCs/analysis/Spin2-Interpreter-Analysis-Chip-Feedback.md": {
-      "class": "historical"
-    },
-    "DOCs/analysis/Spin2-Interpreter-Analysis-Round2-Findings.md": {
-      "class": "historical"
-    },
-    "DOCs/analysis/Spin2-Interpreter-Analysis-Round4-Findings.md": {
-      "class": "historical"
-    },
-    "DOCs/analysis/Spin2-Interpreter-Analysis-Round5-Findings.md": {
-      "class": "historical"
-    },
     "DOCs/language-specification/documentation/PASM2-SPIN2-Language-Specification-Extraction-Roadmap.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/Architectural-Extraction-Roadmap.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/CLI-Robustness-Sprint-Plan.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/2026-08-08-CLI-Robustness-CLOSEOUT.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/2026-08-08-CLI-Robustness-Retrospective.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/Preprocessor-Symbol-Correctness-Sprint-Plan.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/2026-08-09-Preproc-Symbols-CLOSEOUT.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/2026-08-09-Preproc-Symbols-Retrospective.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/2026-08-09-Punch-List-Archive.md": {
-      "class": "historical",
-      "note": "Dated punch-list sweep archive; a record of what was outstanding at that closeout"
-    },
-    "DOCs/roadmaps/completed/Object-Cache-Transitive-Invalidation-Sprint-Plan.md": {
-      "class": "historical",
-      "note": "Archived at closeout 2026-08-24; lifecycle marker at head points to the closeout audit"
-    },
-    "DOCs/roadmaps/completed/2026-08-24-Object-Cache-Transitive-Invalidation-CLOSEOUT.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/2026-09-19-Map-Instance-Correctness-Retrospective.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/2026-08-24-Object-Cache-Transitive-Invalidation-Retrospective.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/2026-09-14-Punch-List-Archive.md": {
-      "class": "historical",
-      "note": "Dated punch-list sweep archive; never re-edited (punch-list-maintenance rule)"
-    },
-    "DOCs/roadmaps/completed/2026-08-24-Punch-List-Archive.md": {
-      "class": "historical",
-      "note": "Dated punch-list sweep archive; never re-edited (punch-list-maintenance rule)"
-    },
-    "DOCs/roadmaps/Compiler-Subsystem-Extraction-Roadmap.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/Coverage-100-Sprint-Plan.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/Dead-Code-Elimination-Opportunities-Study.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/Multi-Error-Reporting-Compiler-Roadmap.md": {
       "class": "historical"
     },
     "DOCs/roadmaps/Object-Cache-Correctness-Analysis.md": {
@@ -725,104 +619,6 @@
       ],
       "verified": "1.55.4",
       "note": "Living cache-correctness analysis; amended by each cache sprint. Reclassified from historical 2026-08-21 after row A8 was disproven."
-    },
-    "DOCs/roadmaps/Object-Cache-Future-Enhancements.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/Test-Coverage-Improvement-Roadmap.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/Test-Suite-Punch-List.md": {
-      "class": "governed",
-      "covers": [],
-      "verified": null,
-      "note": "PUNCH_LIST_DOC \u2014 active list, swept at every sprint closeout"
-    },
-    "DOCs/roadmaps/completed/BigInt-to-Number-Research.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/Compiler-Listing-Enhancement-Plan.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/Compiler-Listing-Enhancement-Proposal.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/Distiller-Extraction-Roadmap.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/Distiller-Extraction-Sprint-Plan.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/Early-Deduplication-Fix-Plan.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/Performance-Analysis-and-Optimization-Roadmap.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/Performance-Optimization-Ledger.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/Performance-Optimization-Sprint-Plan.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/Persistent-Object-Cache-Plan.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/v52a-IMPLEMENTATION/V52A_IMPLEMENTATION_GUIDE.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/v52a-IMPLEMENTATION/V52A_LANGUAGE_REFERENCE_ADDITIONS.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/v52a-IMPLEMENTATION/v52a_CHANGES.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/v53-IMPLEMENTATION/V53_IMPLEMENTATION_GUIDE.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/v53-IMPLEMENTATION/V53_LANGUAGE_REFERENCE_ADDITIONS.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/v53-IMPLEMENTATION/v53_CHANGES.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/v54-IMPLEMENTATION/V54_IMPLEMENTATION_GUIDE.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/v54-IMPLEMENTATION/V54_LANGUAGE_REFERENCE_ADDITIONS.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/v54-IMPLEMENTATION/V54_SPRINT_PLAN.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/v54-IMPLEMENTATION/v54_CHANGES.md": {
-      "class": "historical"
-    },
-    "REF/chat-240124-0139.md": {
-      "class": "historical"
-    },
-    "DOCs/handoff/README.md": {
-      "class": "process",
-      "note": "Index + convention for external-agent handoff folders; lists what is currently outstanding"
-    },
-    "DOCs/handoff/p2kb/RFVAR-RFVARS-reference.md": {
-      "class": "historical",
-      "note": "P2KB / Spin2-extension handoff (2026-11-04); outstanding until applied, then archived. Pending signal is carried by DOCs/handoff/README.md"
-    },
-    "DOCs/roadmaps/completed/Map-Instance-Correctness-Sprint-Plan.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/2026-09-19-Map-Instance-Correctness-CLOSEOUT.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/2026-09-19-Map-Instance-Correctness-task-export.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/2026-09-19-Punch-List-Archive.md": {
-      "class": "historical"
-    },
-    "DOCs/roadmaps/completed/2026-11-06-Punch-List-Archive.md": {
-      "class": "historical"
     }
   }
 }

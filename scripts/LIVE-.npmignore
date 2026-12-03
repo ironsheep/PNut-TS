@@ -19,6 +19,7 @@ tsconfig.json
 dist/
 DOCs/
 LogFiles/
+PROCESS/
 pkgs*/
 REF/
 scripts/

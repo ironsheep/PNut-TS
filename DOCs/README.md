@@ -27,17 +27,11 @@ Documents that explain how the existing compiler works:
 **DEBUG windows**
 
 - **[DEBUG-WINDOW-DIRECTIVE-MATRIX.md](internals/DEBUG-WINDOW-DIRECTIVE-MATRIX.md)** - Which directives each debug window accepts
-- **[DEBUG-WINDOW-ToO-COMPLETENESS-AUDIT.md](internals/DEBUG-WINDOW-ToO-COMPLETENESS-AUDIT.md)** - Audit record for the window ToOs
 - Per-window theories of operation live in **[internals/theory-of-operations/](internals/theory-of-operations/)** (BITMAP, FFT, LOGIC, MIDI, PLOT, SCOPE, SCOPE_XY, SPECTRO, TERM)
 
 **Usage guides** - task-oriented guides for writing Spin2/PASM2 live in
 **[internals/usage-guides/](internals/usage-guides/)** and
 **[internals/usage-guides-new/](internals/usage-guides-new/)**.
-
-**Findings and briefings** - short records aimed at documentation agents and at
-the P2 Knowledge Base: DEBUG statement quoting, LUT immediate addressing, the
-RDPIN C flag, XBYTE SETQ/SETQ2, WAITSEx, and several P2KB update requests. See
-the directory listing.
 
 ### `/language-specification/` - PASM2/SPIN2 Language Specification Package
 Complete language specification and IDE integration package for Parallax Propeller 2 development:
@@ -47,38 +41,17 @@ Complete language specification and IDE integration package for Parallax Propell
 - **IDE integration files** for VS Code, Sublime, Atom, Vim, Emacs
 - **Automated extraction pipeline** for maintaining sync with compiler changes
 
-### `/voicing/` - How We Write What We Publish
-Voice and content standards for the project's documents. Read the shared core
-first; each artifact then has a short guide of its own:
+### `/roadmaps/` - Object Cache Analysis
 
-- **[README.md](voicing/README.md)** - Shared core: audience, evidence-grounding, no-internals rule, voice. Applies to everything we publish
-- **[Usage-Guide-Voicing.md](voicing/Usage-Guide-Voicing.md)** - The usage guides under `/internals/usage-guides*/`
-
-### `/roadmaps/` - Future Improvement Plans
-Strategic plans for architectural improvements and optimizations:
-
-- **[Test-Suite-Punch-List.md](roadmaps/Test-Suite-Punch-List.md)** - The active punch list: everything outstanding, read at every sprint's scope call
-- **[Architectural-Extraction-Roadmap.md](roadmaps/Architectural-Extraction-Roadmap.md)** - Major class extraction opportunities
-- **[Compiler-Subsystem-Extraction-Roadmap.md](roadmaps/Compiler-Subsystem-Extraction-Roadmap.md)** - Subsystem extraction plan
-- **[Multi-Error-Reporting-Compiler-Roadmap.md](roadmaps/Multi-Error-Reporting-Compiler-Roadmap.md)** - Reporting more than one error per compile
 - **[Object-Cache-Correctness-Analysis.md](roadmaps/Object-Cache-Correctness-Analysis.md)** - The living analysis behind the cache's correctness work
-- **[Object-Cache-Future-Enhancements.md](roadmaps/Object-Cache-Future-Enhancements.md)** - Cache work considered and not yet scheduled
-- **[Test-Coverage-Improvement-Roadmap.md](roadmaps/Test-Coverage-Improvement-Roadmap.md)** - Coverage plan (figures date from v1.51.7; the per-area follow-on, Coverage-100, is in `completed/`)
-- **[Dead-Code-Elimination-Opportunities-Study.md](roadmaps/Dead-Code-Elimination-Opportunities-Study.md)** - Study, not a commitment to ship
-- **[handoff/README.md](handoff/README.md)** - Work packages handed to external agents (P2KB amendments) and what is outstanding now
-
-Completed plans, closeouts, retrospectives and dated punch-list archives move to
-**[roadmaps/completed/](roadmaps/completed/)** - including the performance,
-distiller-extraction and early-deduplication roadmaps that used to be listed
-here.
 
 ## 🎯 Usage Guide
 
 **Understanding the Current System:**
 → Start with `/internals/` documents to learn how the compiler works
 
-**Planning Improvements:**
-→ Review `/roadmaps/` documents for organized improvement opportunities
+**Cache correctness:**
+→ Read `/roadmaps/Object-Cache-Correctness-Analysis.md` for the analysis behind the cache's correctness work
 
 **Checking a document is current:** `npm run docs-check` reports which documents
 cover source that has changed since they were last verified. `DOCs/doc-coverage.json`

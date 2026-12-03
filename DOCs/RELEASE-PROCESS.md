@@ -75,9 +75,8 @@ grep -oE '\(m[0-9]+\)' src/classes/*.ts | cut -d: -f2 | sort | uniq -d
   > **This entry is the release notes.** On tag push the release workflow
   > extracts this version's section verbatim and publishes it as the GitHub
   > release body — nobody edits it in between. Write it for P2 developers using
-  > the compiler, and follow the shared
-  > [`DOCs/voicing/README.md`](voicing/README.md) plus the central changelog
-  > guide, `~/.claude/skills-docs/guides/changelog-voicing.md` (PNut-TS is
+  > the compiler, and follow the central changelog guide,
+  > `~/.claude/skills-docs/guides/changelog-voicing.md` (PNut-TS is
   > **class 2 — developer tool**, in **Released** mode).
 
 - [ ] Confirm the version heading is `## vX.Y.Z (YYYY-MM-DD)` and that the line
@@ -116,7 +115,7 @@ grep -oE '\(m[0-9]+\)' src/classes/*.ts | cut -d: -f2 | sort | uniq -d
 
 - [ ] Review and update `DOCs/internals/TECHNICAL-DEBT.md` if items were
       addressed
-- [ ] Review and update `DOCs/roadmaps/Test-Suite-Punch-List.md` if items were
+- [ ] Review and update `PROCESS/Test-Suite-Punch-List.md` if items were
       addressed
 - [ ] Ensure any new features have appropriate documentation, including the
       user-facing docs that ship in the package (see **Shipped documentation**

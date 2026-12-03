@@ -18,6 +18,7 @@ tsconfig.json
 .vscode/
 DOCs/
 LogFiles/
+PROCESS/
 pkgs*/
 REF/
 scripts/
