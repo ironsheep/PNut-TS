@@ -197,6 +197,17 @@ export class DebugData {
     return entryIndex;
   }
 
+  /** A copy of the whole table, for restore(). */
+  public snapshot(): { image: Uint8Array; offset: number } {
+    return { image: this._debugImage.slice(), offset: this._debugOffset };
+  }
+
+  /** Put the table back as snapshot() found it. */
+  public restore(saved: { image: Uint8Array; offset: number }) {
+    this._debugImage.set(saved.image);
+    this._debugOffset = saved.offset;
+  }
+
   public setOffsetTo(offset: number) {
     // ?? no guard for this for now...
     this.logMessage(`* DebugData: setOffsetTo() (${hexAddress(this._debugOffset)}) -> (${hexAddress(offset)}) diff(${offset - this._debugOffset})`);

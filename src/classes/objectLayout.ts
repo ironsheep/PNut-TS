@@ -356,8 +356,17 @@ const VAR_TYPES: Map<eElementType, VarTypeName> = new Map([
   [eElementType.type_var_struct_ptr, '^STRUCT']
 ]);
 
-/** Cog-mode label offsets share their long with the cog address and keep only 18 bits. */
-const COG_LABEL_OFFSET_LIMIT = 0x40000;
+/*
+ * How a DAT symbol's long is packed (PNut compile_dat @@entersymbol and the STRUCT
+ * entry, p2com.asm 4812-4814, 5816-5829):
+ *   hub label    $FFF in bits 31..20, object offset in bits 19..0
+ *   DAT STRUCT   STRUCT id in bits 31..20, object offset in bits 19..0; declared in
+ *                ORGH mode only, so it is always hub data
+ *   cog label    cog long address in bits 31..20 (at most $400), object offset in
+ *                bits 19..0
+ * The object offset always has the full 20 bits: an object is below $100000 bytes.
+ */
+const OBJECT_OFFSET_MASK = 0xfffff;
 
 function symbolLong(symbol: SymbolEntry): number | undefined {
   return typeof symbol.value === 'bigint' ? Number(BigInt.asUintN(32, symbol.value)) : undefined;
@@ -386,8 +395,8 @@ function decodeImageSymbols(variant: CompiledVariant, header: DecodedHeader, whe
     if (datType === undefined) {
       continue;
     }
-    if (value >>> 20 === 0xfff) {
-      const offset = value & 0xfffff;
+    if (value >>> 20 === 0xfff || symbol.type === eElementType.type_dat_struct) {
+      const offset = value & OBJECT_OFFSET_MASK;
       if (symbol.isInline) {
         symbols.inlinePasm.push({ name: symbol.name, cog: undefined, offset });
       } else {
@@ -395,10 +404,7 @@ function decodeImageSymbols(variant: CompiledVariant, header: DecodedHeader, whe
       }
       continue;
     }
-    if (header.size > COG_LABEL_OFFSET_LIMIT) {
-      fail(where, `label ${symbol.name} offset is ambiguous: cog-mode label offsets keep 18 bits and the image is ${header.size} bytes`);
-    }
-    const label = { name: symbol.name, cog: (value >>> 18) >> 2, offset: value & 0x3ffff };
+    const label = { name: symbol.name, cog: value >>> 20, offset: value & OBJECT_OFFSET_MASK };
     if (symbol.isInline) {
       symbols.inlinePasm.push(label);
     } else {

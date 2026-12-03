@@ -21,6 +21,7 @@ import {
   CACHE_FORMAT_VERSION,
   CacheDirectoryError,
   CachedInstance,
+  CachedLayoutPayload,
   CachedOverride,
   CachedVariant,
   CacheMetadata,
@@ -46,6 +47,17 @@ import {
 // src/classes/compiler.ts
 
 const OBJ_STACK_LIMIT: number = 16;
+
+/** What a cache hit replays, once prepareHitReplay has found that it fits. */
+interface HitReplay {
+  /** The child's image, its BRK sites patched to this compile's DEBUG codes. */
+  cachedBinary: Uint8Array;
+  cachedDebugInfo: DebugInfo;
+  layoutPayload: CachedLayoutPayload;
+  /** The child's DEBUG records as entered here; undefined when DEBUG is off. */
+  replayedRecords: { origIndex: number; bytes: Uint8Array }[] | undefined;
+  duplicateInfo: { exists: boolean; fileIndex: number };
+}
 
 export class Compiler {
   private context: Context;
@@ -198,10 +210,12 @@ export class Compiler {
         this.logCacheStats();
 
         // Build the object layout from the final image, before anything moves it
-        this.buildObjectLayoutWhenWanted();
+        const layoutBuilt: boolean = this.mapStepOrWarn(() => this.buildObjectLayoutWhenWanted());
 
         this.spin2Parser.P2List();
-        this.spin2Parser.P2Map();
+        if (layoutBuilt) {
+          this.mapStepOrWarn(() => this.spin2Parser.P2Map());
+        }
         this.spin2Parser.ComposeRam();
       } catch (error: unknown) {
         if (error instanceof PreprocessorError) {
@@ -378,39 +392,15 @@ export class Compiler {
               `(key=${cacheKey.substring(0, 12)}...). Run with --cache-clear to rebuild.`
           );
         }
-        const cachedBinary = lookup?.binary;
-        if (cachedBinary) {
+        const lookupBinary = lookup?.binary;
+        // A hit whose replay would cross a DEBUG or OBJ capacity limit comes back
+        // undefined and the child is compiled below instead: see prepareHitReplay.
+        const hit: HitReplay | undefined = lookupBinary !== undefined ? this.prepareHitReplay(srcFile, cacheKey, lookupBinary) : undefined;
+        if (hit !== undefined) {
           // Cache hit — inject cached binary into childImages, skip full compilation
           if (this.isLoggingOutline) this.logMessageOutline(`  -- CACHE HIT -- [${srcFile.fileName}], key=${cacheKey.substring(0, 12)}...`);
           this.memoryStats.totalObjectsCompiled++;
-
-          // The .dbg sidecar carries the child's full hit-replay payload
-          // (debug records + brkSites + subtree exportdef contributions).
-          // It's load-bearing on EVERY v1.54.6+ cache hit, even when --debug
-          // is off, because the subtree exports must replay so subsequent
-          // siblings preprocess against the same defSymbols state they would
-          // have under a cold compile.
-          const cachedDebugInfo = this.objectCache.getDebugInfo(cacheKey);
-          if (cachedDebugInfo === undefined) {
-            throw new Error(
-              `Object cache: missing or invalid .dbg sidecar for [${srcFile.fileName}] (key=${cacheKey.substring(0, 12)}...). ` +
-                `Run with --cache-clear to rebuild.`
-            );
-          }
-
-          // The .sym sidecar carries the object-layout payload: what this
-          // child's compile and every descendant's compile produced, and the
-          // instance subtree. Required on every hit, map or not: a parent that
-          // compiles above this hit stores its own entry from what is replayed
-          // here, so skipping the replay in a build without -m stored an
-          // incomplete subtree that a later -m build then served.
-          const layoutPayload = this.objectCache.getLayoutPayload(cacheKey);
-          if (layoutPayload === undefined) {
-            throw new Error(
-              `Object cache: missing or invalid .sym sidecar for [${srcFile.fileName}] (key=${cacheKey.substring(0, 12)}...). ` +
-                `Run with --cache-clear to rebuild.`
-            );
-          }
+          const { cachedBinary, cachedDebugInfo, layoutPayload, replayedRecords, duplicateInfo } = hit;
 
           // Replay this child's subtree exportdef contributions onto the
           // shared defSymbols so subsequent siblings see them. v1.54.6's
@@ -428,50 +418,18 @@ export class Compiler {
           // (0 for an entry written before the field existed).
           this.spin2Parser.addRemovedBytes(cachedDebugInfo.removedBytes ?? 0);
 
-          // Replay debug records + patch brkSites only when debug is on.
-          // The records and brkSites lists are empty for non-debug compiles
-          // anyway, but we gate explicitly to skip the checksum-recompute
-          // walk on the common path.
-          if (this.context.compileOptions.enableDebug) {
-            const indexRemap = new Map<number, number>();
-            // Hand this subtree's records up to the declaring parent, rebased
-            // into THIS compile's index space. A hit returns before any
-            // descendant compiles, so these records are the only evidence the
-            // parent will ever get that its subtree references them — and
-            // injectRecord may have deduplicated them against records already
-            // in the table, in which case the parent's own count delta sees
-            // nothing. That is the defect this accumulator exists to close;
-            // see subtreeDebugRecords.
-            const replayedRecords: { origIndex: number; bytes: Uint8Array }[] = [];
-            for (const record of cachedDebugInfo.records) {
-              const newIndex = this.spin2Parser.debugRawData.injectRecord(record.bytes);
-              indexRemap.set(record.origIndex, newIndex);
-              replayedRecords.push({ origIndex: newIndex, bytes: record.bytes });
-            }
+          // Hand this subtree's records up to the declaring parent, rebased
+          // into THIS compile's index space. A hit returns before any
+          // descendant compiles, so these records are the only evidence the
+          // parent will ever get that its subtree references them — and
+          // injectRecord may have deduplicated them against records already
+          // in the table, in which case the parent's own count delta sees
+          // nothing. That is the defect this accumulator exists to close;
+          // see subtreeDebugRecords.
+          if (replayedRecords !== undefined) {
             this.subtreeDebugRecords.push(replayedRecords);
-            let needsChecksumFix = false;
-            for (const site of cachedDebugInfo.brkSites) {
-              const newIndex = indexRemap.get(site.origIndex);
-              if (newIndex === undefined) {
-                throw new Error(
-                  `Object cache: brkSite origIndex ${site.origIndex} not in records map for [${srcFile.fileName}] ` +
-                    `(key=${cacheKey.substring(0, 12)}...). Run with --cache-clear to rebuild.`
-                );
-              }
-              if (newIndex !== site.origIndex) needsChecksumFix = true;
-              patchBrkSite(cachedBinary, site, newIndex);
-            }
-            // Spin object loader rejects images whose byte-sum is non-zero;
-            // any brkCode change alters that sum, so refresh the checksum.
-            // Skip when no patch actually changed bytes (identity remap, e.g.
-            // same-parent recompile) — saves a full-binary scan on the common
-            // path.
-            if (needsChecksumFix) {
-              recomputeChildChecksum(cachedBinary);
-            }
           }
 
-          const duplicateInfo = this.childImages.findDuplicateChild(cachedBinary);
           let physicalFileIndex: number;
 
           if (duplicateInfo.exists) {
@@ -482,9 +440,7 @@ export class Compiler {
             this.memoryStats.duplicatesBySize.set(cachedBinary.length, sizeCount + 1);
           } else {
             physicalFileIndex = this.objectFileCount;
-            if (this.objectFileOffset + cachedBinary.length > this.obj_limit) {
-              throw new Error(`OBJ data exceeds ${this.obj_limit / 1024}k limit (m690)`);
-            }
+            // prepareHitReplay has checked the OBJ data limit for this image.
             this.childImages.setOffset(this.objectFileOffset);
             this.childImages.ensureFits(this.objectFileOffset, cachedBinary.length);
             this.childImages.rawUint8Array.set(cachedBinary, this.objectFileOffset);
@@ -987,6 +943,135 @@ export class Compiler {
     this.context.objectLayout = layout;
     if (dumpPath) {
       fs.writeFileSync(dumpPath, JSON.stringify({ input: layoutInputToJson(input), layout: layoutToJson(layout) }));
+    }
+  }
+
+  /**
+   * The part of a cache hit that can cross a capacity limit, run before the hit
+   * changes anything else in the compile.
+   *
+   * Reads the hit's sidecars (a damaged one stops the build), enters the child's
+   * DEBUG records, patches its BRK sites to the codes they got here, and checks the
+   * OBJ data limit. When the DEBUG table or the OBJ data would overflow, the DEBUG
+   * table is put back and undefined is returned: the caller compiles the child from
+   * source, and that compile reports the error with the file, line and code an
+   * uncached build reports. Raised from the replay, it named whichever file had
+   * compiled last.
+   */
+  private prepareHitReplay(srcFile: SpinDocument, cacheKey: string, cachedBinary: Uint8Array): HitReplay | undefined {
+    // The .dbg sidecar carries the child's full hit-replay payload
+    // (debug records + brkSites + subtree exportdef contributions).
+    // It's load-bearing on EVERY v1.54.6+ cache hit, even when --debug
+    // is off, because the subtree exports must replay so subsequent
+    // siblings preprocess against the same defSymbols state they would
+    // have under a cold compile.
+    const cachedDebugInfo = this.objectCache.getDebugInfo(cacheKey);
+    if (cachedDebugInfo === undefined) {
+      throw new Error(
+        `Object cache: missing or invalid .dbg sidecar for [${srcFile.fileName}] (key=${cacheKey.substring(0, 12)}...). ` +
+          `Run with --cache-clear to rebuild.`
+      );
+    }
+
+    // The .sym sidecar carries the object-layout payload: what this
+    // child's compile and every descendant's compile produced, and the
+    // instance subtree. Required on every hit, map or not: a parent that
+    // compiles above this hit stores its own entry from what is replayed
+    // here, so skipping the replay in a build without -m stored an
+    // incomplete subtree that a later -m build then served.
+    const layoutPayload = this.objectCache.getLayoutPayload(cacheKey);
+    if (layoutPayload === undefined) {
+      throw new Error(
+        `Object cache: missing or invalid .sym sidecar for [${srcFile.fileName}] (key=${cacheKey.substring(0, 12)}...). ` +
+          `Run with --cache-clear to rebuild.`
+      );
+    }
+
+    // Replay debug records + patch brkSites only when debug is on.
+    // The records and brkSites lists are empty for non-debug compiles
+    // anyway, but we gate explicitly to skip the checksum-recompute
+    // walk on the common path.
+    const debugTable = this.spin2Parser.debugRawData;
+    const debugSaved = this.context.compileOptions.enableDebug ? debugTable.snapshot() : undefined;
+    let replayedRecords: { origIndex: number; bytes: Uint8Array }[] | undefined;
+    if (debugSaved !== undefined) {
+      const indexRemap = new Map<number, number>();
+      replayedRecords = [];
+      try {
+        for (const record of cachedDebugInfo.records) {
+          const newIndex = debugTable.injectRecord(record.bytes);
+          indexRemap.set(record.origIndex, newIndex);
+          replayedRecords.push({ origIndex: newIndex, bytes: record.bytes });
+        }
+      } catch (error: unknown) {
+        if (!(error instanceof Error)) {
+          throw error;
+        }
+        // DEBUG data is too long: let the cold compile say where.
+        debugTable.restore(debugSaved);
+        return undefined;
+      }
+      let needsChecksumFix = false;
+      for (const site of cachedDebugInfo.brkSites) {
+        const newIndex = indexRemap.get(site.origIndex);
+        if (newIndex === undefined) {
+          throw new Error(
+            `Object cache: brkSite origIndex ${site.origIndex} not in records map for [${srcFile.fileName}] ` +
+              `(key=${cacheKey.substring(0, 12)}...). Run with --cache-clear to rebuild.`
+          );
+        }
+        if (newIndex !== site.origIndex) needsChecksumFix = true;
+        patchBrkSite(cachedBinary, site, newIndex);
+      }
+      // Spin object loader rejects images whose byte-sum is non-zero;
+      // any brkCode change alters that sum, so refresh the checksum.
+      // Skip when no patch actually changed bytes (identity remap, e.g.
+      // same-parent recompile) — saves a full-binary scan on the common
+      // path.
+      if (needsChecksumFix) {
+        recomputeChildChecksum(cachedBinary);
+      }
+    }
+
+    const duplicateInfo = this.childImages.findDuplicateChild(cachedBinary);
+    // The cold compile stops on this image with m691 (past obj_limit) or m490 (ensureFits
+    // keeps 63 bytes of headroom below obj_limit): let it say where.
+    if (!duplicateInfo.exists && this.objectFileOffset + cachedBinary.length + 62 > this.obj_limit) {
+      if (debugSaved !== undefined) {
+        debugTable.restore(debugSaved);
+      }
+      return undefined;
+    }
+    return { cachedBinary, cachedDebugInfo, layoutPayload, replayedRecords, duplicateInfo };
+  }
+
+  /**
+   * Run one step of the .map output; return false when it failed.
+   *
+   * The .map is PNut-TS's own explanatory output, not part of the build: a map
+   * that cannot be built or written is reported as a warning and skipped, and the
+   * compile goes on to write its listing and binary. A .map left by an earlier
+   * build is removed, so a map beside the new binary always describes it.
+   */
+  private mapStepOrWarn(step: () => void): boolean {
+    try {
+      step();
+      return true;
+    } catch (error: unknown) {
+      this.context.objectLayout = undefined;
+      const reason: string = error instanceof Error ? error.message : String(error);
+      this.context.logger.infoMsg(`WARNING: memory map not written: ${reason}`);
+      const mapFilename: string = this.context.compileOptions.mapFilename;
+      const sourceSpec: string = this.srcFile !== undefined ? path.resolve(this.srcFile.fileSpec) : '';
+      if (
+        this.context.compileOptions.writeMapFile &&
+        mapFilename.length > 0 &&
+        path.resolve(mapFilename) !== sourceSpec &&
+        fs.existsSync(mapFilename)
+      ) {
+        fs.unlinkSync(mapFilename);
+      }
+      return false;
     }
   }
 

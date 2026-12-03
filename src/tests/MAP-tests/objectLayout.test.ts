@@ -488,6 +488,85 @@ describe('ObjectLayout: hub load base is where the image sits in the .bin', () =
   );
 });
 
+// --- DAT symbol decoding (PNut-Fusion-Fixes §14: S8, M1) --------------------------
+
+describe('ObjectLayout: every DAT symbol is decoded from its own packing', () => {
+  test(
+    'S8: a cog label past $40000 keeps its full 20-bit offset, and -m does not stop the compile',
+    () => {
+      const stage = stageFiles([], 'cog-past-256k');
+      try {
+        writeSource(stage, 'big.spin2', 'DAT\n  org\ncog1  nop\n  orgh\nhub1  byte 0[$40000]\n  org $10\ncog2  nop\n  orgh\nhub2  long 0\n');
+        const { layout } = compileWithLayout(stage, 'big.spin2', uncached());
+        expect(layout.images[0].symbols.pasmLabels).toEqual([
+          { name: 'COG1', cog: 0x000, offset: 0x00000 },
+          { name: 'COG2', cog: 0x010, offset: 0x40004 }
+        ]);
+        expect(layout.images[0].symbols.dat.map((d) => [d.name, d.offset])).toEqual([
+          ['HUB1', 0x00004],
+          ['HUB2', 0x40008]
+        ]);
+        expect(fs.existsSync(path.join(stage.dir, 'big.map'))).toBe(true);
+        expect(fs.existsSync(path.join(stage.dir, 'big.bin'))).toBe(true);
+      } finally {
+        stage.cleanup();
+      }
+    },
+    COMPILE_TIMEOUT_MS
+  );
+
+  test(
+    'M1: a hub DAT STRUCT is DAT data of type STRUCT, never a PASM label; it reserves no bytes',
+    () => {
+      const stage = stageFiles([], 'dat-struct');
+      try {
+        writeSource(stage, 'ds.spin2', '{Spin2_v55}\nCON struct pt(long x,long y)\nDAT\n  orgh\na long 1\np pt\nb long 2\nPUB main()\n  b := p.x\n');
+        const { layout } = compileWithLayout(stage, 'ds.spin2', uncached());
+        const symbols = layout.images[0].symbols;
+        expect(symbols.pasmLabels).toEqual([]);
+        // PNut emits no data for "p pt" (p2com.asm 4804-4821): P and B share an offset
+        expect(symbols.dat).toEqual([
+          { name: 'A', type: 'LONG', offset: 0x08 },
+          { name: 'B', type: 'LONG', offset: 0x0c },
+          { name: 'P', type: 'STRUCT', offset: 0x0c }
+        ]);
+        const map = fs.readFileSync(path.join(stage.dir, 'ds.map'), 'utf8');
+        expect(map).not.toContain('PASM labels');
+        expect(map).toMatch(/STRUCT\s+P\s+\+\$0000C/);
+      } finally {
+        stage.cleanup();
+      }
+    },
+    COMPILE_TIMEOUT_MS
+  );
+
+  test(
+    'a map that cannot be built is a warning: the compile still writes its binary, and no stale map is left',
+    () => {
+      const stage = stageFiles([], 'map-guard');
+      try {
+        writeSource(stage, 'g.spin2', 'PUB main()\n');
+        writeSource(stage, 'g.map', 'a map from an earlier build\n');
+        // A directory as the layout dump path makes the layout step fail after the layout is built.
+        const blocked = path.join(stage.dir, 'dump-is-a-directory');
+        fs.mkdirSync(blocked);
+        const output = execSync(`node ${toolPath} -q -m g.spin2`, {
+          cwd: stage.dir,
+          encoding: 'utf8',
+          stdio: 'pipe',
+          env: { ...process.env, PNUT_TS_LAYOUT_JSON: blocked }
+        });
+        expect(output).toContain('WARNING: memory map not written:');
+        expect(fs.existsSync(path.join(stage.dir, 'g.bin'))).toBe(true);
+        expect(fs.existsSync(path.join(stage.dir, 'g.map'))).toBe(false);
+      } finally {
+        stage.cleanup();
+      }
+    },
+    COMPILE_TIMEOUT_MS
+  );
+});
+
 // --- Negative controls ----------------------------------------------------------
 
 describe('ObjectLayout: checks that must fail', () => {

@@ -1426,7 +1426,10 @@ export class SpinResolver {
           }
 
           if (this.currElement.type == eElementType.type_con_struct) {
-            if (pass > 0) {
+            // PNut enters a DAT STRUCT symbol on pass 0, as every other DAT symbol (p2com.asm
+            // 4806-4819): so the listing prints it in source order, and a second declaration of the
+            // name, either form, is "Symbol is already defined" on pass 0.
+            if (pass == 0) {
               if (!this.hubMode) {
                 // [error_dscobd]
                 throw new Error('DAT structures can only be declared in ORGH mode');
@@ -4637,12 +4640,16 @@ export class SpinResolver {
   }
 
   private isDatStorageType(): boolean {
+    // PNut compile_dat @@notundef: type_dat_struct, type_dat_long_res, type_dat_byte..type_dat_long
+    // (p2com.asm 4789-4796). A DAT STRUCT symbol starting a line is a declared DAT symbol; the
+    // STRUCT keyword is not, and falls through to "Expected a unique name, BYTE, WORD, LONG, or
+    // assembly instruction".
     let matchStatus: boolean = true;
     switch (this.currElement.type) {
       case eElementType.type_dat_byte:
       case eElementType.type_dat_word:
       case eElementType.type_dat_long:
-      case eElementType.type_struct:
+      case eElementType.type_dat_struct:
       case eElementType.type_dat_long_res:
         break;
       default:

@@ -255,25 +255,45 @@ describe('object-cache hit on a damaged or oversized cache', () => {
     expect(warm.output).toContain('Run with --cache-clear to rebuild.');
   });
 
-  test('a cache hit that would take the child images past the OBJ limit is refused (m690)', () => {
-    // 27 distinct children of about 960 KB each: the cold compile stores the
-    // first 26 and stops at the limit on a miss (m691); the warm compile finds
-    // them in the cache and stops at the same limit on a hit (m690).
-    const childCount: number = 27;
+  /**
+   * Distinct children of `dataBytes` each, the last of `lastDataBytes`: compile cold, then
+   * warm (every child the cold build stored is now a hit); return both error lines.
+   */
+  function coldThenWarmOverLimit(childCount: number, dataBytes: string, lastDataBytes: string): { cold: string; warm: string } {
     let parent: string = 'OBJ\n';
     for (let index = 0; index < childCount; index++) {
       const name: string = `c${String(index).padStart(2, '0')}`;
       parent += `  o${name} : "${name}"\n`;
-      fs.writeFileSync(path.join(workDir, `${name}.spin2`), `DAT\n  byte ${index}\n  byte 0[$F0000]\nPUB go()\n  return\n`);
+      const size: string = index === childCount - 1 ? lastDataBytes : dataBytes;
+      fs.writeFileSync(path.join(workDir, `${name}.spin2`), `DAT\n  byte ${index}\n  byte 0[${size}]\nPUB go()\n  return\n`);
     }
     parent += 'PUB main()\n  return\n';
     fs.writeFileSync(path.join(workDir, 'parent.spin2'), parent);
     const args: string[] = ['-q', '--cache', '--cache-dir', cacheDir, 'parent.spin2'];
+    const errorLine = (output: string): string => output.split(/\r?\n/).find((line) => line.includes(':error:')) ?? '(no error)';
     const cold = runCompiler(args);
     expect(cold.status).toBe(1);
-    expect(cold.output).toContain('OBJ data exceeds 24576k limit (m691)');
     const warm = runCompiler(args);
     expect(warm.status).toBe(1);
-    expect(warm.output).toContain('OBJ data exceeds 24576k limit (m690)');
+    return { cold: errorLine(cold.output), warm: errorLine(warm.output) };
+  }
+
+  test('a cache hit that would take the child images past the OBJ limit gives the uncached error (m691)', () => {
+    // 27 distinct children of about 960 KB each: the cold compile stores each child as it
+    // compiles and stops at the limit on the 26th, c25 (m691). The warm compile replays
+    // c00-c24 as hits; c25, whose replay would cross the limit, is compiled instead, so the
+    // error is the cold one, not one raised from the replay against whichever file compiled
+    // last (it was m690 at c24).
+    const { cold, warm } = coldThenWarmOverLimit(27, '$F0000', '$F0000');
+    expect(cold).toContain('c25.spin2:6:error:OBJ data exceeds 24576k limit (m691)');
+    expect(warm).toBe(cold);
+  }, 120000);
+
+  test('a cache hit that would end inside the 63-byte headroom gives the uncached error (m490)', () => {
+    // The err_f_child_object_m490 sizes: 25 children of $F0000 data bytes and a last child
+    // of 589120, which ends within 62 bytes of the cap.
+    const { cold, warm } = coldThenWarmOverLimit(26, '$F0000', '589120');
+    expect(cold).toContain('c25.spin2:6:error:Child Object exceeds 24576KB (m490)');
+    expect(warm).toBe(cold);
   }, 120000);
 });

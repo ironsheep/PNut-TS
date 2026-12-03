@@ -3055,8 +3055,11 @@ export class SpinSymbolTables {
   public requiredVersionForSymbol(symbolName: string): number {
     // Check if a symbol exists in any versioned table and return the minimum version required
     // Returns 0 if the symbol is not a versioned built-in keyword
+    // The v44 keywords are named with v45: {Spin2_v44} itself is refused ("no longer
+    // supported"), so v45 is the first directive that enables them.
     const versionedTables: [number, Map<string, iBaseSymbolInfo>][] = [
       [43, this.automatic_symbols_v43],
+      [45, this.automatic_symbols_v44],
       [45, this.automatic_symbols_v45],
       [46, this.automatic_symbols_v46],
       [47, this.automatic_symbols_v47],
