@@ -1,0 +1,6 @@
+'' Two same-named files in different folders are two files: both are included.
+'' Windows PNut has no #include: the GOLDs come from flattened/gen_inc_same_name.spin2.
+#include "inc_same_name/a/x"
+#include "inc_same_name/b/x"
+PUB main() : r
+  r := FA + FB

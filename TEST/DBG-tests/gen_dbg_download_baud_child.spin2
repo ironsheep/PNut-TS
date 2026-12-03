@@ -1,0 +1,6 @@
+'' gen_dbg_download_baud_child: generated from scripts/fixtures/fixtures.json row "dbg_download_baud_child"; edit the row, not this file. Covers: src/classes/spinResolver.ts determine_bauds_pins (S3 parity probe): a child's DOWNLOAD_BAUD = 115_200 sets the parent's DEBUG baud when the parent defines neither DOWNLOAD_BAUD nor DEBUG_BAUD
+CON _clkfreq = 200_000_000
+OBJ c : "gen_dbg_download_baud_child__c"
+PUB main()
+  c.go()
+  debug("hi")

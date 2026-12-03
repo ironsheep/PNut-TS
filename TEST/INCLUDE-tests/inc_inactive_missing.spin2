@@ -1,0 +1,9 @@
+'' An #include in an inactive branch is not read: a missing file, a bad type and no quotes all build.
+'' Windows PNut has no #include: the GOLDs come from flattened/gen_inc_inactive_missing.spin2.
+#ifdef NOPE
+#include "missing"
+#include "bad.txt"
+#include noquotes
+#endif
+PUB main() : r
+  r := 1

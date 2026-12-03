@@ -1,0 +1,42 @@
+{Spin2_v55}
+'' gen_con_pre_directive_in_brace_comment: generated from scripts/fixtures/fixtures.json row "con_pre_directive_in_brace_comment"; edit the row, not this file. Covers: src/classes/spinDocument.ts scanLineComments: a #define inside a brace or doc comment opened after code or indentation, or on a line an inactive #ifdef skips, does not run, so every Yn is 0
+CON
+  X = 1 { mid-line comment left open
+#define INSIDE_MID
+}
+  { indented comment left open
+#define INSIDE_INDENT
+}
+  {{ indented doc comment left open
+#define INSIDE_DOC
+}}
+#ifdef NOPE
+  A = 1 { opened on a line the inactive branch skips
+#endif
+#define INSIDE_SKIP
+}
+#endif
+#ifdef INSIDE_MID
+  Y1 = 1
+#else
+  Y1 = 0
+#endif
+#ifdef INSIDE_INDENT
+  Y2 = 1
+#else
+  Y2 = 0
+#endif
+#ifdef INSIDE_DOC
+  Y3 = 1
+#else
+  Y3 = 0
+#endif
+#ifdef INSIDE_SKIP
+  Y4 = 1
+#else
+  Y4 = 0
+#endif
+
+DAT
+  org
+  byte X, Y1, Y2, Y3, Y4

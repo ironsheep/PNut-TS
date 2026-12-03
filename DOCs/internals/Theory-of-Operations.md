@@ -341,10 +341,14 @@ stream during elementization (Phase 4). Both follow PNut's own rules
   open at the end of the file is `Expected "}"` and a `{{` comment still open
   is `Expected "}}"`, both reported on the file's last line
 - **Strings and backticks**: a `"` string runs to the next `"` (no escapes,
-  never past the line end) and its braces are text. A DEBUG backtick ends the
-  preprocessor's scan of the line, as a tic does, so a brace after it opens or
-  closes nothing there; the elementizer reads a brace right after a backtick
-  as a comment and a brace inside the backtick string as text
+  never past the line end) and its braces are text. DEBUG backtick text is
+  different: in it a `"` is text, but braces are still read as comments, and a
+  tic ends that reading for the rest of the line. Both `scanLineComments()` and
+  the elementizer's `checkTickTextBraces()` follow these rules, which were
+  measured on PNut v55. A `{c}` or `{{c}}` closed on the line is passed over
+  and its bytes stay in the string. A `{` that never closes runs to the end of
+  the file and gives `Expected "}"`. A `{` closed only on a later line is text,
+  so that later `}` is a stray closer. A bare `}` is the stray-closer error
 
 ## Phase 3: Object Tree Discovery and Recursive Compilation
 

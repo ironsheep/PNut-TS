@@ -1,0 +1,5 @@
+{Spin2_v55}
+'' gen_exc_dbg_tick_brace_mid: generated from scripts/fixtures/fixtures.json row "exc_dbg_tick_brace_mid"; edit the row, not this file. Covers: src/classes/spinElementizer.ts checkTickTextBraces and src/classes/spinDocument.ts scanLineComments: a { in the middle of DEBUG tick text, never closed, opens a comment that runs to end of file: Expected "}"
+PUB main() | x
+  debug(`a { b)
+  x := 1

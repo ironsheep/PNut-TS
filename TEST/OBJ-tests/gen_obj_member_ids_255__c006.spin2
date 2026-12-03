@@ -1,0 +1,4 @@
+CON
+  K = 6
+PUB mv() : r
+  r := 6

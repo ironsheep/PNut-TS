@@ -1,0 +1,1 @@
+TYPE: CON_INT           VALUE: 00000000          NAME: CLKMODE_TYPE: CON_INT           VALUE: 01312D00          NAME: CLKFREQ_TYPE: DAT_LONG          VALUE: FFF00000          NAME: LSpin2_v41CLKMODE:   $00000000CLKFREQ:  20_000_000XINFREQ:           0Hub bytes:          1600000- 01 00 80 3F 01 00 80 4B 00 00 C0 3F CD CC CC 3D   '...?...K...?...='

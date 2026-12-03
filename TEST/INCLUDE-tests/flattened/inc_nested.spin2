@@ -1,0 +1,5 @@
+CON M = 2
+CON L = 3
+CON S = 1
+PUB main() : r
+  r := M + L + S

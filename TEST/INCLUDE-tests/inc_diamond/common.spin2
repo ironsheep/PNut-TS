@@ -1,0 +1,4 @@
+#ifndef COMMON_INC
+#define COMMON_INC
+CON COMMON = 4
+#endif

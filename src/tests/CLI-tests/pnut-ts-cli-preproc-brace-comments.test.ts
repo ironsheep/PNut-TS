@@ -165,8 +165,16 @@ describe('preprocessor directives inside brace comments', () => {
       expect(conValue(result, 'Y')).toBe(2);
     });
 
-    test('a { inside a DEBUG backtick string opens no comment', () => {
-      const result = compile('debug_brace', ['PUB go()', '  debug(`a { b)', '#define INSIDE', ...hiddenDefineProgram([])]);
+    // inside DEBUG backtick text a brace is still read as a comment (an unclosed one is
+    // Expected "}", as in PNut v55), but one closed on the line hides nothing after it
+    test('a {c} closed inside a DEBUG backtick string hides no later directive', () => {
+      const result = compile('debug_brace', ['PUB go()', '  debug(`a {c} b)', '#define INSIDE', ...hiddenDefineProgram([])]);
+      expectCompiled(result);
+      expect(conValue(result, 'Y')).toBe(2);
+    });
+
+    test("a ' in DEBUG backtick text ends the brace scan, so a { after it opens no comment", () => {
+      const result = compile('debug_tick_apostrophe', ['PUB go()', "  debug(`don't { b)", '#define INSIDE', ...hiddenDefineProgram([])]);
       expectCompiled(result);
       expect(conValue(result, 'Y')).toBe(2);
     });

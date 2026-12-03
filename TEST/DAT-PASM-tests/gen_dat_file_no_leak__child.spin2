@@ -1,0 +1,3 @@
+PUB go()
+DAT
+  xd FILE "gen_dat_file_no_leak__x.dat"

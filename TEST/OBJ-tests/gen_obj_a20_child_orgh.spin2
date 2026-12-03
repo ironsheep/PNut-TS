@@ -1,0 +1,7 @@
+'' gen_obj_a20_child_orgh: generated from scripts/fixtures/fixtures.json row "obj_a20_child_orgh"; edit the row, not this file. Covers: src/classes/spinResolver.ts compile_var_blocks (A20): a child's DAT orgh $400,$800 sets its hub limit to $800; the parent's VAR long arr[600] (2400 bytes) is checked against obj_size_limit, not the child's limit, and compiles
+OBJ
+  c : "gen_obj_a20_child_orgh__c"
+VAR
+  long arr[600]
+PUB main()
+  c.go()

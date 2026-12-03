@@ -1,0 +1,6 @@
+'' A diamond is not a cycle: the guarded common file is read once.
+'' Windows PNut has no #include: the GOLDs come from flattened/gen_inc_diamond.spin2.
+#include "inc_diamond/l"
+#include "inc_diamond/r"
+PUB main() : x
+  x := L + R + COMMON

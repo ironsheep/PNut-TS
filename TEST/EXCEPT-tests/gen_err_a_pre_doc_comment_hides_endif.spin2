@@ -1,0 +1,6 @@
+{Spin2_v55}
+'' gen_err_a_pre_doc_comment_hides_endif: generated from scripts/fixtures/fixtures.json row "err_a_pre_doc_comment_hides_endif"; edit the row, not this file. Covers: src/classes/spinDocument.ts preProcess end of file: a doc comment opened on a line an inactive #ifdef skips hides the #endif and runs to end of file; only Expected "}}" is reported, not Expected #ENDIF
+#ifdef NOPE
+CON A = 1 {{ never closed
+#endif
+PUB main()

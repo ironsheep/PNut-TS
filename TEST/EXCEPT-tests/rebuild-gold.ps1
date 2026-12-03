@@ -12,8 +12,8 @@
       - Produces:     lst, obj, bin
       - Patterns:     debug_* -> -cd; isp_* -> -cd; coverage_debug_* -> -cd
       - Per-file:     (none)
-      - Skip:         399 file(s), listed in -Skip below
-      - Expect fail:  358 file(s), listed in -ExpectFail below; Error.txt -> <base>.errout.GOLD
+      - Skip:         572 file(s), listed in -Skip below
+      - Expect fail:  385 file(s), listed in -ExpectFail below; Error.txt -> <base>.errout.GOLD
 
     Sourced from: src/tests/EXCEPT-tests/pnut-ts-except.test.ts. The test compiles
     {debug_,isp_,coverage_debug_}*.spin2 with -d and every other file without;
@@ -50,6 +50,9 @@ try {
         } `
         -Skip @(
             # child of a generated fixture, compiled through its parent
+            "gen_err_a_es_child_file__c.spin2"
+            "gen_err_a_es_grandchild_file__c.spin2"
+            "gen_err_a_es_grandchild_file__g.spin2"
             "gen_err_b_child_preproc_fatal__c.spin2"
             "gen_err_b_dsdle__c1.spin2"
             "gen_err_b_dsdle__c2.spin2"
@@ -427,6 +430,166 @@ try {
             "gen_err_f_obj_data_m691__c25.spin2"
             "gen_err_f_obj_data_m691__c26.spin2"
             "gen_err_g_ifdef_in_include__inc.spin2"
+            "gen_err_inc_error_in_include__inc.spin2"
+            "gen_err_inc_error_in_nested_include__leaf.spin2"
+            "gen_err_inc_error_in_nested_include__mid.spin2"
+            "gen_exc_inc_cycle_mutual__b.spin2"
+            "gen_exc_inc_error_directive_stops__stop.spin2"
+            "gen_exc_inc_errors_reported__e1.spin2"
+            "gen_exc_inc_errors_reported__e2.spin2"
+            "gen_exc_obj_inst_1025__x.spin2"
+            "gen_exc_obj_key_alias__c000.spin2"
+            "gen_exc_obj_key_alias__c001.spin2"
+            "gen_exc_obj_key_alias__c002.spin2"
+            "gen_exc_obj_key_alias__c003.spin2"
+            "gen_exc_obj_key_alias__c004.spin2"
+            "gen_exc_obj_key_alias__c005.spin2"
+            "gen_exc_obj_key_alias__c006.spin2"
+            "gen_exc_obj_key_alias__c007.spin2"
+            "gen_exc_obj_key_alias__c008.spin2"
+            "gen_exc_obj_key_alias__c009.spin2"
+            "gen_exc_obj_key_alias__c010.spin2"
+            "gen_exc_obj_key_alias__c011.spin2"
+            "gen_exc_obj_key_alias__c012.spin2"
+            "gen_exc_obj_key_alias__c013.spin2"
+            "gen_exc_obj_key_alias__c014.spin2"
+            "gen_exc_obj_key_alias__c015.spin2"
+            "gen_exc_obj_key_alias__c016.spin2"
+            "gen_exc_obj_key_alias__c017.spin2"
+            "gen_exc_obj_key_alias__c018.spin2"
+            "gen_exc_obj_key_alias__c019.spin2"
+            "gen_exc_obj_key_alias__c020.spin2"
+            "gen_exc_obj_key_alias__c021.spin2"
+            "gen_exc_obj_key_alias__c022.spin2"
+            "gen_exc_obj_key_alias__c023.spin2"
+            "gen_exc_obj_key_alias__c024.spin2"
+            "gen_exc_obj_key_alias__c025.spin2"
+            "gen_exc_obj_key_alias__c026.spin2"
+            "gen_exc_obj_key_alias__c027.spin2"
+            "gen_exc_obj_key_alias__c028.spin2"
+            "gen_exc_obj_key_alias__c029.spin2"
+            "gen_exc_obj_key_alias__c030.spin2"
+            "gen_exc_obj_key_alias__c031.spin2"
+            "gen_exc_obj_key_alias__c032.spin2"
+            "gen_exc_obj_key_alias__c033.spin2"
+            "gen_exc_obj_key_alias__c034.spin2"
+            "gen_exc_obj_key_alias__c035.spin2"
+            "gen_exc_obj_key_alias__c036.spin2"
+            "gen_exc_obj_key_alias__c037.spin2"
+            "gen_exc_obj_key_alias__c038.spin2"
+            "gen_exc_obj_key_alias__c039.spin2"
+            "gen_exc_obj_key_alias__c040.spin2"
+            "gen_exc_obj_key_alias__c041.spin2"
+            "gen_exc_obj_key_alias__c042.spin2"
+            "gen_exc_obj_key_alias__c043.spin2"
+            "gen_exc_obj_key_alias__c044.spin2"
+            "gen_exc_obj_key_alias__c045.spin2"
+            "gen_exc_obj_key_alias__c046.spin2"
+            "gen_exc_obj_key_alias__c047.spin2"
+            "gen_exc_obj_key_alias__c048.spin2"
+            "gen_exc_obj_key_alias__c049.spin2"
+            "gen_exc_obj_key_alias__c050.spin2"
+            "gen_exc_obj_key_alias__c051.spin2"
+            "gen_exc_obj_key_alias__c052.spin2"
+            "gen_exc_obj_key_alias__c053.spin2"
+            "gen_exc_obj_key_alias__c054.spin2"
+            "gen_exc_obj_key_alias__c055.spin2"
+            "gen_exc_obj_key_alias__c056.spin2"
+            "gen_exc_obj_key_alias__c057.spin2"
+            "gen_exc_obj_key_alias__c058.spin2"
+            "gen_exc_obj_key_alias__c059.spin2"
+            "gen_exc_obj_key_alias__c060.spin2"
+            "gen_exc_obj_key_alias__c061.spin2"
+            "gen_exc_obj_key_alias__c062.spin2"
+            "gen_exc_obj_key_alias__c063.spin2"
+            "gen_exc_obj_key_alias__c064.spin2"
+            "gen_exc_obj_key_builtin__c000.spin2"
+            "gen_exc_obj_key_builtin__c001.spin2"
+            "gen_exc_obj_key_builtin__c002.spin2"
+            "gen_exc_obj_key_builtin__c003.spin2"
+            "gen_exc_obj_key_builtin__c004.spin2"
+            "gen_exc_obj_key_builtin__c005.spin2"
+            "gen_exc_obj_key_builtin__c006.spin2"
+            "gen_exc_obj_key_builtin__c007.spin2"
+            "gen_exc_obj_key_builtin__c008.spin2"
+            "gen_exc_obj_key_builtin__c009.spin2"
+            "gen_exc_obj_key_builtin__c010.spin2"
+            "gen_exc_obj_key_builtin__c011.spin2"
+            "gen_exc_obj_key_builtin__c012.spin2"
+            "gen_exc_obj_key_builtin__c013.spin2"
+            "gen_exc_obj_key_builtin__c014.spin2"
+            "gen_exc_obj_key_builtin__c015.spin2"
+            "gen_exc_obj_key_builtin__c016.spin2"
+            "gen_exc_obj_key_builtin__c017.spin2"
+            "gen_exc_obj_key_builtin__c018.spin2"
+            "gen_exc_obj_key_builtin__c019.spin2"
+            "gen_exc_obj_key_builtin__c020.spin2"
+            "gen_exc_obj_key_builtin__c021.spin2"
+            "gen_exc_obj_key_builtin__c022.spin2"
+            "gen_exc_obj_key_builtin__c023.spin2"
+            "gen_exc_obj_key_builtin__c024.spin2"
+            "gen_exc_obj_key_builtin__c025.spin2"
+            "gen_exc_obj_key_builtin__c026.spin2"
+            "gen_exc_obj_key_builtin__c027.spin2"
+            "gen_exc_obj_key_builtin__c028.spin2"
+            "gen_exc_obj_key_builtin__c029.spin2"
+            "gen_exc_obj_key_builtin__c030.spin2"
+            "gen_exc_obj_key_builtin__c031.spin2"
+            "gen_exc_obj_key_builtin__c032.spin2"
+            "gen_exc_obj_key_builtin__c033.spin2"
+            "gen_exc_obj_key_builtin__c034.spin2"
+            "gen_exc_obj_key_builtin__c035.spin2"
+            "gen_exc_obj_key_builtin__c036.spin2"
+            "gen_exc_obj_key_builtin__c037.spin2"
+            "gen_exc_obj_key_builtin__c038.spin2"
+            "gen_exc_obj_key_builtin__c039.spin2"
+            "gen_exc_obj_key_builtin__c040.spin2"
+            "gen_exc_obj_key_builtin__c041.spin2"
+            "gen_exc_obj_key_builtin__c042.spin2"
+            "gen_exc_obj_key_builtin__c043.spin2"
+            "gen_exc_obj_key_builtin__c044.spin2"
+            "gen_exc_obj_key_builtin__c045.spin2"
+            "gen_exc_obj_key_builtin__c046.spin2"
+            "gen_exc_obj_key_builtin__c047.spin2"
+            "gen_exc_obj_key_builtin__c048.spin2"
+            "gen_exc_obj_key_builtin__c049.spin2"
+            "gen_exc_obj_key_builtin__c050.spin2"
+            "gen_exc_obj_key_builtin__c051.spin2"
+            "gen_exc_obj_key_builtin__c052.spin2"
+            "gen_exc_obj_key_builtin__c053.spin2"
+            "gen_exc_obj_key_builtin__c054.spin2"
+            "gen_exc_obj_key_builtin__c055.spin2"
+            "gen_exc_obj_key_builtin__c056.spin2"
+            "gen_exc_obj_key_builtin__c057.spin2"
+            "gen_exc_obj_key_builtin__c058.spin2"
+            "gen_exc_obj_key_builtin__c059.spin2"
+            "gen_exc_obj_key_builtin__c060.spin2"
+            "gen_exc_obj_key_builtin__c061.spin2"
+            "gen_exc_obj_key_builtin__c062.spin2"
+            "gen_exc_obj_key_builtin__c063.spin2"
+            "gen_exc_obj_key_builtin__c064.spin2"
+            "gen_exc_obj_key_builtin__c065.spin2"
+            "gen_exc_obj_key_builtin__c066.spin2"
+            "gen_exc_obj_key_builtin__c067.spin2"
+            "gen_exc_obj_key_builtin__c068.spin2"
+            "gen_exc_obj_key_builtin__c069.spin2"
+            "gen_exc_obj_key_builtin__c070.spin2"
+            "gen_exc_obj_key_builtin__c071.spin2"
+            "gen_exc_obj_key_builtin__c072.spin2"
+            "gen_exc_obj_key_builtin__c073.spin2"
+            "gen_exc_obj_key_builtin__c074.spin2"
+            "gen_exc_obj_key_builtin__c075.spin2"
+            "gen_exc_obj_key_builtin__c076.spin2"
+            "gen_exc_obj_key_builtin__c077.spin2"
+            "gen_exc_obj_key_builtin__c078.spin2"
+            "gen_exc_obj_key_builtin__c079.spin2"
+            "gen_exc_obj_key_builtin__c080.spin2"
+            "gen_exc_obj_key_builtin__c081.spin2"
+            "gen_exc_obj_key_builtin__c082.spin2"
+            "gen_exc_obj_key_builtin__c083.spin2"
+            "gen_exc_obj_key_builtin__c084.spin2"
+            "gen_exc_obj_key_builtin__c085.spin2"
+            "gen_exc_obj_key_builtin__c086.spin2"
             # fixtures.json row err_b_exportdef_filename is goldSource pnut-ts
             "gen_err_b_exportdef_filename.spin2"
             # fixtures.json row err_b_object_nesting is goldSource pnut-ts
@@ -453,6 +616,26 @@ try {
             "gen_err_g_if_unsupported.spin2"
             # fixtures.json row err_g_ifdef_in_include is goldSource pnut-ts
             "gen_err_g_ifdef_in_include.spin2"
+            # fixtures.json row err_inc_error_in_include is goldSource pnut-ts
+            "gen_err_inc_error_in_include.spin2"
+            # fixtures.json row err_inc_error_in_nested_include is goldSource pnut-ts
+            "gen_err_inc_error_in_nested_include.spin2"
+            # fixtures.json row exc_inc_cycle_mutual is goldSource pnut-ts
+            "gen_exc_inc_cycle_mutual.spin2"
+            # fixtures.json row exc_inc_cycle_same_basename is goldSource pnut-ts
+            "gen_exc_inc_cycle_same_basename.spin2"
+            # fixtures.json row exc_inc_cycle_self is goldSource pnut-ts
+            "gen_exc_inc_cycle_self.spin2"
+            # fixtures.json row exc_inc_error_directive_stops is goldSource pnut-ts
+            "gen_exc_inc_error_directive_stops.spin2"
+            # fixtures.json row exc_inc_errors_reported is goldSource pnut-ts
+            "gen_exc_inc_errors_reported.spin2"
+            # fixtures.json row exc_pre_define_quoted_in_string is goldSource pnut-ts
+            "gen_exc_pre_define_quoted_in_string.spin2"
+            # fixtures.json row exc_pre_define_redefined is goldSource pnut-ts
+            "gen_exc_pre_define_redefined.spin2"
+            # fixtures.json row exc_pre_error_directive_twice is goldSource pnut-ts
+            "gen_exc_pre_error_directive_twice.spin2"
             # goldSource pnut-ts: uses #include
             "pperr_bare_include.spin2"
             "pperr_include_badtype.spin2"
@@ -519,6 +702,14 @@ try {
             "debug_gen_err_e_debugcog.spin2"
             # fixtures.json row err_e_debugdly is reject
             "debug_gen_err_e_debugdly.spin2"
+            # fixtures.json row exc_dbg_tick_brace_mid is reject
+            "debug_gen_exc_dbg_tick_brace_mid.spin2"
+            # fixtures.json row exc_dbg_tick_brace_open is reject
+            "debug_gen_exc_dbg_tick_brace_open.spin2"
+            # fixtures.json row exc_dbg_tick_brace_t4 is reject
+            "debug_gen_exc_dbg_tick_brace_t4.spin2"
+            # fixtures.json row exc_dbg_tick_brace_t6 is reject
+            "debug_gen_exc_dbg_tick_brace_t6.spin2"
             # fixtures.json row fvars_too_big is reject
             "fvars_too_big.spin2"
             # fixtures.json row err_a_bmbpbb is reject
@@ -531,14 +722,32 @@ try {
             "gen_err_a_eatq.spin2"
             # fixtures.json row err_a_erbb is reject
             "gen_err_a_erbb.spin2"
+            # fixtures.json row err_a_es_child_file is reject
+            "gen_err_a_es_child_file.spin2"
+            # fixtures.json row err_a_es_grandchild_file is reject
+            "gen_err_a_es_grandchild_file.spin2"
             # fixtures.json row err_a_es_packed_empty is reject
             "gen_err_a_es_packed_empty.spin2"
+            # fixtures.json row err_a_es_top_file is reject
+            "gen_err_a_es_top_file.spin2"
             # fixtures.json row err_a_fpcmbw is reject
             "gen_err_a_fpcmbw.spin2"
             # fixtures.json row err_a_idbn is reject
             "gen_err_a_idbn.spin2"
+            # fixtures.json row err_a_literal_binary_1100_digits is reject
+            "gen_err_a_literal_binary_1100_digits.spin2"
+            # fixtures.json row err_a_literal_decimal_400_digits is reject
+            "gen_err_a_literal_decimal_400_digits.spin2"
+            # fixtures.json row err_a_literal_hex_300_digits is reject
+            "gen_err_a_literal_hex_300_digits.spin2"
+            # fixtures.json row err_a_literal_quaternary_600_digits is reject
+            "gen_err_a_literal_quaternary_600_digits.spin2"
             # fixtures.json row err_a_nmt4c is reject
             "gen_err_a_nmt4c.spin2"
+            # fixtures.json row err_a_pre_comment_hides_endif is reject
+            "gen_err_a_pre_comment_hides_endif.spin2"
+            # fixtures.json row err_a_pre_doc_comment_hides_endif is reject
+            "gen_err_a_pre_doc_comment_hides_endif.spin2"
             # fixtures.json row err_a_uc is reject
             "gen_err_a_uc.spin2"
             # fixtures.json row err_b2_bfaoa is reject
@@ -1169,6 +1378,34 @@ try {
             "gen_err_g_stray_elseifndef.spin2"
             # fixtures.json row err_g_undef_blank is reject
             "gen_err_g_undef_blank.spin2"
+            # fixtures.json row exc_dat_float_in_byte is reject
+            "gen_exc_dat_float_in_byte.spin2"
+            # fixtures.json row exc_dat_float_in_override is reject
+            "gen_exc_dat_float_in_override.spin2"
+            # fixtures.json row exc_dat_float_in_word is reject
+            "gen_exc_dat_float_in_word.spin2"
+            # fixtures.json row exc_dat_struct_keyword_line is reject
+            "gen_exc_dat_struct_keyword_line.spin2"
+            # fixtures.json row exc_dat_struct_redeclared is reject
+            "gen_exc_dat_struct_redeclared.spin2"
+            # fixtures.json row exc_dat_struct_then_label is reject
+            "gen_exc_dat_struct_then_label.spin2"
+            # fixtures.json row exc_hubsym_reg is reject
+            "gen_exc_hubsym_reg.spin2"
+            # fixtures.json row exc_obj_inst_1025 is reject
+            "gen_exc_obj_inst_1025.spin2"
+            # fixtures.json row exc_obj_key_alias is reject
+            "gen_exc_obj_key_alias.spin2"
+            # fixtures.json row exc_obj_key_builtin is reject
+            "gen_exc_obj_key_builtin.spin2"
+            # fixtures.json row exc_pre_else_after_else is reject
+            "gen_exc_pre_else_after_else.spin2"
+            # fixtures.json row exc_pre_elseifdef_after_else is reject
+            "gen_exc_pre_elseifdef_after_else.spin2"
+            # fixtures.json row exc_pre_elseifndef_after_else is reject
+            "gen_exc_pre_elseifndef_after_else.spin2"
+            # fixtures.json row exc_var_at_limit is reject
+            "gen_exc_var_at_limit.spin2"
         )
 }
 finally {

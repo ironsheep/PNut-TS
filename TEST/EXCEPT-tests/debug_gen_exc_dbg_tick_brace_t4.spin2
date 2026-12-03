@@ -1,0 +1,6 @@
+{Spin2_v55}
+'' gen_exc_dbg_tick_brace_t4: generated from scripts/fixtures/fixtures.json row "exc_dbg_tick_brace_t4"; edit the row, not this file. Covers: src/classes/spinElementizer.ts checkTickTextBraces: a { in tick text closed only by a } on a later line is text, so that } is a stray close: "}" must be preceeded by "{" to form a comment at the } line
+PUB main() | x
+  debug(`a { b)
+  }
+  x := 1

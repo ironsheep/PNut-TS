@@ -1,0 +1,5 @@
+CON COMMON = 4
+CON L = 1
+CON R = 2
+PUB main() : x
+  x := L + R + COMMON

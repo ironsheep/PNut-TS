@@ -1,0 +1,5 @@
+'' gen_exc_var_at_limit: generated from scripts/fixtures/fixtures.json row "exc_var_at_limit"; edit the row, not this file. Covers: src/classes/spinResolver.ts compile_var_blocks (A20 edge): VAR long b[$3FFFF] reaches var_ptr $100000 (4 + $FFFFC), which is >= obj_size_limit: Too much variable space is declared (m601)
+VAR
+  long b[$3FFFF]
+PUB main()
+  return

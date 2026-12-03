@@ -1,0 +1,12 @@
+'' A define made in an include is seen by the includer; the includer's defines are seen inside.
+'' Windows PNut has no #include: the GOLDs come from flattened/gen_inc_defines_both_ways.spin2.
+#define TOPDEF
+#define TOPVAL 7
+#include "inc_defines_both_ways/board"
+#ifdef BOARD_EDGE
+CON E = 1
+#else
+CON E = 0
+#endif
+PUB main() : r
+  r := E + T + V

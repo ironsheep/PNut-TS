@@ -1,0 +1,6 @@
+'' gen_exc_hubsym_reg: generated from scripts/fixtures/fixtures.json row "exc_hubsym_reg"; edit the row, not this file. Covers: src/classes/spinResolver.ts #symbol operand (A22): #hubsym, a DAT label at hub address $400 (the first hub address), gives 'Expected a register symbol'; it compiled silently as 0
+PUB main() | x
+  x := #hubsym
+DAT
+  orgh
+hubsym long 0

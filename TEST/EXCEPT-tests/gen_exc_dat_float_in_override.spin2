@@ -1,0 +1,3 @@
+'' gen_exc_dat_float_in_override: generated from scripts/fixtures/fixtures.json row "exc_dat_float_in_override"; edit the row, not this file. Covers: src/classes/spinResolver.ts DAT data size override (S10): long data with a byte override takes the integer-only path, so 'long byte 2.0' gives 'Floating-point not allowed in integer expression'
+DAT
+  l long byte 2.0

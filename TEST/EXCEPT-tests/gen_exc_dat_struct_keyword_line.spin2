@@ -1,0 +1,6 @@
+{Spin2_v55}
+'' gen_exc_dat_struct_keyword_line: generated from scripts/fixtures/fixtures.json row "exc_dat_struct_keyword_line"; edit the row, not this file. Covers: src/classes/spinResolver.ts isDatStorageType (S5): the STRUCT keyword starting a DAT line is not a DAT symbol: Expected a unique name, BYTE, WORD, LONG, or assembly instruction
+PUB main()
+DAT
+  orgh
+  struct q(long a)

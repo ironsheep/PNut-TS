@@ -1,0 +1,3 @@
+'' gen_datpasm_float_rounding_probe: generated from scripts/fixtures/fixtures.json row "datpasm_float_rounding_probe"; edit the row, not this file. Covers: src/classes/spinElementizer.ts float literal conversion (carried rounding): 1.00000005 lies below the halfway point between 1.0 and the next float and 16777217.0 is an exact tie; IEEE round-to-nearest-even gives $3F800000 and $4B800000, and both compilers give $3F800001 and $4B800001
+DAT
+  l long 1.00000005, 16777217.0, 1.5, 0.1

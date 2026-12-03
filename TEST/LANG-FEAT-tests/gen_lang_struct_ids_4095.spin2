@@ -1,0 +1,34 @@
+{Spin2_v55}
+'' gen_lang_struct_ids_4095: generated from scripts/fixtures/fixtures.json row "lang_struct_ids_4095"; edit the row, not this file. Covers: src/classes/spinResolver.ts STRUCT ids 2048-4095 (A27): id << 20 packed with >>> 0 into VAR, local, parameter, result and DAT symbols and read back with >>> 20 (checkVariable, compileVariable pointer step, compile_struct_setup); child STRUCT cb.fb0001 is parent id 2048, the parent's own s and t are 4094 and 4095
+OBJ
+  ca : "gen_lang_struct_ids_4095__ca"
+  cb : "gen_lang_struct_ids_4095__cb"
+CON
+  STRUCT s(LONG a, LONG b)
+  STRUCT t(LONG a, WORD b, BYTE c)
+VAR
+  s gv
+  t gt
+  cb.fb0001 gx
+PUB main() | s lv, t lt, cb.fb0001 lx, x
+  gv.b := 5
+  gt.c := 2
+  gx.z := 3
+  lx.z := gx.z
+  lv.a := 1
+  lv.b := gv.b
+  lt.b := gt.c
+  x := sum(lv)
+  x := walk(@gv)
+  ds.b := 9
+PRI sum(s pv) : r
+  r := pv.a + pv.b
+PRI walk(^s pp) : r
+  r := pp[++].b
+  r := [--]pp.a
+PRI make() : t rv
+  rv.a := 7
+  rv.c := 8
+DAT
+  orgh
+ds s

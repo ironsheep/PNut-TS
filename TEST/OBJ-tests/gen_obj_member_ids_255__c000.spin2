@@ -1,0 +1,4 @@
+CON
+  K = 0
+PUB mv() : r
+  r := 0

@@ -1,0 +1,10 @@
+'' Nested includes: each level is read in place, and a define from the deepest reaches the top.
+'' Windows PNut has no #include: the GOLDs come from flattened/gen_inc_nested.spin2.
+#include "inc_nested/mid"
+#ifdef LEAF_SEEN
+CON S = 1
+#else
+CON S = 0
+#endif
+PUB main() : r
+  r := M + L + S

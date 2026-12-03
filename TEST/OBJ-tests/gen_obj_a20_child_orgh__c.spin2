@@ -1,0 +1,4 @@
+PUB go()
+DAT
+  orgh $400,$800
+  long 0

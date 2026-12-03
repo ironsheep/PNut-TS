@@ -1,0 +1,4 @@
+CON
+  PIN = 86
+PUB p() : r
+  r := 86

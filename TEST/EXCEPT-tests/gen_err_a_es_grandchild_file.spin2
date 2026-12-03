@@ -1,0 +1,6 @@
+{Spin2_v55}
+'' gen_err_a_es_grandchild_file: generated from scripts/fixtures/fixtures.json row "err_a_es_grandchild_file"; edit the row, not this file. Covers: src/classes/spin2Parser.ts failingFileID (A29): an elementizer error (Empty string) in a grandchild object names the grandchild file at its own line, not the previous file
+OBJ
+  c : "gen_err_a_es_grandchild_file__c"
+PUB main()
+  c.go()

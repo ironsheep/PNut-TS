@@ -1,0 +1,5 @@
+#ifdef FIRST
+CON T1 = 1
+#else
+CON T2 = 2
+#endif

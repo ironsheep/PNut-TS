@@ -1,0 +1,7 @@
+#define BOARD_EDGE
+#ifdef TOPDEF
+CON T = 1
+#else
+CON T = 0
+#endif
+CON V = TOPVAL

@@ -1,0 +1,4 @@
+'' gen_exc_dat_float_in_word: generated from scripts/fixtures/fixtures.json row "exc_dat_float_in_word"; edit the row, not this file. Covers: src/classes/spinResolver.ts DAT data (S10): a float constant in DAT word data, and in a byte size override inside long data, gives 'Floating-point not allowed in integer expression'
+DAT
+  l long 1.5, word 7
+  w word 2.0

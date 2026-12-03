@@ -1,0 +1,8 @@
+'' The same file included twice under different defines expands twice, differently.
+'' Windows PNut has no #include: the GOLDs come from flattened/gen_inc_twice.spin2.
+#define FIRST
+#include "inc_twice/twice"
+#undef FIRST
+#include "inc_twice/twice"
+PUB main() : r
+  r := T1 + T2

@@ -1,0 +1,4 @@
+CON T1 = 1
+CON T2 = 2
+PUB main() : r
+  r := T1 + T2

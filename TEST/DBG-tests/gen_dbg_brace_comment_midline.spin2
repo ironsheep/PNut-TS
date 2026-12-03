@@ -1,0 +1,4 @@
+'' gen_dbg_brace_comment_midline: generated from scripts/fixtures/fixtures.json row "dbg_brace_comment_midline"; edit the row, not this file. Covers: src/classes/spinElementizer.ts skipToLineWithNonDocCommentClose: a {c} comment inside debug() leaves the DEBUG expression text and the following tokens at their true columns
+PUB main() | abc
+  debug({c} udec(abc))
+  debug(udec(abc){c}, udec(abc))

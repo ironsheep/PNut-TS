@@ -1,0 +1,4 @@
+OBJ
+  g : "gen_err_a_es_grandchild_file__g"
+PUB go()
+  g.go()

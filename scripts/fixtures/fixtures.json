@@ -4196,6 +4196,570 @@
         { "name": "mid.spin2", "sibling": true, "source": ["PUB middle()", "  return", "#include \"gen_err_inc_error_in_nested_include__leaf.spin2\"", "PUB middle2()", "  return"] },
         { "name": "leaf.spin2", "sibling": true, "source": ["PUB leaf()", "", "", "", "  junk junk"] }
       ]
+    },
+    {
+      "id": "flash_ditto_rewound",
+      "suite": "FLASH-tests", "kind": "accept", "goldSource": "pnut", "flag": "flash",
+      "covers": "src/classes/spin2Parser.ts P2MakeFlashFileImage: -F after a DITTO that wrote $40 longs and was rewound; the loader checksum is taken before the padding overwrites the stale bytes, as PNut's make_flash_file does (asm v52 p2com.asm 7467-7512)",
+      "note": "A28, carried for PNut parity: the .flash sums to $F41C4F1B, not $706F7250. The .bin equals flash_ditto_control's. PNut's .flash is the GOLD, bad sum included (PNut v55 produced the same bytes).",
+      "source": ["{Spin2_v52}", "DAT", "  org 0", "  nop", "  ditto 0", "  long $DEADBEEF[$40]", "  ditto end", "  nop"]
+    },
+    {
+      "id": "flash_ditto_control",
+      "suite": "FLASH-tests", "kind": "accept", "goldSource": "pnut", "flag": "flash",
+      "covers": "src/classes/spin2Parser.ts P2MakeFlashFileImage: the control for flash_ditto_rewound, the same .bin with no DITTO; its .flash sums to $706F7250",
+      "note": "A28 control.",
+      "source": ["{Spin2_v52}", "DAT", "  org 0", "  nop", "  nop"]
+    },
+    {
+      "id": "con_doc_comment_midline",
+      "suite": "CON-tests",
+      "kind": "accept",
+      "goldSource": "pnut",
+      "covers": "src/classes/spinElementizer.ts skipToLineWithDocCommentClose: code after a {{doc}} comment on the same line, a comment right before a name at column 1, two comments back to back, a comment spanning lines, nested and multi-line {brace} comments",
+      "source": [
+        "CON",
+        "  A = 1 {{d}}+2+4",
+        "  B = 10 {{two words}}-3",
+        "  C = 1 {{a",
+        "b}}+2+4",
+        "  D = 5 {x",
+        "y}+1",
+        "  E = 1 {a{b}c}+1",
+        "{{d}}F = 3",
+        "  G = {{d}}{{e}}+2+4",
+        "",
+        "DAT",
+        "  org",
+        "  byte A, B, C, D, E, F, G"
+      ]
+    },
+    {
+      "id": "dbg_brace_comment_midline",
+      "suite": "DBG-tests",
+      "kind": "accept",
+      "flag": "debug",
+      "goldSource": "pnut",
+      "covers": "src/classes/spinElementizer.ts skipToLineWithNonDocCommentClose: a {c} comment inside debug() leaves the DEBUG expression text and the following tokens at their true columns",
+      "source": [
+        "PUB main() | abc",
+        "  debug({c} udec(abc))",
+        "  debug(udec(abc){c}, udec(abc))"
+      ]
+    },
+    {
+      "id": "spin_brace_comment_block_column",
+      "suite": "SPIN-tests",
+      "kind": "accept",
+      "goldSource": "pnut",
+      "covers": "src/classes/spinElementizer.ts skipToLineWithNonDocCommentClose: a statement after a {c} comment keeps its true column, so it stays inside the repeat block it is indented into",
+      "source": [
+        "PUB main() | x",
+        "    repeat",
+        "  {c}x++"
+      ]
+    },
+    {
+      "id": "datpasm_binary_quaternary_repeat_count",
+      "suite": "DAT-PASM-tests",
+      "kind": "accept",
+      "goldSource": "pnut",
+      "covers": "src/classes/spinElementizer.ts RE_BINARY / RE_QUATERNARY: a [count] after a binary or quaternary literal; a literal of 400 leading zeros then 1 is legal",
+      "source": {
+        "template": [
+          "DAT\n  org\n  byte %0101[4], %%0123[2], $5[4]\n  byte %",
+          { "repeat": 400, "text": "0" },
+          "1, %%",
+          { "repeat": 400, "text": "0" },
+          "1\n"
+        ]
+      }
+    },
+    {
+      "id": "err_a_literal_decimal_400_digits",
+      "suite": "EXCEPT-tests",
+      "kind": "reject",
+      "goldSource": "pnut",
+      "expectLine": 3,
+      "covers": "src/classes/spinElementizer.ts decimalConversion: \"Constant exceeds 32 bits\" for a 400-digit decimal literal",
+      "source": { "template": ["CON\n  A = 1\n  B = ", { "repeat": 400, "text": "9" }, "\n"] }
+    },
+    {
+      "id": "err_a_literal_hex_300_digits",
+      "suite": "EXCEPT-tests",
+      "kind": "reject",
+      "goldSource": "pnut",
+      "expectLine": 3,
+      "covers": "src/classes/spinElementizer.ts hexadecimalConversion: \"Constant exceeds 32 bits\" for a 300-digit hexadecimal literal",
+      "source": { "template": ["CON\n  A = 1\n  B = $", { "repeat": 300, "text": "F" }, "\n"] }
+    },
+    {
+      "id": "err_a_literal_binary_1100_digits",
+      "suite": "EXCEPT-tests",
+      "kind": "reject",
+      "goldSource": "pnut",
+      "expectLine": 3,
+      "covers": "src/classes/spinElementizer.ts binaryConversion: \"Constant exceeds 32 bits\" for a 1100-digit binary literal",
+      "source": { "template": ["CON\n  A = 1\n  B = %", { "repeat": 1100, "text": "1" }, "\n"] }
+    },
+    {
+      "id": "err_a_literal_quaternary_600_digits",
+      "suite": "EXCEPT-tests",
+      "kind": "reject",
+      "goldSource": "pnut",
+      "expectLine": 3,
+      "covers": "src/classes/spinElementizer.ts quaternaryConversion: \"Constant exceeds 32 bits\" for a 600-digit quaternary literal",
+      "source": { "template": ["CON\n  A = 1\n  B = %%", { "repeat": 600, "text": "3" }, "\n"] }
+    },
+    {
+      "id": "con_pre_directive_in_brace_comment",
+      "suite": "CON-tests",
+      "kind": "accept",
+      "goldSource": "pnut",
+      "covers": "src/classes/spinDocument.ts scanLineComments: a #define inside a brace or doc comment opened after code or indentation, or on a line an inactive #ifdef skips, does not run, so every Yn is 0",
+      "note": "PNut finds directives with get_element (asm v52 p2com.asm 3461-3476), so a # inside a comment is never a directive. The comment opened on the skipped line hides the first #endif; the inactive block runs to the second.",
+      "source": [
+        "{Spin2_v55}",
+        "CON",
+        "  X = 1 { mid-line comment left open",
+        "#define INSIDE_MID",
+        "}",
+        "  { indented comment left open",
+        "#define INSIDE_INDENT",
+        "}",
+        "  {{ indented doc comment left open",
+        "#define INSIDE_DOC",
+        "}}",
+        "#ifdef NOPE",
+        "  A = 1 { opened on a line the inactive branch skips",
+        "#endif",
+        "#define INSIDE_SKIP",
+        "}",
+        "#endif",
+        "#ifdef INSIDE_MID",
+        "  Y1 = 1",
+        "#else",
+        "  Y1 = 0",
+        "#endif",
+        "#ifdef INSIDE_INDENT",
+        "  Y2 = 1",
+        "#else",
+        "  Y2 = 0",
+        "#endif",
+        "#ifdef INSIDE_DOC",
+        "  Y3 = 1",
+        "#else",
+        "  Y3 = 0",
+        "#endif",
+        "#ifdef INSIDE_SKIP",
+        "  Y4 = 1",
+        "#else",
+        "  Y4 = 0",
+        "#endif",
+        "",
+        "DAT",
+        "  org",
+        "  byte X, Y1, Y2, Y3, Y4"
+      ]
+    },
+    {
+      "id": "err_a_pre_comment_hides_endif",
+      "suite": "EXCEPT-tests",
+      "kind": "reject",
+      "goldSource": "pnut",
+      "expectLine": 5,
+      "covers": "src/classes/spinDocument.ts preProcess end of file: a brace comment opened on a line an inactive #ifdef skips hides the #endif and runs to end of file; only Expected \"}\" is reported, not Expected #ENDIF",
+      "note": "PNut's preprocessor reads the comment with get_element and stops at error_erb (asm v52 p2com.asm 8573-8575, 8738-8741) before its end-of-file #ENDIF test (3478-3479). The error is at end of file, one past the last line of the written file; expectLine cannot go past the source, so it holds the last line.",
+      "source": ["{Spin2_v55}", "#ifdef NOPE", "CON A = 1 { never closed", "#endif", "PUB main()"]
+    },
+    {
+      "id": "err_a_pre_doc_comment_hides_endif",
+      "suite": "EXCEPT-tests",
+      "kind": "reject",
+      "goldSource": "pnut",
+      "expectLine": 5,
+      "covers": "src/classes/spinDocument.ts preProcess end of file: a doc comment opened on a line an inactive #ifdef skips hides the #endif and runs to end of file; only Expected \"}}\" is reported, not Expected #ENDIF",
+      "note": "PNut's preprocessor reads the comment with get_element and stops at error_erbb (asm v52 p2com.asm 2305, 8743-8746) before its end-of-file #ENDIF test (3478-3479). The error is at end of file, one past the last line of the written file; expectLine cannot go past the source, so it holds the last line.",
+      "source": ["{Spin2_v55}", "#ifdef NOPE", "CON A = 1 {{ never closed", "#endif", "PUB main()"]
+    },
+    {
+      "id": "datpasm_file_marker_content",
+      "suite": "DAT-PASM-tests", "kind": "accept", "goldSource": "pnut",
+      "covers": "src/classes/compiler.ts DAT FILE placement: a data file whose bytes begin XY$$ZZY is placed in full, as any other content",
+      "note": "PNut places FILE data as read. PNut-TS used XY$$ZZY as its failed-read marker and dropped such a file (0-byte .obj).",
+      "source": ["DAT", "  org", "  d file \"gen_datpasm_file_marker_content__s.dat\"", "  byte $AA"],
+      "aux": [{ "name": "s.dat", "sibling": true, "source": "XY$$ZZYreal\n" }]
+    },
+    {
+      "id": "obj_member_ids_255",
+      "suite": "OBJ-tests", "kind": "accept", "goldSource": "pnut",
+      "covers": "src/classes/spinResolver.ts getObjSymbol and src/classes/symbolTable.ts addObjMember/getObjMember: every child id 0-254 resolves oNNN.K and oNNN.mv() to its own child; ids 128-254 set bit 31 of the OBJ symbol (A25), and each member key ends in its raw id byte, never case-folded (A26)",
+      "note": "PNut reads the id with shr eax,24 and appends id+1 after upper-casing (asm v52 p2com.asm 15093-15106, 4467-4477). PNut-TS read it signed, so ids 128-254 failed, and folded the id byte, so o096.K gave 64. The listing prints every member row with its raw id byte; the suite's listing compare is UTF-8 lossy above 0x7F, the .obj/.bin compare is exact. The method is mv, not p: P + chr(id+1) spells the built-ins PA, PB and PI at ids 64, 65 and 72, which PNut finds first and rejects (exc_obj_key_builtin). No id spells a built-in with K or MV, at any version.",
+      "source": {
+        "template": [
+          "OBJ\n",
+          { "repeat": 255, "text": "  o${i:3} : \"gen_obj_member_ids_255__c${i:3}\"\n" },
+          "CON\n",
+          { "repeat": 255, "text": "  R${i:3} = o${i:3}.K\n" },
+          "VAR\n  long x\nPUB main()\n",
+          { "repeat": 255, "text": "  x := o${i:3}.mv()\n" }
+        ]
+      },
+      "aux": [
+        { "name": "c${i:3}.spin2", "count": 255, "sibling": true, "source": { "template": ["CON\n  K = ${i}\nPUB mv() : r\n  r := ${i}\n"] } }
+      ]
+    },
+    {
+      "id": "obj_member_key_user",
+      "suite": "OBJ-tests", "kind": "accept", "goldSource": "pnut",
+      "covers": "src/classes/symbolTable.ts addObjMember duplicate rule: a user CON GO000A and member GO000 of id 64 (id byte 'A') share PNut's key; the user symbol keeps the lookup and both rows are listed",
+      "note": "PNut's enter_symbol2 appends with no duplicate check, enter_symbol2_print lists every record, check_symbol returns the first (asm v52 p2com.asm 19766-19781, 19991-19994, 19881-19891). PNut-TS dropped the member row. This row lists the collision only; the reference to o064.GO000 is exc_obj_key_alias.",
+      "source": {
+        "template": [
+          "OBJ\n",
+          { "repeat": 65, "text": "  o${i:3} : \"gen_obj_member_key_user__c${i:3}\"\n" },
+          "CON\n  GO000a = 7\n  U1 = GO000a\n  R064 = o064.K\nPUB main()\n"
+        ]
+      },
+      "aux": [
+        { "name": "c${i:3}.spin2", "count": 64, "sibling": true, "source": { "template": ["CON\n  K = ${i}\nPUB p() : r\n  r := ${i}\n"] } },
+        { "name": "c064.spin2", "sibling": true, "source": ["CON", "  K = 64", "  GO000 = 64000", "PUB p() : r", "  r := 64"] }
+      ]
+    },
+    {
+      "id": "lang_struct_ids_4095",
+      "suite": "LANG-FEAT-tests", "kind": "accept", "goldSource": "pnut",
+      "covers": "src/classes/spinResolver.ts STRUCT ids 2048-4095 (A27): id << 20 packed with >>> 0 into VAR, local, parameter, result and DAT symbols and read back with >>> 20 (checkVariable, compileVariable pointer step, compile_struct_setup); child STRUCT cb.fb0001 is parent id 2048, the parent's own s and t are 4094 and 4095",
+      "note": "Two children export 2047 STRUCTs each (parent ids 0-4093). PNut keeps the id in bits 31..20 and reads it with shr (struct_id_limit = 1000h). PNut-TS read it signed: 'couldn't find existing structure RCD#-2048'.",
+      "source": [
+        "{Spin2_v55}",
+        "OBJ",
+        "  ca : \"gen_lang_struct_ids_4095__ca\"",
+        "  cb : \"gen_lang_struct_ids_4095__cb\"",
+        "CON",
+        "  STRUCT s(LONG a, LONG b)",
+        "  STRUCT t(LONG a, WORD b, BYTE c)",
+        "VAR",
+        "  s gv",
+        "  t gt",
+        "  cb.fb0001 gx",
+        "PUB main() | s lv, t lt, cb.fb0001 lx, x",
+        "  gv.b := 5",
+        "  gt.c := 2",
+        "  gx.z := 3",
+        "  lx.z := gx.z",
+        "  lv.a := 1",
+        "  lv.b := gv.b",
+        "  lt.b := gt.c",
+        "  x := sum(lv)",
+        "  x := walk(@gv)",
+        "  ds.b := 9",
+        "PRI sum(s pv) : r",
+        "  r := pv.a + pv.b",
+        "PRI walk(^s pp) : r",
+        "  r := pp[++].b",
+        "  r := [--]pp.a",
+        "PRI make() : t rv",
+        "  rv.a := 7",
+        "  rv.c := 8",
+        "DAT",
+        "  orgh",
+        "ds s"
+      ],
+      "aux": [
+        { "name": "ca.spin2", "sibling": true, "source": { "template": ["{Spin2_v55}\nCON\n", { "repeat": 2047, "text": "  STRUCT fa${i:4}(BYTE z)\n" }, "PUB go_fa()\n  return\n"] } },
+        { "name": "cb.spin2", "sibling": true, "source": { "template": ["{Spin2_v55}\nCON\n", { "repeat": 2047, "text": "  STRUCT fb${i:4}(BYTE z)\n" }, "PUB go_fb()\n  return\n"] } }
+      ]
+    },
+    {
+      "id": "obj_a20_child_orgh",
+      "suite": "OBJ-tests", "kind": "accept", "goldSource": "pnut",
+      "covers": "src/classes/spinResolver.ts compile_var_blocks (A20): a child's DAT orgh $400,$800 sets its hub limit to $800; the parent's VAR long arr[600] (2400 bytes) is checked against obj_size_limit, not the child's limit, and compiles",
+      "note": "PNut compares VAR size against the constant obj_size_limit (asm v52 p2com.asm 4639-4679); hub_org_limit is read only in DAT. PNut-TS compared against the child's leaked limit and failed m601.",
+      "source": ["OBJ", "  c : \"gen_obj_a20_child_orgh__c\"", "VAR", "  long arr[600]", "PUB main()", "  c.go()"],
+      "aux": [{ "name": "c.spin2", "sibling": true, "source": ["PUB go()", "DAT", "  orgh $400,$800", "  long 0"] }]
+    },
+    {
+      "id": "obj_inst_1024",
+      "suite": "OBJ-tests", "kind": "accept", "goldSource": "pnut",
+      "covers": "src/classes/spinResolver.ts compObjBlksId (A21): exactly 1024 OBJ instances (4 x 255 + 4 of one child) are accepted, the last allowed by objs_limit",
+      "note": "PNut checks cmp eax,objs_limit / je error_loxoie before inc [obj_count] (asm v52 p2com.asm 4120-4122), so the 1024th instance is the last accepted.",
+      "source": ["OBJ", "  a[255] : \"gen_obj_inst_1024__x\"", "  b[255] : \"gen_obj_inst_1024__x\"", "  c[255] : \"gen_obj_inst_1024__x\"", "  d[255] : \"gen_obj_inst_1024__x\"", "  e[4] : \"gen_obj_inst_1024__x\"", "PUB main()", "  return"],
+      "aux": [{ "name": "x.spin2", "sibling": true, "source": ["PUB go()", "  return"] }]
+    },
+    {
+      "id": "exc_obj_inst_1025",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut",
+      "expectLine": 6,
+      "covers": "src/classes/spinResolver.ts compObjBlksId (A21): the 1025th OBJ instance gives 'Limit of 1024 OBJ instances exceeded' at the line that declares it",
+      "note": "PNut: cmp eax,objs_limit / je error_loxoie (asm v52 p2com.asm 4120-4122). PNut-TS used > and accepted a 1025th instance.",
+      "source": ["OBJ", "  a[255] : \"gen_exc_obj_inst_1025__x\"", "  b[255] : \"gen_exc_obj_inst_1025__x\"", "  c[255] : \"gen_exc_obj_inst_1025__x\"", "  d[255] : \"gen_exc_obj_inst_1025__x\"", "  e[5] : \"gen_exc_obj_inst_1025__x\"", "PUB main()", "  return"],
+      "aux": [{ "name": "x.spin2", "sibling": true, "source": ["PUB go()", "  return"] }]
+    },
+    {
+      "id": "exc_hubsym_reg",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut",
+      "expectLine": 2,
+      "covers": "src/classes/spinResolver.ts #symbol operand (A22): #hubsym, a DAT label at hub address $400 (the first hub address), gives 'Expected a register symbol'; it compiled silently as 0",
+      "note": "PNut: a dat symbol whose address shr 20 is not below $400 reaches @@spin2regerr -> error_eregsym (asm v52 p2com.asm 9387-9391).",
+      "source": ["PUB main() | x", "  x := #hubsym", "DAT", "  orgh", "hubsym long 0"]
+    },
+    {
+      "id": "exc_var_at_limit",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut",
+      "expectLine": 2,
+      "covers": "src/classes/spinResolver.ts compile_var_blocks (A20 edge): VAR long b[$3FFFF] reaches var_ptr $100000 (4 + $FFFFC), which is >= obj_size_limit: Too much variable space is declared (m601)",
+      "note": "PNut: cmp [var_ptr],obj_size_limit / jae error_tmvsid (asm v52 p2com.asm 4651-4652). One long fewer ($3FFFE) passes this check.",
+      "source": ["VAR", "  long b[$3FFFF]", "PUB main()", "  return"]
+    },
+    {
+      "id": "spin_cogsym_reg",
+      "suite": "SPIN-tests", "kind": "accept", "goldSource": "pnut",
+      "covers": "src/classes/spinResolver.ts #symbol operand (A22): #cogsym of a DAT label at cog address $000 and at $3FF, the highest register below $400, give the register number",
+      "note": "PNut @@gotres: shr ebx,32-12 / cmp ebx,400h / jb (asm v52 p2com.asm 9387-9389).",
+      "source": ["PUB main() | x", "  x := #cogsym", "  x := #topsym", "DAT", "  org", "cogsym long 0", "  org $3FF", "topsym long 0"]
+    },
+    {
+      "id": "exc_pre_else_after_else",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut",
+      "expectLine": 3,
+      "covers": "src/classes/spinDocument.ts preProcess #else (A24): a second #else in one #ifdef block gives Expected #ENDIF at that line",
+      "note": "PNut: test dl,@@elsef / test bl,pre_elseifdef or pre_elseifndef or pre_else / jnz error_eendif, ahead of any other effect of the command (asm v52 p2com.asm 3496-3499). PNut-TS read the second #else as the first and accepted it.",
+      "source": ["#ifdef A", "#else", "#else", "#endif", "PUB main()"]
+    },
+    {
+      "id": "exc_pre_elseifdef_after_else",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut",
+      "expectLine": 3,
+      "covers": "src/classes/spinDocument.ts preProcess #elseifdef (A24): an #elseifdef after the block's #else gives Expected #ENDIF at that line",
+      "note": "PNut: the ELSE flag check at asm v52 p2com.asm 3496-3499 covers #ELSEIFDEF. PNut-TS accepted it.",
+      "source": ["#ifdef A", "#else", "#elseifdef B", "#endif", "PUB main()"]
+    },
+    {
+      "id": "exc_pre_elseifndef_after_else",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut",
+      "expectLine": 3,
+      "covers": "src/classes/spinDocument.ts preProcess #elseifndef (A24): an #elseifndef after the block's #else gives Expected #ENDIF at that line",
+      "note": "PNut: the ELSE flag check at asm v52 p2com.asm 3496-3499 covers #ELSEIFNDEF. PNut-TS accepted it.",
+      "source": ["#ifndef A", "#else", "#elseifndef B", "#endif", "PUB main()"]
+    },
+    {
+      "id": "err_a_es_grandchild_file",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut", "expectLine": 3,
+      "covers": "src/classes/spin2Parser.ts failingFileID (A29): an elementizer error (Empty string) in a grandchild object names the grandchild file at its own line, not the previous file",
+      "note": "A29. PNut names the file the error is in (the grandchild, line 4 of it as written plus its header). expectLine is the OBJ line of this file that names the child; the error is in the grandchild.",
+      "source": ["{Spin2_v55}", "OBJ", "  c : \"gen_err_a_es_grandchild_file__c\"", "PUB main()", "  c.go()"],
+      "aux": [
+        { "name": "c.spin2", "sibling": true, "source": ["OBJ", "  g : \"gen_err_a_es_grandchild_file__g\"", "PUB go()", "  g.go()"] },
+        { "name": "g.spin2", "sibling": true, "source": ["PUB go() | x", "", "", "  x := \"\""] }
+      ]
+    },
+    {
+      "id": "err_a_es_child_file",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut", "expectLine": 3,
+      "covers": "src/classes/spin2Parser.ts failingFileID (A29): an elementizer error (Empty string) in a child object names the child file at its own line",
+      "note": "A29. expectLine is the OBJ line of this file that names the child; the error is in the child.",
+      "source": ["{Spin2_v55}", "OBJ", "  c : \"gen_err_a_es_child_file__c\"", "PUB main()", "  c.go()"],
+      "aux": [{ "name": "c.spin2", "sibling": true, "source": ["PUB go() | x", "", "", "  x := \"\""] }]
+    },
+    {
+      "id": "dat_file_no_leak",
+      "suite": "DAT-PASM-tests", "kind": "accept", "goldSource": "pnut",
+      "covers": "src/classes/compiler.ts datFileData.clear() for every object (A12): the top's FILE \"x.dat\" holds the top's own bytes, not the first-registered child's data at offset 0",
+      "note": "A12. The child and the top both name x.dat (XXXXXXX); the top also has a.dat (AAA). Before the fix the top's xd2 held AAA from offset 0 of the shared table. The id is short so the child's name fits the 32-character OBJ filename (acc_obj_name_cut_to_32).",
+      "source": ["{Spin2_v55}", "OBJ", "  c : \"gen_dat_file_no_leak__child\"", "PUB main()", "  c.go()", "DAT", "  ad FILE \"gen_dat_file_no_leak__a.dat\"", "  xd2 FILE \"gen_dat_file_no_leak__x.dat\""],
+      "aux": [
+        { "name": "child.spin2", "sibling": true, "source": ["PUB go()", "DAT", "  xd FILE \"gen_dat_file_no_leak__x.dat\""] },
+        { "name": "x.dat", "sibling": true, "source": "XXXXXXX\n" },
+        { "name": "a.dat", "sibling": true, "source": "AAA\n" }
+      ]
+    },
+    {
+      "id": "err_a_es_top_file",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut", "expectLine": 5,
+      "covers": "src/classes/spin2Parser.ts failingFileID (A29): an elementizer error (Empty string) in the top file names the top file at its own line",
+      "note": "A29 control.",
+      "source": ["{Spin2_v55}", "PUB main() | x", "", "", "  x := \"\""]
+    },
+    {
+      "id": "dbg_record_dedup_probe",
+      "suite": "DBG-tests", "kind": "accept", "goldSource": "pnut", "flag": "debug",
+      "covers": "src/classes/debugData.ts recordIsMatch/injectRecord (S4 parity probe): DEBUG records of equal length and different content get distinct BRK codes; a repeated record shares its code; a record that is a prefix of an earlier one up to its zero (\"zz\" after \"zz\", udec(x)) gets its own code",
+      "note": "S4, dismissed: PNut's debug_enter_record compares debug_record_size bytes of the new record with repe cmpsb (asm v52 p2com.asm 13367-13401), as recordIsMatch does, and every record ends in its zero terminator at a command position, so only an identical record can match. BRK codes 3,4,3,5,6,7,5,8,9 (Spin) and 1,2,1 (PASM); PNut v55's GOLDs equal ours.",
+      "source": ["{Spin2_v52}", "PUB main() | ab, ac, x", "  debug(udec(ab))", "  debug(udec(ac))", "  debug(udec(ab))", "  debug(\"ab\")", "  debug(\"ab\", udec(x))", "  debug(\"ac\")", "  debug(\"ab\")", "  debug(\"zz\", udec(x))", "  debug(\"zz\")", "DAT", "  org", "  debug(udec(qa))", "  debug(udec(qc))", "  debug(udec(qa))", "qa long 0", "qc long 0"]
+    },
+    {
+      "id": "datpasm_dat_struct_symbol_order",
+      "suite": "DAT-PASM-tests", "kind": "accept", "goldSource": "pnut",
+      "covers": "src/classes/spinResolver.ts compile_dat_blocks (S5): a DAT STRUCT symbol is entered on pass 0, so the listing prints it between A and B in source order; on pass 1 a line starting with it is a declared DAT symbol (isDatStorageType tests type_dat_struct), so the local scope count stays in step and .m resolves",
+      "note": "S5: PNut enters the STRUCT symbol on pass 0 (asm v52 p2com.asm 4806-4819) and tests type_dat_struct at @@notundef (4789-4796); enter_symbol2_print prints at entry (19991-19994). PNut-TS 1.55.12 entered it on pass 1 and listed P after M'0003. PNut v55's GOLDs equal ours.",
+      "source": ["{Spin2_v55}", "CON", "  struct pt(long x, long y)", "PUB main() | v", "  v := b", "DAT", "  orgh", "a long 1", "p pt", "b long .m", ".m long 3"]
+    },
+    {
+      "id": "exc_dat_struct_redeclared",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut",
+      "expectLine": 8,
+      "covers": "src/classes/spinResolver.ts compile_dat_blocks (S5): a DAT STRUCT symbol declared twice gives Symbol is already defined at the second declaration",
+      "note": "S5: on pass 0 the second p is type_dat_struct, which @@gotres sends to error_siad (asm v52 p2com.asm 4789-4799). PNut-TS 1.55.12 gave 'Expected a unique name, BYTE, WORD, LONG, or assembly instruction'. PNut v55's errout equals ours.",
+      "source": ["{Spin2_v55}", "CON", "  struct pt(long x, long y)", "PUB main()", "DAT", "  orgh", "p pt", "p pt"]
+    },
+    {
+      "id": "exc_dat_struct_then_label",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut",
+      "expectLine": 8,
+      "covers": "src/classes/spinResolver.ts compile_dat_blocks (S5): a DAT label reusing a DAT STRUCT symbol gives Symbol is already defined at the label",
+      "note": "S5 (p2com.asm 4789-4799, STRUCT entered on pass 0 at 4806-4819). PNut-TS 1.55.12 gave 'DAT structure must be preceded by a symbol' at line 7. PNut v55's errout equals ours.",
+      "source": ["{Spin2_v55}", "CON", "  struct pt(long x, long y)", "PUB main()", "DAT", "  orgh", "p pt", "p long 0"]
+    },
+    {
+      "id": "exc_dat_struct_keyword_line",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut",
+      "expectLine": 5,
+      "covers": "src/classes/spinResolver.ts isDatStorageType (S5): the STRUCT keyword starting a DAT line is not a DAT symbol: Expected a unique name, BYTE, WORD, LONG, or assembly instruction",
+      "note": "S5: type_struct is below type_dat_byte, so @@notundef goes to @@continue and on to error_eaunbwlo (asm v52 p2com.asm 4793-4794, 4840-4841). PNut-TS 1.55.12 listed type_struct as storage and gave 'Symbol is already defined'. PNut v55's errout equals ours.",
+      "source": ["{Spin2_v55}", "PUB main()", "DAT", "  orgh", "  struct q(long a)"]
+    },
+    {
+      "id": "dbg_download_baud_child",
+      "suite": "DBG-tests", "kind": "accept", "goldSource": "pnut", "flag": "debug",
+      "covers": "src/classes/spinResolver.ts determine_bauds_pins (S3 parity probe): a child's DOWNLOAD_BAUD = 115_200 sets the parent's DEBUG baud when the parent defines neither DOWNLOAD_BAUD nor DEBUG_BAUD",
+      "note": "S3, faithful: PNut's determine_bauds_pins sets download_baud only when the symbol is defined and never resets it per object (asm v52 p2com.asm 7029-7034, 7055-7060; called from each _compile2, 2852). PNut v55's .bin equals ours.",
+      "source": ["CON _clkfreq = 200_000_000", "OBJ c : \"gen_dbg_download_baud_child__c\"", "PUB main()", "  c.go()", "  debug(\"hi\")"],
+      "aux": [{ "name": "c.spin2", "sibling": true, "source": ["CON DOWNLOAD_BAUD = 115_200", "PUB go()"] }]
+    },
+    {
+      "id": "exc_dat_float_in_byte",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut",
+      "expectLine": 2,
+      "covers": "src/classes/spinResolver.ts DAT data (S10): a float constant in DAT byte data gives 'Floating-point not allowed in integer expression'; it compiled silently as 00",
+      "note": "S10. PNut reads byte/word data with @@tryvalueint, integer mode (asm v52 p2com.asm 4909-4913, 5928-5930); a float constant in integer mode is error_fpnaiie (9607-9608).",
+      "source": ["DAT", "  b byte 1.5", "  l long 1.5"]
+    },
+    {
+      "id": "exc_dat_float_in_word",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut",
+      "expectLine": 3,
+      "covers": "src/classes/spinResolver.ts DAT data (S10): a float constant in DAT word data, and in a byte size override inside long data, gives 'Floating-point not allowed in integer expression'",
+      "note": "S10. The size override takes the same @@dataor path as the declared size (asm v52 p2com.asm 4909-4913): only long allows a float.",
+      "source": ["DAT", "  l long 1.5, word 7", "  w word 2.0"]
+    },
+    {
+      "id": "exc_dat_float_in_override",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut",
+      "expectLine": 2,
+      "covers": "src/classes/spinResolver.ts DAT data size override (S10): long data with a byte override takes the integer-only path, so 'long byte 2.0' gives 'Floating-point not allowed in integer expression'",
+      "note": "S10. @@dataor compares the override size with long (asm v52 p2com.asm 4909-4913).",
+      "source": ["DAT", "  l long byte 2.0"]
+    },
+    {
+      "id": "datpasm_float_rounding_probe",
+      "suite": "DAT-PASM-tests", "kind": "accept", "goldSource": "pnut",
+      "covers": "src/classes/spinElementizer.ts float literal conversion (carried rounding): 1.00000005 lies below the halfway point between 1.0 and the next float and 16777217.0 is an exact tie; IEEE round-to-nearest-even gives $3F800000 and $4B800000, and both compilers give $3F800001 and $4B800001",
+      "note": "Measured on PNut v55: its GOLD holds $3F800001 $4B800001 $3FC00000 $3DCCCCCD, the same bits as PNut-TS. The rounding is shared and carried (doctrine-overlay §1); the Floating-Point usage guide warns not to rely on it.",
+      "source": ["DAT", "  l long 1.00000005, 16777217.0, 1.5, 0.1"]
+    },
+    {
+      "id": "datpasm_int_of_float_in_byte",
+      "suite": "DAT-PASM-tests", "kind": "accept", "goldSource": "pnut",
+      "covers": "src/classes/spinResolver.ts DAT data (S10): integer-only byte and word data still accept TRUNC and ROUND of a float, and long data a float",
+      "note": "S10 control: the integer mode rejects a float result, not a float inside TRUNC/ROUND.",
+      "source": ["DAT", "  b byte trunc(1.5), round(2.5), 3", "  w word trunc(300.7), round(1.5)", "  l long 1.5, trunc(2.5)"]
+    },
+    {
+      "id": "exc_obj_key_alias",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut",
+      "expectLine": 71,
+      "covers": "src/classes/symbolTable.ts getObjMember (A26 alias probe): o064.GO000 looks up key GO000 + chr(65) = GO000A, which the user CON GO000a holds; the lookup finds the user symbol, not the member, and gives Expected an object constant, structure, or method",
+      "note": "A26 alias, the case obj_member_key_user leaves out. PNut's get_obj_symbol finds the first GO000A record, the user CON entered by compile_con_blocks_1st before compile_obj_symbols enters the member (asm v52 p2com.asm 2837, 2849, 15093-15121, 19881-19891). PNut v55 gives the same error at the same line, so first-entered wins.",
+      "source": {
+        "template": [
+          "OBJ\n",
+          { "repeat": 65, "text": "  o${i:3} : \"gen_exc_obj_key_alias__c${i:3}\"\n" },
+          "CON\n  GO000a = 7\n  U1 = GO000a\n  R064 = o064.K\n  R2 = o064.GO000\nPUB main()\n"
+        ]
+      },
+      "aux": [
+        { "name": "c${i:3}.spin2", "count": 64, "sibling": true, "source": { "template": ["CON\n  K = ${i}\nPUB p() : r\n  r := ${i}\n"] } },
+        { "name": "c064.spin2", "sibling": true, "source": ["CON", "  K = 64", "  GO000 = 64000", "PUB p() : r", "  r := 64"] }
+      ]
+    },
+    {
+      "id": "exc_obj_key_builtin",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut",
+      "expectLine": 90,
+      "covers": "src/classes/spinResolver.ts getObjSymbol (M2, carried): o086.PIN looks up key PIN + chr(87) = PINW, an automatic symbol, which is found before the member and gives Expected an object constant, structure, or method",
+      "note": "M2, a PNut-shared defect carried (doctrine-overlay §1). PNut's find_symbol searches the auto and level tables before main (asm v52 p2com.asm 19838-19846); PINW is an auto symbol, type_i_flex (20330), which get_obj_symbol rejects with error_eaocsom (15108-15121). Measured on PNut v55.",
+      "source": {
+        "template": [
+          "OBJ\n",
+          { "repeat": 87, "text": "  o${i:3} : \"gen_exc_obj_key_builtin__c${i:3}\"\n" },
+          "CON\n  R086 = o086.PIN\nPUB main()\n"
+        ]
+      },
+      "aux": [
+        { "name": "c${i:3}.spin2", "count": 86, "sibling": true, "source": { "template": ["CON\n  K = ${i}\nPUB p() : r\n  r := ${i}\n"] } },
+        { "name": "c086.spin2", "sibling": true, "source": ["CON", "  PIN = 86", "PUB p() : r", "  r := 86"] }
+      ]
+    },
+    {
+      "id": "exc_dbg_tick_brace_open",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut", "flag": "debug",
+      "expectLine": 4,
+      "covers": "src/classes/spinElementizer.ts comment check before the backtick state (line 233) and src/classes/spinDocument.ts scanLineComments (backtick probe): a { right after the backtick of a DEBUG string, never closed, opens a comment that runs to end of file: Expected \"}\"",
+      "note": "PNut v55 fails it with Expected \"}\" one past the last line (expectLine cannot go past the source, so it holds the last line), as PNut-TS does. The other tick-text brace cases are the dbg_tick_brace_* and exc_dbg_tick_brace_* rows.",
+      "source": ["{Spin2_v55}", "PUB main() | x", "  debug(`{ x)", "  x := 1"]
+    },
+    {
+      "id": "exc_dbg_tick_brace_mid",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut", "flag": "debug",
+      "expectLine": 4,
+      "covers": "src/classes/spinElementizer.ts checkTickTextBraces and src/classes/spinDocument.ts scanLineComments: a { in the middle of DEBUG tick text, never closed, opens a comment that runs to end of file: Expected \"}\"",
+      "note": "PNut v55 fails it at end of file, so a mid-text { opens a comment in PNut, not only one right after the backtick.",
+      "source": ["{Spin2_v55}", "PUB main() | x", "  debug(`a { b)", "  x := 1"]
+    },
+    {
+      "id": "dbg_tick_brace_t1",
+      "suite": "DBG-tests", "kind": "accept", "goldSource": "pnut", "flag": "debug",
+      "covers": "src/classes/spinElementizer.ts checkTickTextBraces: a {c} comment closed on the same line in the middle of DEBUG tick text is passed over and stays in the string bytes",
+      "note": "Measured on PNut v55: builds. The string bytes are copied from the source (asm v52 p2com.asm 13285-13343).",
+      "source": ["{Spin2_v55}", "PUB main() | x", "  debug(`a {c} d)", "  x := 1"]
+    },
+    {
+      "id": "dbg_tick_brace_t2",
+      "suite": "DBG-tests", "kind": "accept", "goldSource": "pnut", "flag": "debug",
+      "covers": "src/classes/spinElementizer.ts checkTickTextBraces: a {c} comment closed on the same line right after the backtick stays in the string bytes",
+      "note": "Measured on PNut v55: builds.",
+      "source": ["{Spin2_v55}", "PUB main() | x", "  debug(`{c} d)", "  x := 1"]
+    },
+    {
+      "id": "dbg_tick_brace_t3",
+      "suite": "DBG-tests", "kind": "accept", "goldSource": "pnut", "flag": "debug",
+      "covers": "src/classes/spinElementizer.ts checkTickTextBraces: a {{c}} doc comment closed on the same line in the middle of tick text stays in the string bytes",
+      "note": "Measured on PNut v55: builds.",
+      "source": ["{Spin2_v55}", "PUB main() | x", "  debug(`a {{c}} d)", "  x := 1"]
+    },
+    {
+      "id": "exc_dbg_tick_brace_t4",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut", "flag": "debug",
+      "expectLine": 4,
+      "covers": "src/classes/spinElementizer.ts checkTickTextBraces: a { in tick text closed only by a } on a later line is text, so that } is a stray close: \"}\" must be preceeded by \"{\" to form a comment at the } line",
+      "note": "Measured on PNut v55: fails at the } line.",
+      "source": ["{Spin2_v55}", "PUB main() | x", "  debug(`a { b)", "  }", "  x := 1"]
+    },
+    {
+      "id": "dbg_tick_brace_t5",
+      "suite": "DBG-tests", "kind": "accept", "goldSource": "pnut", "flag": "debug",
+      "covers": "src/classes/spinElementizer.ts checkTickTextBraces and src/classes/spinDocument.ts scanLineComments: an apostrophe in tick text ends the brace check, so an unclosed { after it opens nothing",
+      "note": "Measured on PNut v55: debug(`don't { x) builds.",
+      "source": ["{Spin2_v55}", "PUB main() | x", "  debug(`don't { x)", "  x := 1"]
+    },
+    {
+      "id": "exc_dbg_tick_brace_t6",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut", "flag": "debug",
+      "expectLine": 3,
+      "covers": "src/classes/spinElementizer.ts checkTickTextBraces: a bare } in tick text gives \"}\" must be preceeded by \"{\" to form a comment",
+      "note": "Measured on PNut v55: fails at the debug line.",
+      "source": ["{Spin2_v55}", "PUB main() | x", "  debug(`a } b)", "  x := 1"]
     }
   ]
 }

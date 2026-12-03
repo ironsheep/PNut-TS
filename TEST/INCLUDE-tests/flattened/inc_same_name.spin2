@@ -1,0 +1,4 @@
+CON FA = 1
+CON FB = 2
+PUB main() : r
+  r := FA + FB

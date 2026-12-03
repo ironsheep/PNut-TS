@@ -1,0 +1,6 @@
+'' __FILE__ inside an include names the include; in the includer, the includer.
+'' Windows PNut has no #include: the GOLDs come from flattened/gen_inc_file_name.spin2.
+#include "inc_file_name/finc"
+DAT
+tf byte "__FILE__",0
+PUB main()

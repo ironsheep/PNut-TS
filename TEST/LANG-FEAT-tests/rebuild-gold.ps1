@@ -12,7 +12,7 @@
       - Produces:     lst, obj, bin
       - Patterns:     (none)
       - Per-file:     (none)
-      - Skip:         (none)
+      - Skip:         2 file(s), listed in -Skip below
       - Expect fail:  (none)
 
     Sourced from: src/tests/LANG-FEAT-tests/pnut-ts-langfeat.test.ts (glob
@@ -35,7 +35,12 @@ try {
         -PNutVersion $PNutVersion `
         -PNutInstallRoot $PNutInstallRoot `
         -PNutBinary $PNutBinary `
-        -DefaultFlag "-c"
+        -DefaultFlag "-c" `
+        -Skip @(
+            # child of a generated fixture, compiled through its parent
+            "gen_lang_struct_ids_4095__ca.spin2"
+            "gen_lang_struct_ids_4095__cb.spin2"
+        )
 }
 finally {
     Pop-Location

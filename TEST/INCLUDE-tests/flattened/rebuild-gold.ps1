@@ -12,7 +12,7 @@
       - Produces:     lst, obj, bin
       - Patterns:     (none)
       - Per-file:     (none)
-      - Skip:         (none)
+      - Skip:         1 file(s), listed in -Skip below
       - Expect fail:  (none)
 
     Windows PNut has no #include. Each file here is the hand-flattened twin of
@@ -33,7 +33,11 @@ try {
         -PNutVersion $PNutVersion `
         -PNutInstallRoot $PNutInstallRoot `
         -PNutBinary $PNutBinary `
-        -DefaultFlag "-c"
+        -DefaultFlag "-c" `
+        -Skip @(
+            # child of a generated fixture, compiled through its parent
+            "gen_inc_obj_vs_include__objc.spin2"
+        )
 }
 finally {
     Pop-Location

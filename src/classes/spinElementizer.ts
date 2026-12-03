@@ -263,6 +263,16 @@ export class SpinElementizer {
       }
       let stringLength: number = 0;
       returningSingleEntry = false;
+      // The string bytes are copied from the source (p2com.asm:13299-13326), so a brace
+      // comment closed inside the tick text stays as text. But PNut also reads the line
+      // with its ordinary element reader (p2com.asm:8451-8457, 8551-8582), which sees
+      // the braces as code: a '{' that never closes, or a '}' with no '{', is an error,
+      // and a "'" ends what that reader looks at. Measured against PNut v55: "`a {c} d",
+      // "`{c} d", "`a {{c}} d" and "`don't { x" build; "`a { b" with no close and
+      // "`a } b" fail.
+      if (stringEndOffset > 0) {
+        this.checkTickTextBraces(stringEndOffset);
+      }
       // if we have an end and not an empty string
       if (stringEndOffset != -1 && stringEndOffset != 0) {
         stringLength = stringEndOffset - stringOffset;
@@ -552,6 +562,98 @@ export class SpinElementizer {
       }
     }
     return columnsCount + 1; // now make it a column number
+  }
+
+  /**
+   * Check the braces of the tick text that ends at textEndOffset in the unprocessed
+   * line, the way PNut's element reader sees them. A comment closed within the text is
+   * passed over; one that never closes throws its Expected "}" / "}}" error from the
+   * comment skipper; one closed on a later line ends the check (the reader reports what
+   * follows); a '}' at depth 0 throws; a "'" ends the check.
+   */
+  private checkTickTextBraces(textEndOffset: number) {
+    const text: string = this.unprocessedLine.substring(0, textEndOffset);
+    let index: number = 0;
+    while (index < text.length) {
+      const charFound: string = text.charAt(index);
+      if (charFound == "'") {
+        return;
+      } else if (charFound == '}') {
+        throw new Error('"}" must be preceeded by "{" to form a comment');
+      } else if (charFound == '{') {
+        let closeEnd: number = -1;
+        if (text.startsWith('{{', index)) {
+          const closeOffset: number = text.indexOf('}}', index + 2);
+          closeEnd = closeOffset == -1 ? -1 : closeOffset + 2;
+        } else {
+          let depth: number = 0;
+          for (let scan = index; scan < text.length; scan++) {
+            if (text.charAt(scan) == '{') {
+              depth += 1;
+            } else if (text.charAt(scan) == '}') {
+              depth -= 1;
+              if (depth == 0) {
+                closeEnd = scan + 1;
+                break;
+              }
+            }
+          }
+        }
+        if (closeEnd == -1) {
+          if (this.tickTextCommentNeverCloses(index)) {
+            this.unprocessedLine = this.unprocessedLine.substring(index);
+            // throws the unclosed-comment error: nothing closes it before the end of file
+            if (this.unprocessedLine.startsWith('{{')) {
+              this.skipToLineWithDocCommentClose();
+            } else {
+              this.skipToLineWithNonDocCommentClose();
+            }
+          }
+          return;
+        }
+        index = closeEnd;
+      } else {
+        index += 1;
+      }
+    }
+  }
+
+  /**
+   * True when the comment opened by the '{' (or '{{') at openOffset in the unprocessed
+   * line is never closed, by the end of the file. Reads ahead only: no state changes.
+   */
+  private tickTextCommentNeverCloses(openOffset: number): boolean {
+    const isDoc: boolean = this.unprocessedLine.startsWith('{{', openOffset);
+    let depth: number = 1;
+    let lineText: string = this.unprocessedLine;
+    let scanFrom: number = openOffset + (isDoc ? 2 : 1);
+    let lineIndex: number = this.currLineIndex;
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+      if (isDoc) {
+        if (lineText.indexOf('}}', scanFrom) != -1) {
+          return false;
+        }
+      } else {
+        for (let index = scanFrom; index < lineText.length; index++) {
+          const charFound: string = lineText.charAt(index);
+          if (charFound == '{') {
+            depth += 1;
+          } else if (charFound == '}') {
+            depth -= 1;
+            if (depth == 0) {
+              return false;
+            }
+          }
+        }
+      }
+      lineIndex += 1;
+      if (lineIndex >= this.srcFile.rawLineCount) {
+        return true;
+      }
+      lineText = this.srcFile.rawLineAt(lineIndex).text;
+      scanFrom = 0;
+    }
   }
 
   private skipToLineWithDocCommentClose(): number {

@@ -1372,8 +1372,9 @@ export class SpinDocument {
    *    braces inside it are string text. A string never runs on to the next line.
    *  - an unmatched '}' outside a comment is code: the elementizer reports it with
    *    PNut's wording. Depth never goes negative.
-   *  - outside a comment a backtick (a DEBUG backtick string) ends the scan, as a tick
-   *    does: no brace after it opens or closes a comment here.
+   *  - outside a comment a backtick (a DEBUG backtick string) starts tick text: braces
+   *    in it open comments as anywhere else, a '"' or backtick in it is plain text, and a
+   *    "'" in it ends the scan (braces after it open and close nothing).
    *  - outside a comment '{{' opens a doc comment and '{' a non-doc comment.
    *
    * @param line the raw source line
@@ -1407,6 +1408,8 @@ export class SpinDocument {
       spans.push({ kind: eLineSpan.LS_BRACE, start, end, closes: state.braceDepth === 0 });
       return end;
     };
+    // set by a backtick outside a comment: the rest of the line is DEBUG tick text
+    let inTickText: boolean = false;
     let i: number = 0;
     if (state.docComment) {
       i = scanDocComment(0, 0);
@@ -1415,20 +1418,25 @@ export class SpinDocument {
     }
     while (i < length) {
       const char: string = line[i];
-      if (char === '"') {
+      if (char === '"' && !inTickText) {
         const closePosn: number = line.indexOf('"', i + 1);
         const end: number = closePosn !== -1 ? closePosn + 1 : length;
         spans.push({ kind: eLineSpan.LS_STRING, start: i, end, closes: closePosn !== -1 });
         i = end;
-      } else if (char === "'") {
+      } else if (char === "'" && !inTickText) {
         spans.push({ kind: eLineSpan.LS_TICK, start: i, end: length, closes: false });
         i = length;
-      } else if (char === '`') {
-        // a DEBUG backtick string: the elementizer reads a brace inside it as string
-        // text, except one right after the backtick, which it reads as a comment. The
-        // scan stops here, so the rest of the line opens and closes nothing and is left
-        // to the elementizer.
+      } else if (char === "'") {
+        // a "'" in tick text ends what PNut's element reader looks at, so a brace after
+        // it opens nothing (measured: "`don't { x" builds in PNut v55); no span, so the
+        // text is left as it was
         i = length;
+      } else if (char === '`') {
+        // a DEBUG backtick string: PNut reads a brace anywhere in its text as a comment
+        // (p2com.asm:8551-8582), so braces keep opening and closing comments for the
+        // rest of the line. A quote or tick in the text is text, not a string or comment.
+        inTickText = true;
+        i++;
       } else if (char === '{' && line[i + 1] === '{') {
         i = scanDocComment(i, i + 2);
       } else if (char === '{') {

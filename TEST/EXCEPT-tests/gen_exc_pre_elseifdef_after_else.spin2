@@ -1,0 +1,6 @@
+'' gen_exc_pre_elseifdef_after_else: generated from scripts/fixtures/fixtures.json row "exc_pre_elseifdef_after_else"; edit the row, not this file. Covers: src/classes/spinDocument.ts preProcess #elseifdef (A24): an #elseifdef after the block's #else gives Expected #ENDIF at that line
+#ifdef A
+#else
+#elseifdef B
+#endif
+PUB main()

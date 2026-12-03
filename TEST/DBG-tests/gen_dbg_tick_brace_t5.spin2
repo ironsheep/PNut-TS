@@ -1,0 +1,5 @@
+{Spin2_v55}
+'' gen_dbg_tick_brace_t5: generated from scripts/fixtures/fixtures.json row "dbg_tick_brace_t5"; edit the row, not this file. Covers: src/classes/spinElementizer.ts checkTickTextBraces and src/classes/spinDocument.ts scanLineComments: an apostrophe in tick text ends the brace check, so an unclosed { after it opens nothing
+PUB main() | x
+  debug(`don't { x)
+  x := 1

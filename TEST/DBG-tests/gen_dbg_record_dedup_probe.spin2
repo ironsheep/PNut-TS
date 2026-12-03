@@ -1,0 +1,19 @@
+{Spin2_v52}
+'' gen_dbg_record_dedup_probe: generated from scripts/fixtures/fixtures.json row "dbg_record_dedup_probe"; edit the row, not this file. Covers: src/classes/debugData.ts recordIsMatch/injectRecord (S4 parity probe): DEBUG records of equal length and different content get distinct BRK codes; a repeated record shares its code; a record that is a prefix of an earlier one up to its zero ("zz" after "zz", udec(x)) gets its own code
+PUB main() | ab, ac, x
+  debug(udec(ab))
+  debug(udec(ac))
+  debug(udec(ab))
+  debug("ab")
+  debug("ab", udec(x))
+  debug("ac")
+  debug("ab")
+  debug("zz", udec(x))
+  debug("zz")
+DAT
+  org
+  debug(udec(qa))
+  debug(udec(qc))
+  debug(udec(qa))
+qa long 0
+qc long 0

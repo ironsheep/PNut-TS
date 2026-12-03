@@ -1,0 +1,9 @@
+{Spin2_v55}
+'' gen_exc_dat_struct_then_label: generated from scripts/fixtures/fixtures.json row "exc_dat_struct_then_label"; edit the row, not this file. Covers: src/classes/spinResolver.ts compile_dat_blocks (S5): a DAT label reusing a DAT STRUCT symbol gives Symbol is already defined at the label
+CON
+  struct pt(long x, long y)
+PUB main()
+DAT
+  orgh
+p pt
+p long 0

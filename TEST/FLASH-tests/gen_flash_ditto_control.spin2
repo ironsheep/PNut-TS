@@ -1,0 +1,6 @@
+{Spin2_v52}
+'' gen_flash_ditto_control: generated from scripts/fixtures/fixtures.json row "flash_ditto_control"; edit the row, not this file. Covers: src/classes/spin2Parser.ts P2MakeFlashFileImage: the control for flash_ditto_rewound, the same .bin with no DITTO; its .flash sums to $706F7250
+DAT
+  org 0
+  nop
+  nop

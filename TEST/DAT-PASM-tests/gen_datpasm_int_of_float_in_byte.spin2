@@ -1,0 +1,5 @@
+'' gen_datpasm_int_of_float_in_byte: generated from scripts/fixtures/fixtures.json row "datpasm_int_of_float_in_byte"; edit the row, not this file. Covers: src/classes/spinResolver.ts DAT data (S10): integer-only byte and word data still accept TRUNC and ROUND of a float, and long data a float
+DAT
+  b byte trunc(1.5), round(2.5), 3
+  w word trunc(300.7), round(1.5)
+  l long 1.5, trunc(2.5)

@@ -1,0 +1,4 @@
+'' gen_spin_brace_comment_block_column: generated from scripts/fixtures/fixtures.json row "spin_brace_comment_block_column"; edit the row, not this file. Covers: src/classes/spinElementizer.ts skipToLineWithNonDocCommentClose: a statement after a {c} comment keeps its true column, so it stays inside the repeat block it is indented into
+PUB main() | x
+    repeat
+  {c}x++

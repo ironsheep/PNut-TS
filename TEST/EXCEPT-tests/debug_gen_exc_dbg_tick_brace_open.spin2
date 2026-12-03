@@ -1,0 +1,5 @@
+{Spin2_v55}
+'' gen_exc_dbg_tick_brace_open: generated from scripts/fixtures/fixtures.json row "exc_dbg_tick_brace_open"; edit the row, not this file. Covers: src/classes/spinElementizer.ts comment check before the backtick state (line 233) and src/classes/spinDocument.ts scanLineComments (backtick probe): a { right after the backtick of a DEBUG string, never closed, opens a comment that runs to end of file: Expected "}"
+PUB main() | x
+  debug(`{ x)
+  x := 1

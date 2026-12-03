@@ -1,0 +1,9 @@
+'' gen_exc_obj_inst_1025: generated from scripts/fixtures/fixtures.json row "exc_obj_inst_1025"; edit the row, not this file. Covers: src/classes/spinResolver.ts compObjBlksId (A21): the 1025th OBJ instance gives 'Limit of 1024 OBJ instances exceeded' at the line that declares it
+OBJ
+  a[255] : "gen_exc_obj_inst_1025__x"
+  b[255] : "gen_exc_obj_inst_1025__x"
+  c[255] : "gen_exc_obj_inst_1025__x"
+  d[255] : "gen_exc_obj_inst_1025__x"
+  e[5] : "gen_exc_obj_inst_1025__x"
+PUB main()
+  return

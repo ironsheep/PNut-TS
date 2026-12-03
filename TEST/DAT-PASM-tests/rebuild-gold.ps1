@@ -12,7 +12,7 @@
       - Produces:     lst, obj, bin
       - Patterns:     (none)
       - Per-file:     (none)
-      - Skip:         1 file(s), listed in -Skip below
+      - Skip:         2 file(s), listed in -Skip below
       - Expect fail:  (none)
 
     Sourced from: src/tests/DAT-PASM-tests/pnut-ts-datpasm.test.ts (glob *.spin2).
@@ -35,6 +35,8 @@ try {
         -Skip @(
             # fixtures.json row acc_beyond_pnut_dat_files is goldSource pnut-ts
             "gen_acc_beyond_pnut_dat_files.spin2"
+            # child of a generated fixture, compiled through its parent
+            "gen_dat_file_no_leak__child.spin2"
         )
 }
 finally {

@@ -1,0 +1,4 @@
+'' gen_exc_dat_float_in_byte: generated from scripts/fixtures/fixtures.json row "exc_dat_float_in_byte"; edit the row, not this file. Covers: src/classes/spinResolver.ts DAT data (S10): a float constant in DAT byte data gives 'Floating-point not allowed in integer expression'; it compiled silently as 00
+DAT
+  b byte 1.5
+  l long 1.5

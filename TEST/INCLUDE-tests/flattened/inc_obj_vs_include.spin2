@@ -1,0 +1,5 @@
+CON IC = 3
+OBJ o : "gen_inc_obj_vs_include__objc"
+CON R = o.K
+PUB main() : x
+  x := R + IC

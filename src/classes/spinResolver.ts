@@ -394,6 +394,8 @@ export class SpinResolver {
   public setSourceFile(spinCode: SpinDocument) {
     this.srcFile = spinCode;
     this.spinElements = this.srcFile.elementList;
+    // the built-in symbols this source can see depend on its {Spin2_vNN} (getObjSymbol)
+    this.spinSymbolTables.setLangaugeVersion(spinCode.versionNumber);
   }
 
   public lookupMainSymbol(symbolName: string): iSymbol | undefined {
@@ -1471,7 +1473,7 @@ export class SpinResolver {
                 currSize = Number(this.currElement.value);
                 let multiplier: number = 1;
                 const getForm: eMode = currSize == eWordSize.WS_Long ? eMode.BM_OperandIntOrFloat : eMode.BM_OperandIntOnly;
-                const valueResult = this.getValue(getForm, this.pasmResolveMode);
+                const valueResult = this.getValue(getForm, this.pasmResolveMode, currSize != eWordSize.WS_Long);
                 if (this.checkLeftBracket()) {
                   const multiplierResult = this.getValue(eMode.BM_IntOnly, eResolve.BR_Must);
                   multiplier = Number(multiplierResult.value);
@@ -1502,7 +1504,8 @@ export class SpinResolver {
                 this.backElement();
                 let multiplier: number = 1;
                 const getForm: eMode = currSize == eWordSize.WS_Long ? eMode.BM_OperandIntOrFloat : eMode.BM_OperandIntOnly;
-                const valueResult = this.getValue(getForm, this.pasmResolveMode);
+                // PNut @@dataor: long data may be float, byte and word data are integer only (@@tryvalueint)
+                const valueResult = this.getValue(getForm, this.pasmResolveMode, currSize != eWordSize.WS_Long);
                 if (this.checkLeftBracket()) {
                   const multiplierResult = this.getValue(eMode.BM_IntOnly, eResolve.BR_Must);
                   multiplier = Number(multiplierResult.value);
@@ -5750,10 +5753,11 @@ export class SpinResolver {
     return foundStatus;
   }
 
-  private getValue(mode: eMode, resolve: eResolve): iValueReturn {
-    // in this one case we force integer math
+  private getValue(mode: eMode, resolve: eResolve, integerOnly: boolean = false): iValueReturn {
+    // integer math is forced for BM_IntOnly, and for an operand read the way PNut's
+    // try_value_int reads one (integerOnly: DAT byte/word data, p2com.asm 4909-4913)
     if (this.isLogging) this.logMessage(`* getvalue() ENTRY`);
-    this.mathMode = mode == eMode.BM_IntOnly ? eMathMode.MM_IntMode : eMathMode.MM_Unknown;
+    this.mathMode = mode == eMode.BM_IntOnly || integerOnly ? eMathMode.MM_IntMode : eMathMode.MM_Unknown;
     this.numberStack.reset(); // empty our stack
     this.resolveExp(mode, resolve, this.lowestPrecedence);
     const value: bigint = this.numberStack.pop();
@@ -9262,8 +9266,12 @@ export class SpinResolver {
     if (isSymbol == true) {
       if (this.isLogging)
         this.logMessage(`  -- getObjSymbol() looking up srch=[${symbolString}] objectId=(${objectId}) elem=${this.currElement.toString()}`);
-      // PNut find_symbol on name + chr(id+1), compared byte for byte; members are entered only in main
-      const foundSymbol: iSymbol = this.mainSymbols.getObjMember(symbolString, objectId) ?? {
+      // PNut find_symbol on name + chr(id+1), compared byte for byte; members are entered only in main.
+      // find_symbol searches the automatic and level (version) symbols before main (p2com.asm
+      // 19838-19846), so a key that spells a built-in, such as PIN + chr(87) = PINW or P + chr(65) = PA,
+      // finds the built-in and gives the error below, in PNut and here.
+      const isBuiltIn: boolean = this.spinSymbolTables.builtInSymbol(SymbolTable.objMemberKey(symbolString, objectId)) !== undefined;
+      const foundSymbol: iSymbol = (isBuiltIn ? undefined : this.mainSymbols.getObjMember(symbolString, objectId)) ?? {
         name: '',
         type: eElementType.type_undefined,
         value: 0n

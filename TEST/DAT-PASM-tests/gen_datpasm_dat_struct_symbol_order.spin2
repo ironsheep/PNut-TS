@@ -1,0 +1,12 @@
+{Spin2_v55}
+'' gen_datpasm_dat_struct_symbol_order: generated from scripts/fixtures/fixtures.json row "datpasm_dat_struct_symbol_order"; edit the row, not this file. Covers: src/classes/spinResolver.ts compile_dat_blocks (S5): a DAT STRUCT symbol is entered on pass 0, so the listing prints it between A and B in source order; on pass 1 a line starting with it is a declared DAT symbol (isDatStorageType tests type_dat_struct), so the local scope count stays in step and .m resolves
+CON
+  struct pt(long x, long y)
+PUB main() | v
+  v := b
+DAT
+  orgh
+a long 1
+p pt
+b long .m
+.m long 3

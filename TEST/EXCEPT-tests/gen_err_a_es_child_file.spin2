@@ -1,0 +1,6 @@
+{Spin2_v55}
+'' gen_err_a_es_child_file: generated from scripts/fixtures/fixtures.json row "err_a_es_child_file"; edit the row, not this file. Covers: src/classes/spin2Parser.ts failingFileID (A29): an elementizer error (Empty string) in a child object names the child file at its own line
+OBJ
+  c : "gen_err_a_es_child_file__c"
+PUB main()
+  c.go()

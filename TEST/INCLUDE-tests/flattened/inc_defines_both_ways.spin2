@@ -1,0 +1,5 @@
+CON T = 1
+CON V = 7
+CON E = 1
+PUB main() : r
+  r := E + T + V

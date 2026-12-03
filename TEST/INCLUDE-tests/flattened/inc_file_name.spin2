@@ -1,0 +1,5 @@
+DAT
+incf byte "finc.spin2",0
+DAT
+tf byte "inc_file_name.spin2",0
+PUB main()

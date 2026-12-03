@@ -170,9 +170,10 @@ export class SymbolTable {
    * get_obj_symbol 15102-15106), and compares symbols byte for byte (check_symbol
    * 19893-19898). So only the name is folded here; the id byte never is. A plain
    * symbol whose upper-cased name equals this key collides with the member, exactly
-   * as it does in PNut.
+   * as it does in PNut; so does a built-in symbol, which PNut searches first
+   * (SpinResolver.getObjSymbol).
    */
-  private static objMemberKey(memberName: string, objId: number): string {
+  public static objMemberKey(memberName: string, objId: number): string {
     return `${memberName.toUpperCase()}${String.fromCharCode(objId + 1)}`;
   }
 

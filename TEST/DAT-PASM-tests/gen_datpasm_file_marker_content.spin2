@@ -1,0 +1,5 @@
+'' gen_datpasm_file_marker_content: generated from scripts/fixtures/fixtures.json row "datpasm_file_marker_content"; edit the row, not this file. Covers: src/classes/compiler.ts DAT FILE placement: a data file whose bytes begin XY$$ZZY is placed in full, as any other content
+DAT
+  org
+  d file "gen_datpasm_file_marker_content__s.dat"
+  byte $AA

@@ -105,7 +105,9 @@ describe('object ids 128-254 and the member key suffix (A25, A26)', () => {
       if (id === 64) {
         lines.push('  GO000 = 64000'); // key GO000 + 'A', the same bytes as a user symbol GO000A
       }
-      lines.push(`PUB p(${params}) : r`, `  r := ${id}`);
+      // mv, not p: P + the id byte spells the built-ins PA, PB and PI at ids 64, 65 and
+      // 72, which are found before the member (as in PNut), so o064.p() is an error
+      lines.push(`PUB mv(${params}) : r`, `  r := ${id}`);
       fs.writeFileSync(path.join(workDir, `c${pad3(id)}.spin2`), `${lines.join('\n')}\n`);
     }
     objBlock = ['OBJ'];
@@ -146,7 +148,7 @@ describe('object ids 128-254 and the member key suffix (A25, A26)', () => {
       ...picks.map((id) => `  R${pad3(id)} = o${pad3(id)}.K`),
       'VAR long x',
       'PUB main()',
-      ...picks.map((id) => `  x := o${pad3(id)}.p(${callArgs(id)})`)
+      ...picks.map((id) => `  x := o${pad3(id)}.mv(${callArgs(id)})`)
     ]);
     expectCompiled(result);
     for (const id of picks) {
@@ -170,15 +172,15 @@ describe('object ids 128-254 and the member key suffix (A25, A26)', () => {
     expect(wrong).toEqual([]);
   });
 
-  test('every id 0-254 calls its own child method oNNN.p()', () => {
+  test('every id 0-254 calls its own child method oNNN.mv()', () => {
     const lines: string[] = [...objBlock, 'VAR long x', 'PUB main()'];
     for (let id = 0; id < CHILD_COUNT; id++) {
-      lines.push(`  x := o${pad3(id)}.p(${callArgs(id)})`);
+      lines.push(`  x := o${pad3(id)}.mv(${callArgs(id)})`);
     }
     expectCompiled(compileIn(workDir, 'all_calls', lines));
   });
 
-  test('the listing has one K and one P row per child, each with its own id byte', () => {
+  test('the listing has one K and one MV row per child, each with its own id byte', () => {
     // a member whose folded key equalled another child's used to be dropped from the table
     const result = compileIn(workDir, 'rows', [...objBlock, 'PUB main()']);
     expectCompiled(result);
@@ -186,7 +188,7 @@ describe('object ids 128-254 and the member key suffix (A25, A26)', () => {
     const missing: string[] = [];
     for (let id = 0; id < CHILD_COUNT; id++) {
       const kRows = rows.filter((r) => r.type === 'OBJ_CON_INT' && r.name === listedMemberName('K', id));
-      const pRows = rows.filter((r) => r.type === 'OBJ_PUB' && r.name === listedMemberName('P', id));
+      const pRows = rows.filter((r) => r.type === 'OBJ_PUB' && r.name === listedMemberName('MV', id));
       if (kRows.length !== 1 || kRows[0].value !== id) missing.push(`K of ${id}: ${JSON.stringify(kRows)}`);
       if (pRows.length !== 1) missing.push(`P of ${id}: ${pRows.length} rows`);
     }

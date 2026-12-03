@@ -1,0 +1,9 @@
+{Spin2_v52}
+'' gen_flash_ditto_rewound: generated from scripts/fixtures/fixtures.json row "flash_ditto_rewound"; edit the row, not this file. Covers: src/classes/spin2Parser.ts P2MakeFlashFileImage: -F after a DITTO that wrote $40 longs and was rewound; the loader checksum is taken before the padding overwrites the stale bytes, as PNut's make_flash_file does (asm v52 p2com.asm 7467-7512)
+DAT
+  org 0
+  nop
+  ditto 0
+  long $DEADBEEF[$40]
+  ditto end
+  nop

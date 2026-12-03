@@ -1,0 +1,9 @@
+{Spin2_v55}
+'' gen_dat_file_no_leak: generated from scripts/fixtures/fixtures.json row "dat_file_no_leak"; edit the row, not this file. Covers: src/classes/compiler.ts datFileData.clear() for every object (A12): the top's FILE "x.dat" holds the top's own bytes, not the first-registered child's data at offset 0
+OBJ
+  c : "gen_dat_file_no_leak__child"
+PUB main()
+  c.go()
+DAT
+  ad FILE "gen_dat_file_no_leak__a.dat"
+  xd2 FILE "gen_dat_file_no_leak__x.dat"

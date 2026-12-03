@@ -12,7 +12,7 @@
       - Produces:     lst, obj, bin
       - Patterns:     (none)
       - Per-file:     (none)
-      - Skip:         1 file(s), listed in -Skip below
+      - Skip:         3 file(s), listed in -Skip below
       - Expect fail:  (none)
 
     Sourced from: src/tests/ENCODING-tests/pnut-ts-encoding.test.ts (glob *.spin2).
@@ -33,8 +33,12 @@ try {
         -PNutBinary $PNutBinary `
         -DefaultFlag "-c" `
         -Skip @(
+            # fixtures.json row cor_enc_utf16be_bom is goldSource pnut-ts
+            "gen_cor_enc_utf16be_bom.spin2"
             # fixtures.json row cor_enc_utf16le_bom is goldSource pnut-ts
             "gen_cor_enc_utf16le_bom.spin2"
+            # fixtures.json row cor_enc_utf8_bom is goldSource pnut-ts
+            "gen_cor_enc_utf8_bom.spin2"
         )
 }
 finally {

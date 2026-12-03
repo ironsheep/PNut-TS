@@ -1,0 +1,7 @@
+'' An included inc_obj_vs_include/objc.spin2 does not satisfy OBJ "objc": the object is ./objc.spin2.
+'' Windows PNut has no #include: the GOLDs come from flattened/gen_inc_obj_vs_include.spin2.
+#include "inc_obj_vs_include/objc"
+OBJ o : "objc"
+CON R = o.K
+PUB main() : x
+  x := R + IC

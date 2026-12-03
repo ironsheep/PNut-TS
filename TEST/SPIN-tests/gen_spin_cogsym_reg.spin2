@@ -1,0 +1,9 @@
+'' gen_spin_cogsym_reg: generated from scripts/fixtures/fixtures.json row "spin_cogsym_reg"; edit the row, not this file. Covers: src/classes/spinResolver.ts #symbol operand (A22): #cogsym of a DAT label at cog address $000 and at $3FF, the highest register below $400, give the register number
+PUB main() | x
+  x := #cogsym
+  x := #topsym
+DAT
+  org
+cogsym long 0
+  org $3FF
+topsym long 0

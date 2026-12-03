@@ -1,0 +1,9 @@
+'' gen_obj_inst_1024: generated from scripts/fixtures/fixtures.json row "obj_inst_1024"; edit the row, not this file. Covers: src/classes/spinResolver.ts compObjBlksId (A21): exactly 1024 OBJ instances (4 x 255 + 4 of one child) are accepted, the last allowed by objs_limit
+OBJ
+  a[255] : "gen_obj_inst_1024__x"
+  b[255] : "gen_obj_inst_1024__x"
+  c[255] : "gen_obj_inst_1024__x"
+  d[255] : "gen_obj_inst_1024__x"
+  e[4] : "gen_obj_inst_1024__x"
+PUB main()
+  return

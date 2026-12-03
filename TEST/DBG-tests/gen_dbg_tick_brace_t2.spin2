@@ -1,0 +1,5 @@
+{Spin2_v55}
+'' gen_dbg_tick_brace_t2: generated from scripts/fixtures/fixtures.json row "dbg_tick_brace_t2"; edit the row, not this file. Covers: src/classes/spinElementizer.ts checkTickTextBraces: a {c} comment closed on the same line right after the backtick stays in the string bytes
+PUB main() | x
+  debug(`{c} d)
+  x := 1
