@@ -1,0 +1,4 @@
+﻿{Spin2_v55}
+'' gen_cor_enc_utf8_bom: generated from scripts/fixtures/fixtures.json row "cor_enc_utf8_bom"; edit the row, not this file. Covers: src/utils/files.ts loadFileAsString: a source file saved as UTF-8 behind a byte-order mark (EF BB BF); the mark is dropped and the rest read as latin1
+PUB main()
+  return

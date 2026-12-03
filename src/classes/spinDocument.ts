@@ -16,6 +16,7 @@ import {
   dirExists,
   fileSpecFromURI,
   loadFileAsString,
+  LoadedSource,
   locateIncludeFile,
   resolvedFileSpec
 } from '../utils/files';
@@ -345,13 +346,25 @@ export class SpinDocument {
       }
       if (this.langId == eLangaugeId.LID_SPIN2) {
         // load file then split into lines (removing endings)
-        const fileContents: string = loadFileAsString(fileSpec);
+        const loaded: LoadedSource = loadFileAsString(fileSpec);
+        const fileContents: string = loaded.text;
         if (fileContents.includes('\r\n')) {
           this.rawLines = fileContents.split(/\r\n/);
         } else if (fileContents.includes('\n')) {
           this.rawLines = fileContents.split(/\n/);
         } else {
           this.rawLines = fileContents.split(/\r/);
+        }
+        // An unreadable file, or one with a NUL no byte-order mark explains, is a
+        // fatal diagnostic at its own line, reported like a preprocessor error.
+        if (loaded.readError !== undefined) {
+          this.reportError(`Unable to read file: ${loaded.readError}`, 0, eDiagnosticSeverity.DS_FATAL);
+        } else if (loaded.hasNul) {
+          const nulLineIdx: number = this.rawLines.findIndex((line) => line.includes('\x00'));
+          this.reportError(`File contains NUL bytes at line ${nulLineIdx + 1}`, nulLineIdx, eDiagnosticSeverity.DS_FATAL);
+        }
+        if (this.hadFatalDiagnostic) {
+          throw new PreprocessorError(`Preprocessing failed for [${this.fileBaseName}]`);
         }
         this.logMessage(`CODE: loaded [${this.fileBaseName}] from [${this.docFolder}]`);
       }

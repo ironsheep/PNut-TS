@@ -222,12 +222,64 @@ export function dirExists(pathSpec: string): boolean {
 }
 
 /**
- * loads the content of a file.
- * @param {string} fileSpec - The path to the file.
- * @returns {string} The content of the file.
+ * What loadFileAsString found. A file that cannot be read has an empty text and a
+ * readError; the caller reports it. A file with a NUL that no byte-order mark or
+ * UTF-16 pattern explains has hasNul set, its text left byte-faithful, and the
+ * caller finds the line (it knows the line splitting).
  */
-export function loadFileAsString(fspec: string): string {
+export interface LoadedSource {
+  text: string;
+  /** set when the file could not be read: the reason, for the diagnostic */
+  readError?: string;
+  /** true when the decoded text still holds a NUL character */
+  hasNul: boolean;
+}
+
+/**
+ * How many bytes at the start of a file the no-BOM UTF-16LE test looks at: its "first
+ * block". Source that is UTF-16LE with ASCII letters has a NUL in every odd byte, so
+ * 512 bytes (256 characters) is plenty of evidence while one stray NUL in an 8-bit
+ * file cannot pass for it.
+ */
+const UTF16_PROBE_BYTES = 512;
+
+/**
+ * True when the start of the file looks like UTF-16LE without a byte-order mark:
+ * within the first UTF16_PROBE_BYTES bytes no NUL falls at an even offset, and the
+ * odd offsets are NUL at least three times in four (ASCII text in UTF-16LE has
+ * every one). One stray NUL in an 8-bit file therefore never qualifies, however
+ * short the file, unless the file is itself only a few characters.
+ */
+function looksLikeUtf16leWithoutBom(buffer: Buffer): boolean {
+  const pairs: number = Math.floor(Math.min(buffer.length, UTF16_PROBE_BYTES) / 2);
+  if (pairs === 0) {
+    return false;
+  }
+  let oddNuls: number = 0;
+  for (let pair = 0; pair < pairs; pair++) {
+    if (buffer[pair * 2] === 0) {
+      return false; // a NUL at an even offset: not ASCII in UTF-16LE
+    }
+    if (buffer[pair * 2 + 1] === 0) {
+      oddNuls++;
+    }
+  }
+  return oddNuls * 4 >= pairs * 3;
+}
+
+/**
+ * loads the content of a file, deciding its encoding by its byte-order mark:
+ *   EF BB BF  UTF-8 mark: dropped, the rest read byte-faithfully as latin1
+ *   FF FE     UTF-16LE
+ *   FE FF     UTF-16BE (bytes swapped, then read as UTF-16LE)
+ * With no mark, UTF-16LE only when looksLikeUtf16leWithoutBom(); otherwise latin1,
+ * and a NUL in the result is reported by the caller (hasNul).
+ * @param {string} fileSpec - The path to the file.
+ * @returns {LoadedSource} The content of the file, or why it could not be read.
+ */
+export function loadFileAsString(fspec: string): LoadedSource {
   let fileContent: string = '';
+  let readError: string | undefined = undefined;
   if (fs.existsSync(fspec)) {
     // ctx.logger.log(`TRC: loadFileAsString() attempt load of [${fspec}]`);
     // See: https://nodejs.org/api/buffer.html#buffers-and-character-encodings
@@ -250,26 +302,29 @@ export function loadFileAsString(fspec: string): string {
       // UTF-8 sources were wrong \u2014 the correctness depended on the source file
       // being invalid.
       const buffer = fs.readFileSync(fspec);
-      fileContent = buffer.toString('latin1');
-      // UTF-16 source: embedded NULs are the reliable tell. (The old heuristic
-      // also re-read on a `\xC0` character, which under byte-faithful decoding
-      // fires on any file containing that ordinary byte.)
-      if (fileContent.includes('\x00')) {
+      // The byte-order mark is stripped in every case: left in, it would sit at the
+      // start of line 1 and hide a {Spin2_vNN} header (or a line-1 block keyword)
+      // from the preprocessor's startsWith() checks, or be an unrecognized character.
+      if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
+        fileContent = buffer.subarray(3).toString('latin1');
+      } else if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
+        fileContent = buffer.subarray(2).toString('utf16le');
+      } else if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+        // swap16 wants an even length and works in place: take an even-length copy
+        const body: Buffer = Buffer.from(buffer.subarray(2, 2 + ((buffer.length - 2) & ~1)));
+        fileContent = body.swap16().toString('utf16le');
+      } else if (looksLikeUtf16leWithoutBom(buffer)) {
         fileContent = buffer.toString('utf16le');
-        // The byte-order mark decodes to U+FEFF at the start of line 1, which hid
-        // a {Spin2_vNN} header (and would hide a line-1 block keyword) from the
-        // preprocessor's startsWith() checks.
-        if (fileContent.charCodeAt(0) === 0xfeff) {
-          fileContent = fileContent.substring(1);
-        }
+      } else {
+        fileContent = buffer.toString('latin1');
       }
     } catch (err) {
-      // ctx.logger.log(`TRC: loadFileAsString() EXCEPTION: err=[${err}]`);
+      readError = err instanceof Error ? err.message : String(err);
     }
   } else {
-    // ctx.logger.log(`TRC: loadFileAsString() fspec=[${fspec}] NOT FOUND!`);
+    readError = 'file not found';
   }
-  return fileContent;
+  return { text: fileContent, readError, hasNul: fileContent.includes('\x00') };
 }
 
 /**

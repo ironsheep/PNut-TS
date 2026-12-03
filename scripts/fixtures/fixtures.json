@@ -4020,6 +4020,20 @@
       "source": ["{Spin2_v55}", "PUB main()", "  return"]
     },
     {
+      "id": "cor_enc_utf16be_bom",
+      "suite": "ENCODING-tests", "kind": "accept", "goldSource": "pnut-ts", "encoding": "utf16be-bom",
+      "covers": "src/utils/files.ts loadFileAsString: a source file saved as UTF-16BE behind a byte-order mark (FE FF), read big-endian",
+      "note": "PNut reads source bytes with no byte-order or UTF-16 handling (REF-V52A), so it cannot compile this file and the GOLD is PNut-TS's own. The .bin equals the UTF-16LE row's.",
+      "source": ["{Spin2_v55}", "PUB main()", "  return"]
+    },
+    {
+      "id": "cor_enc_utf8_bom",
+      "suite": "ENCODING-tests", "kind": "accept", "goldSource": "pnut-ts", "encoding": "utf8-bom",
+      "covers": "src/utils/files.ts loadFileAsString: a source file saved as UTF-8 behind a byte-order mark (EF BB BF); the mark is dropped and the rest read as latin1",
+      "note": "A superset of PNut, which has no byte-order-mark handling (pending row enc_utf8_bom_probe asks Windows PNut); the GOLD is PNut-TS's own. The .bin equals the UTF-16LE row's.",
+      "source": ["{Spin2_v55}", "PUB main()", "  return"]
+    },
+    {
       "id": "cor_pre_elseifndef_doc_comment",
       "suite": "PREPROC-tests", "kind": "accept", "goldSource": "pnut-ts",
       "covers": "src/classes/spinDocument.ts isPreprocessorDirective, blankNonDocComments: an #elseifndef line that is kept, and a brace comment followed by a doc comment that closes on the same line and on a later line",

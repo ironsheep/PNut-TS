@@ -64,9 +64,10 @@
  *                                       no header and must equal `source` byte for
  *                                       byte; it is checked, never renamed or rewritten
  *                                       under TEST/. GOLD names follow its name.
- * encoding       utf16le-bom     no     write the main file (header included) as UTF-16LE
- *                                       behind a byte-order mark instead of UTF-8. Aux
- *                                       files stay UTF-8.
+ * encoding       utf16le-bom     no     write the main file (header included) behind a
+ *                utf16be-bom            byte-order mark instead of plain UTF-8: as
+ *                utf8-bom               UTF-16LE, as UTF-16BE, or as UTF-8 with the
+ *                                       EF BB BF mark. Aux files stay UTF-8.
  * aux            object[]        no     extra files the main file refers to, written to
  *                                       TEST/<suite>/gen_<id>.d/<name> (a directory the
  *                                       jest globs do not enter). Each entry:
@@ -246,7 +247,7 @@ const ROW_KEYS = [
   'aux',
   'note'
 ];
-const ENCODINGS = ['utf16le-bom'];
+const ENCODINGS = ['utf16le-bom', 'utf16be-bom', 'utf8-bom'];
 const REQUIRED_KEYS = ['id', 'suite', 'kind', 'goldSource', 'source', 'covers'];
 const AUX_KEYS = ['name', 'source', 'count', 'from', 'sibling'];
 const TABLE_KEYS = ['schema', 'doc', 'rows'];
@@ -651,6 +652,16 @@ function outputBytes(out) {
     return Buffer.concat([
       Buffer.from([0xff, 0xfe]),
       Buffer.from(out.text, 'utf16le')
+    ]);
+  if (out.encoding === 'utf16be-bom')
+    return Buffer.concat([
+      Buffer.from([0xfe, 0xff]),
+      Buffer.from(out.text, 'utf16le').swap16()
+    ]);
+  if (out.encoding === 'utf8-bom')
+    return Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from(out.text, 'utf8')
     ]);
   return Buffer.from(out.text, 'utf8');
 }
