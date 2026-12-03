@@ -19,6 +19,7 @@ import { eElementType } from './types';
 import fs from 'fs';
 import {
   CACHE_FORMAT_VERSION,
+  CacheDirectoryError,
   CachedInstance,
   CachedOverride,
   CachedVariant,
@@ -207,6 +208,11 @@ export class Compiler {
           // Raised while preprocessing a child object. Its diagnostics are already
           // on stderr; dressing this up as a compiler error would print a second,
           // less specific message pointing at the wrong place.
+          throw error;
+        }
+        if (error instanceof CacheDirectoryError) {
+          // Not a fault in any source line, so no file:line in front of it.
+          this.context.logger.errorMsg(error.message);
           throw error;
         }
         if (error instanceof Error) {

@@ -122,6 +122,29 @@ describe('PNut_ts removes output artifacts when a build fails', () => {
     expect(filesThatExist(inWorkDir('keep.bin', 'keep.lst'))).toEqual(inWorkDir('keep.bin', 'keep.lst'));
   });
 
+  test('a source with an upper-case .SPIN2 extension survives a failed build', async () => {
+    const sourceFSpec: string = path.join(workDir, 'Bad.SPIN2');
+    fs.writeFileSync(sourceFSpec, BAD_COMPILE_SOURCE);
+    expect(await compileExisting(sourceFSpec, ['-l'])).toBe(1);
+    expect(fs.readFileSync(sourceFSpec, 'utf8')).toBe(BAD_COMPILE_SOURCE);
+  });
+
+  test('a source with an upper-case .SPIN2 extension survives a build that fails in the preprocessor', async () => {
+    const sourceFSpec: string = path.join(workDir, 'Bad.SPIN2');
+    fs.writeFileSync(sourceFSpec, BAD_PREPROCESS_SOURCE);
+    expect(await compileExisting(sourceFSpec, ['-l'])).toBe(1);
+    expect(fs.readFileSync(sourceFSpec, 'utf8')).toBe(BAD_PREPROCESS_SOURCE);
+  });
+
+  test('-o naming the source is refused, the source is untouched, and the exit code is 1', async () => {
+    const sourceFSpec: string = path.join(workDir, 'app.spin2');
+    fs.writeFileSync(sourceFSpec, GOOD_SOURCE);
+    expect(await compileExisting(sourceFSpec, ['-o', 'app.spin2'])).toBe(1);
+    expect(fs.readFileSync(sourceFSpec, 'utf8')).toBe(GOOD_SOURCE);
+    expect(await compileExisting(sourceFSpec, ['-o', sourceFSpec])).toBe(1);
+    expect(fs.readFileSync(sourceFSpec, 'utf8')).toBe(GOOD_SOURCE);
+  });
+
   test('a failing build with no prior artifacts exits 1 and creates nothing', async () => {
     expect(await compile(BAD_COMPILE_SOURCE, ['-l', '-m', '-O', '-F'])).toBe(1);
     expect(filesThatExist(inWorkDir('app.bin', 'app.lst', 'app.map', 'app.obj', 'app.flash'))).toEqual([]);

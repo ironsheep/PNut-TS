@@ -366,6 +366,26 @@ interface SerializedDbgFile {
   subtreeExports: string[];
 }
 
+/**
+ * The cache directory could not be created, cleared or written. The message is
+ * complete as it stands -- it names the directory and the system error code --
+ * so the command line reports it as is, with no source position in front.
+ */
+export class CacheDirectoryError extends Error {
+  constructor(action: 'create' | 'clear' | 'write', directory: string, cause: unknown) {
+    super(`Unable to ${action} cache directory [${directory}]: ${CacheDirectoryError.reason(cause)}`);
+    this.name = 'CacheDirectoryError';
+  }
+
+  private static reason(cause: unknown): string {
+    const code: unknown = (cause as NodeJS.ErrnoException | undefined)?.code;
+    if (typeof code === 'string' && code.length > 0) {
+      return code;
+    }
+    return cause instanceof Error ? cause.message : String(cause);
+  }
+}
+
 export class ObjectCache {
   private cacheDir: string;
   private enabled: boolean;
@@ -376,7 +396,23 @@ export class ObjectCache {
     this.enabled = enabled;
     this.cacheDir = path.resolve(cacheDir);
     if (enabled && !fs.existsSync(this.cacheDir)) {
+      this.makeCacheDir();
+    }
+  }
+
+  private makeCacheDir(): void {
+    try {
       fs.mkdirSync(this.cacheDir, { recursive: true });
+    } catch (error) {
+      throw new CacheDirectoryError('create', this.cacheDir, error);
+    }
+  }
+
+  private writeCacheFile(filespec: string, content: string | Uint8Array): void {
+    try {
+      fs.writeFileSync(filespec, content);
+    } catch (error) {
+      throw new CacheDirectoryError('write', this.cacheDir, error);
     }
   }
 
@@ -588,7 +624,7 @@ export class ObjectCache {
   set(key: string, binary: Uint8Array, options: CacheStoreOptions = {}): void {
     if (!this.enabled) return;
     if (!fs.existsSync(this.cacheDir)) {
-      fs.mkdirSync(this.cacheDir, { recursive: true });
+      this.makeCacheDir();
     }
     if (options.symbols !== undefined) {
       const payload: SerializedSymFile = {
@@ -599,7 +635,7 @@ export class ObjectCache {
         variants: (options.variants ?? []).map(serializeVariant),
         instances: options.instances ?? []
       };
-      fs.writeFileSync(this.symPath(key), JSON.stringify(payload));
+      this.writeCacheFile(this.symPath(key), JSON.stringify(payload));
     }
     if (options.debugInfo !== undefined) {
       const payload: SerializedDbgFile = {
@@ -615,20 +651,20 @@ export class ObjectCache {
         })),
         subtreeExports: options.debugInfo.subtreeExports
       };
-      fs.writeFileSync(this.dbgPath(key), JSON.stringify(payload));
+      this.writeCacheFile(this.dbgPath(key), JSON.stringify(payload));
     }
     if (options.manifest !== undefined) {
       const payload: SerializedDepFile = {
         cacheFormatVersion: CACHE_FORMAT_VERSION,
         entries: options.manifest
       };
-      fs.writeFileSync(this.depPath(key), JSON.stringify(payload));
+      this.writeCacheFile(this.depPath(key), JSON.stringify(payload));
     }
     if (options.metadata !== undefined) {
-      fs.writeFileSync(this.metaPath(key), JSON.stringify(options.metadata, null, 2));
+      this.writeCacheFile(this.metaPath(key), JSON.stringify(options.metadata, null, 2));
     }
     // Binary last — its presence is the cache-hit gate.
-    fs.writeFileSync(this.binPath(key), binary);
+    this.writeCacheFile(this.binPath(key), binary);
   }
 
   /** Remove all cache entries for this directory. */
@@ -640,7 +676,11 @@ export class ObjectCache {
   static clearCacheDir(cacheDir: string): boolean {
     const resolved = path.resolve(cacheDir);
     if (fs.existsSync(resolved)) {
-      fs.rmSync(resolved, { recursive: true });
+      try {
+        fs.rmSync(resolved, { recursive: true });
+      } catch (error) {
+        throw new CacheDirectoryError('clear', resolved, error);
+      }
       return true;
     }
     return false;

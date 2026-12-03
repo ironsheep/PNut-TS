@@ -229,4 +229,179 @@ describe('PNut_ts command-line options and environment', () => {
     expect(result.output).not.toContain('Missing filename argument');
     expect(fs.existsSync(path.join(cacheDir, 'entry'))).toBe(false);
   });
+
+  describe('output names and the source file', () => {
+    const ALL_OUTPUT_FLAGS: string[] = ['-l', '-m', '-O', '-F'];
+
+    function readSource(name: string): string {
+      return fs.readFileSync(path.join(workDir, name), 'utf8');
+    }
+
+    test('an upper-case .SPIN2 source gets .bin .lst .map .obj .flash and is left byte for byte unchanged', () => {
+      fs.writeFileSync(path.join(workDir, 'OK2.SPIN2'), MINIMAL_SOURCE);
+      const result = runCompiler([...ALL_OUTPUT_FLAGS, 'OK2.SPIN2']);
+      expect(result.status).toBe(0);
+      for (const extension of ['bin', 'lst', 'map', 'obj', 'flash']) {
+        expect(fs.existsSync(path.join(workDir, `OK2.${extension}`))).toBe(true);
+      }
+      expect(readSource('OK2.SPIN2')).toBe(MINIMAL_SOURCE);
+    });
+
+    test('control: -D SYM followed by the source builds it', () => {
+      fs.writeFileSync(path.join(workDir, 'ok.spin2'), MINIMAL_SOURCE);
+      const result = runCompiler(['-D', 'SYM', 'ok.spin2']);
+      expect(result.status).toBe(0);
+      expect(fs.existsSync(path.join(workDir, 'ok.bin'))).toBe(true);
+    });
+
+    test('a folder named x.spin2dir does not redirect the outputs', () => {
+      fs.mkdirSync(path.join(workDir, 'x.spin2dir'));
+      fs.writeFileSync(path.join(workDir, 'x.spin2dir', 'ok.spin2'), MINIMAL_SOURCE);
+      const result = runCompiler([...ALL_OUTPUT_FLAGS, path.join('x.spin2dir', 'ok.spin2')]);
+      expect(result.status).toBe(0);
+      for (const extension of ['bin', 'lst', 'map', 'obj', 'flash']) {
+        expect(fs.existsSync(path.join(workDir, 'x.spin2dir', `ok.${extension}`))).toBe(true);
+      }
+      expect(fs.readdirSync(workDir).sort()).toEqual(['x.spin2dir']);
+    });
+
+    test('a folder named y.lstdir does not redirect the outputs', () => {
+      fs.mkdirSync(path.join(workDir, 'y.lstdir'));
+      fs.writeFileSync(path.join(workDir, 'y.lstdir', 'ok.spin2'), MINIMAL_SOURCE);
+      const result = runCompiler([...ALL_OUTPUT_FLAGS, path.join('y.lstdir', 'ok.spin2')]);
+      expect(result.status).toBe(0);
+      for (const extension of ['bin', 'lst', 'map', 'obj', 'flash']) {
+        expect(fs.existsSync(path.join(workDir, 'y.lstdir', `ok.${extension}`))).toBe(true);
+      }
+      expect(fs.readdirSync(workDir).sort()).toEqual(['y.lstdir']);
+    });
+
+    test('a source file named just .spin2 writes .spin2.lst and .spin2.bin', () => {
+      fs.writeFileSync(path.join(workDir, '.spin2'), MINIMAL_SOURCE);
+      const result = runCompiler(['-l', '.spin2']);
+      expect(result.status).toBe(0);
+      expect(fs.existsSync(path.join(workDir, '.spin2.lst'))).toBe(true);
+      expect(fs.existsSync(path.join(workDir, '.spin2.bin'))).toBe(true);
+      expect(readSource('.spin2')).toBe(MINIMAL_SOURCE);
+    });
+
+    test('-I dir followed by the source builds it', () => {
+      fs.mkdirSync(path.join(workDir, 'inc'));
+      fs.writeFileSync(path.join(workDir, 'file.spin2'), MINIMAL_SOURCE);
+      const result = runCompiler(['-I', 'inc', 'file.spin2']);
+      expect(result.status).toBe(0);
+      expect(fs.existsSync(path.join(workDir, 'file.bin'))).toBe(true);
+    });
+
+    test('a source after the value of -o is still found', () => {
+      fs.writeFileSync(path.join(workDir, 'ok.spin2'), MINIMAL_SOURCE);
+      const result = runCompiler(['-o', 'custom.bin', '-D', 'SYM', 'ok.spin2']);
+      expect(result.status).toBe(0);
+      expect(fs.existsSync(path.join(workDir, 'custom.bin'))).toBe(true);
+    });
+
+    test('a -o value ending in .spin2 is not mistaken for the source when the source follows a -D value', () => {
+      fs.writeFileSync(path.join(workDir, 'ok.spin2'), MINIMAL_SOURCE);
+      const result = runCompiler(['-o', 'out.spin2', '-D', 'SYM', 'ok.spin2']);
+      expect(result.output).not.toContain('Compiling more than one .spin2 files');
+      expect(result.status).toBe(0);
+      expect(fs.existsSync(path.join(workDir, 'out.spin2'))).toBe(true);
+      expect(readSource('ok.spin2')).toBe(MINIMAL_SOURCE);
+    });
+
+    test('-o naming a .spin2 file, with no source given, reports the missing filename and writes nothing', () => {
+      fs.writeFileSync(path.join(workDir, 'ok.spin2'), MINIMAL_SOURCE);
+      const result = runCompiler(['-o', 'ok.spin2']);
+      expect(result.status).toBe(1);
+      expect(result.output).toContain('Missing filename argument');
+      expect(readSource('ok.spin2')).toBe(MINIMAL_SOURCE);
+      expect(fs.readdirSync(workDir)).toEqual(['ok.spin2']);
+    });
+
+    test('-o naming the source is refused and the source is untouched', () => {
+      fs.writeFileSync(path.join(workDir, 'ok.spin2'), MINIMAL_SOURCE);
+      const result = runCompiler(['-o', 'ok.spin2', 'ok.spin2']);
+      expect(result.status).toBe(1);
+      expect(result.output).toContain('Output file [ok.spin2] would overwrite the source');
+      expect(readSource('ok.spin2')).toBe(MINIMAL_SOURCE);
+    });
+
+    test('a source that fails to compile survives when its extension is upper case', () => {
+      const badSource: string = 'CON\n  X = \nPUB main()\n  repeat\n';
+      fs.writeFileSync(path.join(workDir, 'Bad.SPIN2'), badSource);
+      const result = runCompiler(['-l', 'Bad.SPIN2']);
+      expect(result.status).toBe(1);
+      expect(readSource('Bad.SPIN2')).toBe(badSource);
+    });
+  });
+
+  describe('an unwritable object-cache directory', () => {
+    // chmod 0o555 does not deny root a write, so none of these can fire as root.
+    const runningAsRoot: boolean = typeof process.getuid === 'function' && process.getuid() === 0;
+    const CHILD_PARENT_SOURCE: string = 'OBJ\n  c : "child"\nPUB main()\n  c.go()\n';
+    const CHILD_SOURCE: string = 'PUB go()\n  repeat\n';
+
+    function expectClearMessage(result: iRunResult, action: string, directory: string): void {
+      expect(result.status).toBe(1);
+      expect(result.output).toContain(`Unable to ${action} cache directory [${directory}]: EACCES`);
+      expect(result.output).not.toContain('node:fs');
+      expect(result.output).not.toMatch(/\.(spin2|ts|js):\d+:error:Unable/);
+      expect(result.output).not.toMatch(/\n\s+at /);
+    }
+
+    test('--cache-dir that cannot be created gives a clear message and exit 1', () => {
+      if (runningAsRoot) {
+        console.warn('SKIPPED: running as root -- chmod 0o555 does not deny root a write.');
+        return;
+      }
+      fs.writeFileSync(path.join(workDir, 'ok.spin2'), MINIMAL_SOURCE);
+      const locked: string = path.join(workDir, 'locked');
+      fs.mkdirSync(locked);
+      fs.chmodSync(locked, 0o555);
+      try {
+        const result = runCompiler(['-C', '--cache-dir', path.join(locked, 'cache'), 'ok.spin2']);
+        expectClearMessage(result, 'create', path.join(locked, 'cache'));
+        expect(fs.existsSync(path.join(workDir, 'ok.bin'))).toBe(false);
+      } finally {
+        fs.chmodSync(locked, 0o755);
+      }
+    });
+
+    test('--cache-clear that cannot remove the directory gives a clear message and exit 1', () => {
+      if (runningAsRoot) {
+        console.warn('SKIPPED: running as root -- chmod 0o555 does not deny root a write.');
+        return;
+      }
+      const locked: string = path.join(workDir, 'locked');
+      const cacheDir: string = path.join(locked, 'cache');
+      fs.mkdirSync(cacheDir, { recursive: true });
+      fs.writeFileSync(path.join(cacheDir, 'entry'), 'x');
+      fs.chmodSync(locked, 0o555);
+      try {
+        const result = runCompiler(['--cache-clear', '--cache-dir', cacheDir]);
+        expectClearMessage(result, 'clear', cacheDir);
+      } finally {
+        fs.chmodSync(locked, 0o755);
+      }
+    });
+
+    test('an existing read-only cache directory gives a clear message and exit 1 when a child object is stored', () => {
+      if (runningAsRoot) {
+        console.warn('SKIPPED: running as root -- chmod 0o555 does not deny root a write.');
+        return;
+      }
+      fs.writeFileSync(path.join(workDir, 'parent.spin2'), CHILD_PARENT_SOURCE);
+      fs.writeFileSync(path.join(workDir, 'child.spin2'), CHILD_SOURCE);
+      const cacheDir: string = path.join(workDir, 'rocache');
+      fs.mkdirSync(cacheDir);
+      fs.chmodSync(cacheDir, 0o555);
+      try {
+        const result = runCompiler(['-C', '--cache-dir', cacheDir, 'parent.spin2']);
+        expectClearMessage(result, 'write', cacheDir);
+        expect(fs.existsSync(path.join(workDir, 'parent.bin'))).toBe(false);
+      } finally {
+        fs.chmodSync(cacheDir, 0o755);
+      }
+    });
+  });
 });

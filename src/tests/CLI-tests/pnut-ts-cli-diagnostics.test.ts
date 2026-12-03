@@ -47,8 +47,9 @@ describe('PNut_ts command-line diagnostics', () => {
   }
 
   test('two .spin2 files after a variadic option are refused, and nothing is written', () => {
-    // -D takes several values, so both filenames land in its list and the filename
-    // is recovered from the raw argument list, where the second one is found.
+    // -D takes several values, so both filenames land in its list; the filename is
+    // recovered from the values of the variadic options (-D, -U, -I), where the
+    // second one is found.
     const first: string = path.join(workDir, 'first.spin2');
     const second: string = path.join(workDir, 'second.spin2');
     fs.writeFileSync(first, MINIMAL_SOURCE);

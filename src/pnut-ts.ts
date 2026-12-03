@@ -7,9 +7,9 @@
 import { Command, Option, CommanderError, type OptionValues } from 'commander';
 import { Context } from './utils/context';
 import { fileExists, isSpin2File } from './utils/files';
-import { iOutputFilespecs, outputFilespecs } from './utils/outputFilespecs';
+import { iOutputFilespecs, outputFilespecs, withExtension } from './utils/outputFilespecs';
 import { Compiler } from './classes/compiler';
-import { ObjectCache } from './classes/objectCache';
+import { CacheDirectoryError, ObjectCache } from './classes/objectCache';
 import { captureReference, verifyAgainstReference, VerifySnapshot } from './utils/cacheVerify';
 import { PreprocessorError, SpinDocument } from './classes/spinDocument';
 import path from 'path';
@@ -35,6 +35,8 @@ export class PNutInTypeScript {
   private context: Context;
   private spinDocument: SpinDocument | undefined = undefined;
   private shouldAbort: boolean = false;
+  // The source file being compiled, once it has resolved; empty before that.
+  private sourceFilespec: string = '';
   private requiresFilename: boolean = false;
   // The stdout/stderr guards below are process-global, not per-compiler. Installing
   // them from the constructor once meant every additional instance in a single
@@ -125,11 +127,47 @@ export class PNutInTypeScript {
     }
     const filespecs: string[] = [outputs.listing, outputs.map, outputs.flash, outputs.object, outputs.binary];
     for (const filespec of filespecs) {
+      if (this.isSourceFile(filespec)) {
+        continue; // never delete the source, whatever named it
+      }
       if (fs.existsSync(filespec)) {
         this.context.logger.verboseMsg(`* Build failed, removing ${filespec}`);
         fs.unlinkSync(filespec);
       }
     }
+  }
+
+  /** True when filespec is the source file being compiled (same file, however it is spelled). */
+  private isSourceFile(filespec: string): boolean {
+    if (this.sourceFilespec.length == 0) {
+      return false;
+    }
+    const resolve = (spec: string): string => {
+      const absolute: string = path.resolve(spec);
+      try {
+        return fs.realpathSync(absolute);
+      } catch {
+        return absolute; // not there (yet): the plain absolute path is all there is to compare
+      }
+    };
+    return resolve(filespec) === resolve(this.sourceFilespec);
+  }
+
+  /**
+   * The first output filespec, as the user spelled it, that is the source file
+   * itself, or undefined when none is. Only -o can name the source: every derived
+   * name carries an extension of its own.
+   */
+  private outputNamingSource(): string | undefined {
+    const outputs: iOutputFilespecs = outputFilespecs(this.context);
+    const named: string = this.context.compileOptions.outputFilename;
+    const filespecs: string[] = [outputs.listing, outputs.map, outputs.flash, outputs.object, outputs.binary];
+    for (const filespec of filespecs) {
+      if (this.isSourceFile(filespec)) {
+        return filespec === outputs.binary && named.length > 0 ? named : filespec;
+      }
+    }
+    return undefined;
   }
 
   /**
@@ -361,7 +399,16 @@ export class PNutInTypeScript {
     if (this.options.cacheClear) {
       this.context.compileOptions.cacheClear = true;
       const targetDir = path.resolve(this.context.compileOptions.cacheDir);
-      const removed = ObjectCache.clearCacheDir(targetDir);
+      let removed: boolean;
+      try {
+        removed = ObjectCache.clearCacheDir(targetDir);
+      } catch (error) {
+        if (error instanceof CacheDirectoryError) {
+          this.context.logger.errorMsg(error.message);
+          return Promise.resolve(1);
+        }
+        throw error;
+      }
       if (removed) {
         this.context.logger.infoMsg(`Cleared object cache: ${targetDir}`);
       } else {
@@ -424,11 +471,21 @@ export class PNutInTypeScript {
     }
 
     if (this.options.filename === undefined) {
+      // -D, -U and -I each take several values, so a filename written right after
+      // one of them is parsed as one more of its values and never reaches the
+      // positional arguments. Those values -- and only those -- are searched. The
+      // value of -o, for one, is an output name and must never be taken for the
+      // source.
+      const variadicValues: string[] = [
+        ...((this.options.Define as string[] | undefined) ?? []),
+        ...((this.options.Undefine as string[] | undefined) ?? []),
+        ...((this.options.Include as string[] | undefined) ?? [])
+      ];
       let needAbort: boolean = false;
-      for (let index = 0; index < combinedArgs.length; index++) {
-        if (combinedArgs[index].length > 0 && combinedArgs[index].toLowerCase().endsWith('.spin2')) {
+      for (const candidate of variadicValues) {
+        if (candidate.length > 0 && isSpin2File(candidate)) {
           if (this.options.filename === undefined) {
-            this.options.filename = combinedArgs[index];
+            this.options.filename = candidate;
           } else {
             this.context.logger.errorMsg('Compiling more than one .spin2 files at a time, not supported!');
             needAbort = true;
@@ -623,7 +680,13 @@ export class PNutInTypeScript {
       // resolved is what matters here (decision D3), and it has: the file exists
       // and is a .spin2. Whether it compiles is the question we are about to ask.
       if (fileExists(filename) && isSpin2File(filename)) {
-        this.context.compileOptions.listFilename = filename.replace('.spin2', '.lst');
+        this.sourceFilespec = filename;
+        this.context.compileOptions.listFilename = withExtension(filename, '.lst');
+        const overwritten: string | undefined = this.outputNamingSource();
+        if (overwritten !== undefined) {
+          this.context.logger.errorMsg(`Output file [${overwritten}] would overwrite the source`);
+          return Promise.resolve(1);
+        }
       }
       // and load our .spin2 top-level file
       try {
@@ -706,7 +769,14 @@ export class PNutInTypeScript {
             return Promise.resolve(1);
           }
         }
-        const theCompiler = new Compiler(this.context);
+        let theCompiler: Compiler;
+        try {
+          theCompiler = new Compiler(this.context);
+        } catch (error) {
+          // Nothing has reported this yet (the constructor opens the object cache)
+          this.context.logger.errorMsg(error instanceof Error ? error.message : `${error}`);
+          return Promise.resolve(1);
+        }
         try {
           await theCompiler.Compile();
         } catch {

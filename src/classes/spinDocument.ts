@@ -15,6 +15,7 @@ import { Context } from '../utils/context';
 import { SymbolTable } from './symbolTable';
 import { eElementType } from './types';
 import { RegressionReporter } from './regression';
+import { withExtension } from '../utils/outputFilespecs';
 import { SpinElement } from './spinElement';
 
 export enum eEOLType {
@@ -286,8 +287,7 @@ export class SpinDocument {
   }
 
   public writeProprocessedSrc(dirName: string, fileName: string, lines: TextLine[]) {
-    const fileBasename = path.basename(fileName, '.spin2');
-    const outFilename = path.join(dirName, `${fileBasename}__pre.spin2`);
+    const outFilename = path.join(dirName, withExtension(path.basename(fileName), '__pre.spin2'));
     this.logMessage(`* writing preprocessed source to ${outFilename}`);
     // Built in memory and written in one synchronous call -- as mapGenerator.ts does,
     // for why: stream.end() does not wait for bytes to reach disk.

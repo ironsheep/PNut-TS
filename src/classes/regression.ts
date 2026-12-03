@@ -13,6 +13,7 @@ import { SpinResolver } from './spinResolver';
 import { eOperationType } from './types';
 import { getSourceSymbol } from '../utils/fileUtils';
 import { hexLong } from '../utils/formatUtils';
+import { withExtension } from '../utils/outputFilespecs';
 
 export class RegressionReporter {
   private context: Context;
@@ -26,8 +27,7 @@ export class RegressionReporter {
 
   public writeElementReport(dirName: string, fileName: string, elementList: SpinElement[]) {
     this.spinElements = elementList;
-    const fileBasename = path.basename(fileName, '.spin2');
-    const outFilename = path.join(dirName, `${fileBasename}.elem`);
+    const outFilename = path.join(dirName, withExtension(path.basename(fileName), '.elem'));
     this.logMessage(`* writing report to ${outFilename}`);
     // Built in memory and written in one synchronous call -- as mapGenerator.ts does,
     // for why: stream.end() does not wait for bytes to reach disk.
@@ -62,8 +62,7 @@ export class RegressionReporter {
   }
 
   public writeProprocessResults(dirName: string, fileName: string, lines: TextLine[]) {
-    const fileBasename = path.basename(fileName, '.spin2');
-    const outFilename = path.join(dirName, `${fileBasename}.pre`);
+    const outFilename = path.join(dirName, withExtension(path.basename(fileName), '.pre'));
     this.logMessage(`* writing report to ${outFilename}`);
     // Built in memory and written in one synchronous call -- as mapGenerator.ts does,
     // for why: stream.end() does not wait for bytes to reach disk.
@@ -93,8 +92,7 @@ export class RegressionReporter {
   }
 
   private writeResolverTestResults(dirName: string, fileName: string, lines: string[]) {
-    const fileBasename = path.basename(fileName, '.spin2');
-    const outFilename = path.join(dirName, `${fileBasename}.resolv`);
+    const outFilename = path.join(dirName, withExtension(path.basename(fileName), '.resolv'));
     this.logMessage(`* writing report to ${outFilename}`);
     // Built in memory and written in one synchronous call -- as mapGenerator.ts does,
     // for why: stream.end() does not wait for bytes to reach disk.

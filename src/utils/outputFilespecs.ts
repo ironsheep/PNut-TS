@@ -27,6 +27,19 @@ export interface iOutputFilespecs {
 }
 
 /**
+ * A filespec with its final extension (as path.extname sees it) replaced by
+ * `suffix`, which is written as it should appear, dot included.
+ *
+ * Only the last extension of the last path component changes: a folder named
+ * `x.spin2dir` or `y.lstdir` is never touched, and a name with no extension
+ * (a bare `.spin2` is one -- the dot starts a hidden-file name) simply gains the
+ * suffix.
+ */
+export function withExtension(spec: string, suffix: string): string {
+  return spec.substring(0, spec.length - path.extname(spec).length) + suffix;
+}
+
+/**
  * Derive every output filespec from the listing filespec, which pnut-ts.ts sets
  * from the source filename as soon as the source resolves.
  *
@@ -48,9 +61,9 @@ export function outputFilespecs(context: Context): iOutputFilespecs {
     overrideName.length == 0 ? '' : path.isAbsolute(overrideName) ? overrideName : path.join(path.dirname(listing), overrideName);
   return {
     listing: listing,
-    map: listing.replace('.lst', '.map'),
-    flash: listing.replace('.lst', '.flash'),
-    object: listing.replace('.lst', '.obj'),
-    binary: overridden.length > 0 ? overridden : listing.replace('.lst', `.${binarySuffix}`)
+    map: withExtension(listing, '.map'),
+    flash: withExtension(listing, '.flash'),
+    object: withExtension(listing, '.obj'),
+    binary: overridden.length > 0 ? overridden : withExtension(listing, `.${binarySuffix}`)
   };
 }
