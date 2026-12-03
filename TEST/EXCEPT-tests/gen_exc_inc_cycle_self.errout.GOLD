@@ -1,0 +1,1 @@
+gen_exc_inc_cycle_self.spin2:3:error:#include cycle: gen_exc_inc_cycle_self.spin2 -> gen_exc_inc_cycle_self.spin2 (gen_exc_inc_cycle_self.spin2:3)

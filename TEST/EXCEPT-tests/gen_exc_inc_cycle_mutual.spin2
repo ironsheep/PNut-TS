@@ -1,0 +1,6 @@
+'' gen_exc_inc_cycle_mutual: generated from scripts/fixtures/fixtures.json row "exc_inc_cycle_mutual"; edit the row, not this file. Covers: src/classes/spinDocument.ts preProcess #include (A6, R5): a mutual include gives the cycle message in the file that closes it, and the includer's own later error (a stray #endif) is still reported
+CON X = 1
+#include "gen_exc_inc_cycle_mutual__b"
+#endif
+PUB main() : r
+  r := X

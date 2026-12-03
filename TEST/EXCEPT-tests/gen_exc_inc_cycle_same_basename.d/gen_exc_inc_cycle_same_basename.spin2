@@ -1,0 +1,2 @@
+CON AX = 1
+#include "../gen_exc_inc_cycle_same_basename"

@@ -1,0 +1,5 @@
+'' gen_exc_inc_cycle_same_basename: generated from scripts/fixtures/fixtures.json row "exc_inc_cycle_same_basename"; edit the row, not this file. Covers: src/classes/spinDocument.ts includeCycleMessage (A6, A31): a cycle through two files of the same name in different folders names each as its #include line writes it, with that line
+CON T = 1
+#include "gen_exc_inc_cycle_same_basename.d/gen_exc_inc_cycle_same_basename"
+PUB main() : r
+  r := T

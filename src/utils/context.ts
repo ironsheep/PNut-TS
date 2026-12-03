@@ -14,6 +14,7 @@ import { ChildObjectsImage } from '../classes/childObjectsImage';
 import { ObjectImage } from '../classes/objectImage';
 import { SpinFiles } from '../classes/spinFiles';
 import { ObjectLayout } from '../classes/objectLayout';
+import { resolvedFileSpec } from './files';
 
 export interface RuntimeEnvironment {
   serialPortDevices: string[];
@@ -80,21 +81,36 @@ export interface CompileData {
 }
 
 export class SourceFiles {
+  // The top file and every OBJ child, one document per file. A file is known by its
+  // resolved path (resolvedFileSpec), never by its name: two c.spin2 in two folders
+  // are two files.
   private _srcFiles: SpinDocument[] = [];
+  // Every #include occurrence, each preprocessed fresh where it occurs. Kept apart
+  // from _srcFiles so that getFile() never returns one: an included a/c.spin2 is
+  // text in its includer, not an object, and must never satisfy OBJ "c".
+  private _includeFiles: SpinDocument[] = [];
 
   public addFile(fileReference: SpinDocument) {
-    if (!this.hasFile(fileReference.fileName)) {
+    if (!this.hasFile(fileReference.resolvedSpec)) {
       this._srcFiles.push(fileReference);
     }
   }
 
   /**
+   * Record one #include occurrence. Never de-duplicated: the same file included
+   * twice is two documents, each preprocessed under the defines of its own place.
+   */
+  public addIncludeFile(fileReference: SpinDocument) {
+    this._includeFiles.push(fileReference);
+  }
+
+  /**
    * Record the top-level file at index 0, where getTopFile() looks for it.
    *
-   * The top file cannot simply be added: it preprocesses inside its own
-   * constructor, and every #include registers its document then -- so by the
-   * time the top file exists, the files it includes are already in the list and
-   * a plain push would leave an included file posing as the top file.
+   * The top file preprocesses inside its own constructor, so it is recorded only
+   * after the files it #includes. Those go to their own list (addIncludeFile), so
+   * none can pose as the top file; inserting at the front keeps index 0 the top
+   * file whatever else has been recorded first.
    */
   public addTopFile(fileReference: SpinDocument) {
     if (!this._srcFiles.includes(fileReference)) {
@@ -102,16 +118,13 @@ export class SourceFiles {
     }
   }
 
+  /**
+   * The top file or OBJ child at this path, matched by resolved path. Never an
+   * #include document.
+   */
   public getFile(fileSpec: string): SpinDocument | undefined {
-    let desiredDocument: SpinDocument | undefined = undefined;
-    const filename = path.basename(fileSpec);
-    for (let srcFileIndex = 0; srcFileIndex < this._srcFiles.length; srcFileIndex++) {
-      const fileReference = this._srcFiles[srcFileIndex];
-      if (fileReference.fileName == filename) {
-        desiredDocument = fileReference;
-      }
-    }
-    return desiredDocument;
+    const wantedSpec: string = resolvedFileSpec(fileSpec);
+    return this._srcFiles.find((fileReference) => fileReference.resolvedSpec === wantedSpec);
   }
 
   public getTopFile(): SpinDocument {
@@ -121,12 +134,13 @@ export class SourceFiles {
     return this._srcFiles[0];
   }
 
+  /** Any document, object or #include occurrence, by its id: a source line names the document it came from. */
   public getFileHavingID(fileID: number): SpinDocument | undefined {
-    return this._srcFiles.find((file) => file.fileId === fileID);
+    return this._srcFiles.find((file) => file.fileId === fileID) ?? this._includeFiles.find((file) => file.fileId === fileID);
   }
 
-  private hasFile(fileName: string): boolean {
-    return this._srcFiles.some((file) => file.fileName === fileName);
+  private hasFile(resolvedSpec: string): boolean {
+    return this._srcFiles.some((file) => file.resolvedSpec === resolvedSpec);
   }
 }
 

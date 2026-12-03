@@ -3024,6 +3024,61 @@
       "aux": [{ "name": "inc.spin2", "sibling": true, "source": ["#ifdef", "PUB go()", "  return"] }]
     },
     {
+      "id": "exc_inc_cycle_self",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut-ts",
+      "expectLine": 2,
+      "covers": "src/classes/spinDocument.ts preProcess #include (A6): a file that includes itself gives \"#include cycle: ...\" on its #include line, not a JavaScript stack overflow",
+      "note": "#include is a PNut-TS directive, so the GOLD is PNut-TS's own.",
+      "source": ["CON X = 1", "#include \"gen_exc_inc_cycle_self\"", "PUB main() : r", "  r := X"]
+    },
+    {
+      "id": "exc_inc_cycle_mutual",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut-ts",
+      "expectLine": 2,
+      "covers": "src/classes/spinDocument.ts preProcess #include (A6, R5): a mutual include gives the cycle message in the file that closes it, and the includer's own later error (a stray #endif) is still reported",
+      "note": "The cycle is reported in the sibling __b at its line 2 (a sibling carries no header line); expectLine is the #include line of this file that pulls it in. The stray #endif is this file's line 3.",
+      "source": ["CON X = 1", "#include \"gen_exc_inc_cycle_mutual__b\"", "#endif", "PUB main() : r", "  r := X"],
+      "aux": [{ "name": "b.spin2", "sibling": true, "source": ["CON Y = 2", "#include \"gen_exc_inc_cycle_mutual\""] }]
+    },
+    {
+      "id": "exc_inc_cycle_same_basename",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut-ts",
+      "expectLine": 2,
+      "covers": "src/classes/spinDocument.ts includeCycleMessage (A6, A31): a cycle through two files of the same name in different folders names each as its #include line writes it, with that line",
+      "note": "The cycle closes in gen_exc_inc_cycle_same_basename.d/gen_exc_inc_cycle_same_basename.spin2 at its line 2; expectLine is the #include line of this file that pulls it in.",
+      "source": ["CON T = 1", "#include \"gen_exc_inc_cycle_same_basename.d/gen_exc_inc_cycle_same_basename\"", "PUB main() : r", "  r := T"],
+      "aux": [{ "name": "gen_exc_inc_cycle_same_basename.spin2", "source": ["CON AX = 1", "#include \"../gen_exc_inc_cycle_same_basename\""] }]
+    },
+    {
+      "id": "exc_inc_errors_reported",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut-ts",
+      "expectLine": 1,
+      "covers": "src/classes/spinDocument.ts preProcess #include (R5): an error in each of two includes and a bad directive after them in the includer are all reported, each once",
+      "note": "The errors are in the siblings __e1 and __e2 at their line 2 and in this file at its line 3; expectLine is the first #include line.",
+      "source": ["#include \"gen_exc_inc_errors_reported__e1\"", "#include \"gen_exc_inc_errors_reported__e2\"", "#endif", "PUB main()"],
+      "aux": [
+        { "name": "e1.spin2", "sibling": true, "source": ["CON E1 = 1", "#ifdef"] },
+        { "name": "e2.spin2", "sibling": true, "source": ["CON E2 = 2", "#pragma bogus X"] }
+      ]
+    },
+    {
+      "id": "exc_inc_error_directive_stops",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut-ts",
+      "expectLine": 1,
+      "covers": "src/classes/spinDocument.ts preProcess #include (R5, D7): an #error inside an include stops the whole pass, printed once; the include's and the includer's later stray #endif are not reached",
+      "note": "The #error is in the sibling __stop at its line 2; expectLine is the #include line of this file that pulls it in.",
+      "source": ["#include \"gen_exc_inc_error_directive_stops__stop\"", "#endif", "PUB main()"],
+      "aux": [{ "name": "stop.spin2", "sibling": true, "source": ["CON S = 1", "#error stop here", "#endif"] }]
+    },
+    {
+      "id": "exc_pre_error_directive_twice",
+      "suite": "EXCEPT-tests", "kind": "reject", "goldSource": "pnut-ts",
+      "expectLine": 2,
+      "covers": "src/classes/spinDocument.ts preProcess #error (D7): of two #error directives only the first is reported; the pass stops there",
+      "note": "#error is a PNut-TS directive, so the GOLD is PNut-TS's own.",
+      "source": ["CON X = 1", "#error first", "CON Y = 2", "#error second", "PUB main()"]
+    },
+    {
       "id": "acc_dat_bytefit_range",
       "suite": "DAT-PASM-tests", "kind": "accept", "goldSource": "pnut",
       "covers": "src/classes/spinResolver.ts: \"BYTEFIT values must range from -$80 to $FF\" - at limit (both ends: -$80 and $FF)",

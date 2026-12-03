@@ -68,6 +68,19 @@ describe('duplicate source detection', () => {
       expect(watch.note(second)).toContain('Duplicate source');
     });
 
+    test('a symbolic link to a file noted earlier is that file, not a duplicate', () => {
+      // File identity is the resolved path (resolvedFileSpec), as SourceFiles keys it:
+      // an OBJ reached through a link shares the one document, so "compiled as
+      // separate objects" would be false.
+      const file = path.join(dir, 'a.spin2');
+      const link = path.join(dir, 'link.spin2');
+      fs.writeFileSync(file, 'PUB go()\n');
+      fs.symlinkSync('a.spin2', link);
+      const watch = new DuplicateSourceWatch();
+      expect(watch.note(file)).toBeUndefined();
+      expect(watch.note(link)).toBeUndefined();
+    });
+
     test('an unreadable path is ignored rather than thrown', () => {
       const watch = new DuplicateSourceWatch();
       expect(watch.note(path.join(dir, 'does-not-exist.spin2'))).toBeUndefined();
@@ -93,6 +106,15 @@ describe('duplicate source detection', () => {
       const output = compile(dir, 'top.spin2', `-I ${path.join(dir, 'libA')} -I ${path.join(dir, 'libB')}`);
       expect(output).toContain('Duplicate source');
       // A warning, not an error: the binary must still be produced.
+      expect(fs.existsSync(path.join(dir, 'top.bin'))).toBe(true);
+    }, 30_000);
+
+    test('stays silent when an object is also reached through a symbolic link to it', () => {
+      fs.writeFileSync(path.join(dir, 'helper.spin2'), 'PUB value() : r\n  r := 42\n');
+      fs.symlinkSync('helper.spin2', path.join(dir, 'alias.spin2'));
+      fs.writeFileSync(path.join(dir, 'top.spin2'), 'OBJ\n  a : "helper"\n  b : "alias"\nPUB main() : r\n  r := a.value() + b.value()\n');
+      const output = compile(dir, 'top.spin2');
+      expect(output).not.toContain('Duplicate source');
       expect(fs.existsSync(path.join(dir, 'top.bin'))).toBe(true);
     }, 30_000);
 

@@ -7,7 +7,7 @@
 
 import * as crypto from 'crypto';
 import * as fs from 'fs';
-import * as path from 'path';
+import { resolvedFileSpec } from './files';
 
 /**
  * Two paths, one file.
@@ -46,7 +46,8 @@ export class DuplicateSourceWatch {
       // This is a diagnostic; it must never be what breaks a build.
       return undefined;
     }
-    const resolved = path.resolve(filePath);
+    // file identity, as SourceFiles knows it: a link to a file is that file
+    const resolved = resolvedFileSpec(filePath);
     const digest = crypto.createHash('sha256').update(contents).digest('hex');
     const previous = this.firstSeen.get(digest);
     if (previous === undefined) {

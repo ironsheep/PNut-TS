@@ -1,0 +1,2 @@
+CON Y = 2
+#include "gen_exc_inc_cycle_mutual"

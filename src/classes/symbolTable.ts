@@ -163,7 +163,12 @@ export class SymbolTable {
     return removeStatus;
   }
 
-  replaceSymbolsInString(inputString: string): string {
+  /**
+   * @param overrides values used in place of the table's own for this call only, keyed
+   *   by uppercase name. An #include shares its includer's table but has its own
+   *   __FILE__.
+   */
+  replaceSymbolsInString(inputString: string, overrides?: Map<string, string>): string {
     if (this.symbols.size === 0) return inputString;
     if (!this._cachedRegex) {
       const escaped = [...this.symbols.keys()].map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
@@ -174,7 +179,8 @@ export class SymbolTable {
       if (symbol === undefined) {
         throw new Error(`ERROR[INTERNAL] symbol [${match}] matched but is not in the table`);
       }
-      return `${symbol.value}`;
+      const overrideValue: string | undefined = overrides?.get(match);
+      return overrideValue !== undefined ? overrideValue : `${symbol.value}`;
     });
   }
 

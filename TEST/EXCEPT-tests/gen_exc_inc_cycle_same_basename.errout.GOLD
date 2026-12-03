@@ -1,0 +1,1 @@
+gen_exc_inc_cycle_same_basename.d/gen_exc_inc_cycle_same_basename.spin2:2:error:#include cycle: gen_exc_inc_cycle_same_basename.spin2 -> gen_exc_inc_cycle_same_basename.d/gen_exc_inc_cycle_same_basename.spin2 (gen_exc_inc_cycle_same_basename.spin2:3) -> ../gen_exc_inc_cycle_same_basename.spin2 (gen_exc_inc_cycle_same_basename.d/gen_exc_inc_cycle_same_basename.spin2:2)

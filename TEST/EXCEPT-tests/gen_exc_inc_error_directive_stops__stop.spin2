@@ -1,0 +1,3 @@
+CON S = 1
+#error stop here
+#endif

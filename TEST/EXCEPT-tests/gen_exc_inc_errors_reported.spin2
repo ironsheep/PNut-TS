@@ -1,0 +1,5 @@
+'' gen_exc_inc_errors_reported: generated from scripts/fixtures/fixtures.json row "exc_inc_errors_reported"; edit the row, not this file. Covers: src/classes/spinDocument.ts preProcess #include (R5): an error in each of two includes and a bad directive after them in the includer are all reported, each once
+#include "gen_exc_inc_errors_reported__e1"
+#include "gen_exc_inc_errors_reported__e2"
+#endif
+PUB main()

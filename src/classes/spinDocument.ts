@@ -9,7 +9,16 @@
 import fs from 'fs';
 import * as path from 'path';
 
-import { isSpin1File, isSpin2File, fileExists, dirExists, fileSpecFromURI, loadFileAsString, locateIncludeFile } from '../utils/files';
+import {
+  isSpin1File,
+  isSpin2File,
+  fileExists,
+  dirExists,
+  fileSpecFromURI,
+  loadFileAsString,
+  locateIncludeFile,
+  resolvedFileSpec
+} from '../utils/files';
 import { TextLine } from './textLine';
 import { Context } from '../utils/context';
 import { SymbolTable } from './symbolTable';
@@ -61,11 +70,20 @@ export enum eDiagnosticSeverity {
  * abort without reporting anything further, or the author sees the message
  * twice. The class exists precisely so those sites can tell "already reported"
  * apart from an ordinary Error that still needs printing.
+ *
+ * fromErrorDirective tells the two kinds apart. An '#error' stop ends the whole
+ * pass at once, includers and all (CLI-Robustness D7). Any other one ends only the
+ * document that raised it: an includer records it as a fatal of its own and keeps
+ * going, so its own later errors are reported in the same build.
  */
 export class PreprocessorError extends Error {
-  constructor(message: string) {
+  /** true when an '#error' directive raised this: a stop the author placed, not a failed pass */
+  public readonly fromErrorDirective: boolean;
+
+  constructor(message: string, fromErrorDirective: boolean = false) {
     super(message);
     this.name = 'PreprocessorError';
+    this.fromErrorDirective = fromErrorDirective;
   }
 }
 
@@ -173,6 +191,32 @@ const SYMBOL_TAKING_DIRECTIVES: string[] = ['define', 'undef', 'ifdef', 'ifndef'
 // themselves.
 const ARGUMENT_TAKING_DIRECTIVES: string[] = ['error', 'warn', 'include', 'pragma'];
 
+/**
+ * Where an #include occurrence sits: the document whose line names it, that line,
+ * and the name as the line writes it.
+ */
+export interface IncludeSite {
+  /** the document containing the #include line */
+  document: SpinDocument;
+  /** the file named on the line, as written there ('.spin2' added when the line omits it) */
+  asWritten: string;
+  /** 0-based index of the #include line in the includer */
+  lineIndex: number;
+}
+
+/**
+ * One document on the #include nesting from the top of a preprocessing pass down
+ * to the current document. A resolved path that is already on the nesting is a cycle.
+ */
+interface IncludeFrame {
+  /** the document's identity: its resolved path */
+  resolvedSpec: string;
+  /** the name a reader knows it by: as written in its #include line, or its own file name at the top */
+  asWritten: string;
+  /** the '#include' line that named it, as 'includer:line'; undefined at the top */
+  includedAt: string | undefined;
+}
+
 class PreProcState {
   private ifSideEmits: boolean = false;
   private elseSideEmits: boolean = false;
@@ -244,8 +288,21 @@ export class SpinDocument {
   private readonly docFolder: string;
   private readonly fileBaseName: string;
   private haveFile: boolean = false;
+  // file identity: the resolved path, not the name (see SourceFiles)
+  private readonly _resolvedSpec: string;
+  // the #include nesting from the top of this pass down to this document
+  private readonly includeChain: IncludeFrame[];
+  // built-in values that are this document's own, not its includer's (__FILE__),
+  // consulted by macroSubstitute() ahead of the shared substitution table
+  private readonly substitutionOverrides: Map<string, string> = new Map();
+  // resolved paths of every #include this document kept, nested ones included, in
+  // the order they were read; a file included twice is listed twice
+  private readonly keptIncludes: string[] = [];
   // preprocessor data
   private incFolders: string[] = [];
+  // The four define tables below are SHARED by reference with the includer when this
+  // document is an #include occurrence (see the constructor): an include is text in
+  // its includer, so a define made on either side is seen by the other from then on.
   private preProcSymbols: SymbolTable = new SymbolTable();
   // these can be used for text substitution in code
   private preProcTextSymbols: SymbolTable = new SymbolTable();
@@ -253,9 +310,11 @@ export class SpinDocument {
   // #undef refuses to remove. Filled by preloadSymbolTable() itself so it can
   // never drift from the actual built-in list.
   private preloadedSymbolNames: Set<string> = new Set();
+  // the symbols given by -D, for the #ifdef/#ifndef NOTE
+  private cmdLineDefines: string[] = [];
+  // Everything from here on is this document's own, include or not.
   private preProcNestingState: PreProcState[] = [];
   // preprocess state information
-  private cmdLineDefines: string[] = [];
   private headerComments: TextLine[] = [];
   private trailerComments: string[] = [];
   private gatheringHeaderComment: boolean = true;
@@ -271,7 +330,20 @@ export class SpinDocument {
   private hadFatalDiagnostic: boolean = false;
   private spinElements: SpinElement[] = [];
 
-  constructor(ctx: Context, fileSpec: string) {
+  /**
+   * Load a source file and preprocess it.
+   *
+   * @param ctx the compilation context
+   * @param fileSpec the file to load
+   * @param includer set when this document is an #include occurrence. It is then text
+   *   in its includer: it shares the includer's define tables (preProcSymbols,
+   *   preProcTextSymbols, preloadedSymbolNames, cmdLineDefines) by reference, so
+   *   defines flow both ways across the #include, and it skips the built-in preload
+   *   and the -D seeding the includer already did. Everything else -- the #ifdef
+   *   nesting, comment state, header, version, raw lines and __FILE__ -- stays this
+   *   document's own.
+   */
+  constructor(ctx: Context, fileSpec: string, includer?: IncludeSite) {
     // record file name and location
     this.context = ctx;
     this.isLogging = this.context.logOptions.logPreprocessor;
@@ -281,6 +353,24 @@ export class SpinDocument {
     this.logMessage(`CODE: checking fileSpec=[${fileSpec}](${fileSpec.length}) bFileFound=(${bFileFound})`);
     this.docFolder = bFileFound ? path.dirname(fileSpecFromURI(fileSpec)) : '';
     this.fileBaseName = bFileFound ? path.basename(fileSpecFromURI(fileSpec)) : '';
+    this._resolvedSpec = resolvedFileSpec(fileSpecFromURI(fileSpec));
+    this.substitutionOverrides.set('__FILE__', this.fileBaseName);
+    if (includer === undefined) {
+      this.includeChain = [{ resolvedSpec: this._resolvedSpec, asWritten: this.fileBaseName, includedAt: undefined }];
+    } else {
+      const includerDocument: SpinDocument = includer.document;
+      const includerFrame: IncludeFrame = includerDocument.includeChain[includerDocument.includeChain.length - 1];
+      const thisFrame: IncludeFrame = {
+        resolvedSpec: this._resolvedSpec,
+        asWritten: includer.asWritten,
+        includedAt: `${includerFrame.asWritten}:${includer.lineIndex + 1}`
+      };
+      this.includeChain = [...includerDocument.includeChain, thisFrame];
+      this.preProcSymbols = includerDocument.preProcSymbols;
+      this.preProcTextSymbols = includerDocument.preProcTextSymbols;
+      this.preloadedSymbolNames = includerDocument.preloadedSymbolNames;
+      this.cmdLineDefines = includerDocument.cmdLineDefines;
+    }
     // record file type (decoded from name)
     if (bFileFound) {
       if (isSpin1File(this.fileBaseName)) {
@@ -302,8 +392,10 @@ export class SpinDocument {
         this.logMessage(`CODE: loaded [${this.fileBaseName}] from [${this.docFolder}]`);
       }
 
-      // load our predefined symbols with values
-      this.preloadSymbolTable();
+      // load our predefined symbols with values -- an include shares its includer's
+      if (includer === undefined) {
+        this.preloadSymbolTable();
+      }
 
       // set include folder if provided from the command line
       if (this.context.preProcessorOptions.includeFolders.length > 0) {
@@ -312,9 +404,12 @@ export class SpinDocument {
         }
       }
 
-      // add any symbols arriving from the command line
+      // add any symbols arriving from the command line -- an include shares its
+      // includer's. (So an include no longer sees a '#pragma exportdef' issued earlier
+      // in its includer: that export joined defSymbols for the OBJ children only, and
+      // the includer itself never saw it either.)
       const cliDefinedSymbols: string[] = this.context.preProcessorOptions.defSymbols;
-      if (cliDefinedSymbols.length > 0) {
+      if (includer === undefined && cliDefinedSymbols.length > 0) {
         for (let index = 0; index < cliDefinedSymbols.length; index++) {
           const newSymbolName = cliDefinedSymbols[index];
           this.defineSymbol(newSymbolName, 1, eTextSub.SA_NUMBER_NO);
@@ -350,6 +445,21 @@ export class SpinDocument {
   get fileId(): number {
     // return this files' unique ID
     return this.documentId;
+  }
+
+  get resolvedSpec(): string {
+    // this file's identity: its resolved path (see resolvedFileSpec)
+    return this._resolvedSpec;
+  }
+
+  /**
+   * Resolved paths of every #include this document kept, nested ones included, in
+   * the order they were read. An include in an inactive branch is not listed. A file
+   * included more than once (a diamond) is listed each time; a consumer wanting a set
+   * removes the repeats. An input to this object's cache key.
+   */
+  get includedFileSpecs(): string[] {
+    return this.keptIncludes;
   }
 
   get elementList(): SpinElement[] {
@@ -801,7 +911,7 @@ export class SpinDocument {
             // #error is a stop the author placed deliberately -- "abort here" is what
             // it means -- so unlike other fatals it does not wait for the end of the
             // pass. Nothing after it in this file is expected to be meaningful.
-            throw new PreprocessorError(`Preprocessing stopped by #error in [${this.fileBaseName}]`);
+            throw new PreprocessorError(`Preprocessing stopped by #error in [${this.fileBaseName}]`, true);
           }
         } else if (WARN_DIRECTIVE.test(currLine)) {
           // parse #warn {message}
@@ -813,23 +923,58 @@ export class SpinDocument {
           this.logMessage(`SpinPP: have #include [${currLine}]`);
           // handle #include "filename"
           //  ensure suffix not present or must be ".spin2"
-          const filename = this.isolateFilename(currLine, lineIdx);
-          if (filename !== undefined) {
+          // An #include in an inactive branch is inert, as every other directive is
+          // there: not read, not checked. Its line is dropped below with the rest of
+          // the branch.
+          const includeIsActive: boolean = this.thisSideKeepsCode() || !this.inIfDef();
+          const filename: string | undefined = includeIsActive ? this.isolateFilename(currLine, lineIdx) : undefined;
+          if (!includeIsActive) {
+            this.logMessage(`SpinPP: inactive #include ignored [${currLine}]`);
+          } else if (filename !== undefined) {
             const filespec = locateIncludeFile(this.incFolders, this.dirName, filename);
             if (filespec !== undefined) {
               replaceCurrent = this.commentOut(currLine);
               currLine = '';
-              // load file into spinDoc
-              // reuse existing document if present
-              let incSpinDocument = this.context.sourceFiles.getFile(filespec);
-              if (incSpinDocument === undefined) {
+              const includeSpec: string = resolvedFileSpec(filespec);
+              const cycleStart: number = this.includeChain.findIndex((frame) => frame.resolvedSpec === includeSpec);
+              if (cycleStart !== -1) {
+                // Reported on the line that closes the cycle; the line is commented out
+                // above and the pass continues. Each file is named as its #include line
+                // writes it, with where that line is: two same-named files in two
+                // folders must read as two.
+                this.reportError(this.includeCycleMessage(cycleStart, filename, lineIdx), lineIdx, eDiagnosticSeverity.DS_FATAL);
+              } else {
+                // Every occurrence is preprocessed fresh, never reused: under shared
+                // defines the same file can expand differently at each place it is
+                // included.
                 this.logMessageOutline(`--- load include file [${path.basename(filespec)}]`);
-                incSpinDocument = new SpinDocument(this.context, filespec);
-                // record this new file in our master list of files we compiled to buid the binary
-                this.context.sourceFiles.addFile(incSpinDocument);
+                let incSpinDocument: SpinDocument | undefined = undefined;
+                try {
+                  incSpinDocument = new SpinDocument(this.context, filespec, {
+                    document: this,
+                    asWritten: filename,
+                    lineIndex: lineIdx
+                  });
+                } catch (error) {
+                  // An '#error' stop ends the whole pass, as it does at the top; it is
+                  // already reported, so it travels on untouched. Any other failed
+                  // include has reported its own diagnostics: fail this file too, and
+                  // keep going so this file's later errors reach the author in this
+                  // build. The end-of-pass throw below fails the build.
+                  if (!(error instanceof PreprocessorError) || error.fromErrorDirective) {
+                    throw error;
+                  }
+                  this.hadFatalDiagnostic = true;
+                }
+                if (incSpinDocument !== undefined) {
+                  // recorded so a line it contributed can be traced back to it by id
+                  this.context.sourceFiles.addIncludeFile(incSpinDocument);
+                  // this include and every include it kept, for the object cache
+                  this.keptIncludes.push(incSpinDocument.resolvedSpec, ...incSpinDocument.includedFileSpecs);
+                  // get parsed content from spinDoc inserting into current content after / -or / in-place-of this line
+                  insertTextLines = incSpinDocument.allPreprocessedLines;
+                }
               }
-              // get parsed content from spinDoc inserting into current content after / -or / in-place-of this line
-              insertTextLines = incSpinDocument.allPreprocessedLines;
             } else {
               // Fatal - include file not found. Reported like every other preprocessor
               // diagnostic rather than thrown as a bare Error: the text already carries
@@ -1108,8 +1253,29 @@ export class SpinDocument {
   }
 
   private macroSubstitute(line: string): string {
-    const substitutedLine: string = this.preProcTextSymbols.replaceSymbolsInString(line);
+    const substitutedLine: string = this.preProcTextSymbols.replaceSymbolsInString(line, this.substitutionOverrides);
     return substitutedLine;
+  }
+
+  /**
+   * The text for an #include that closes a cycle, e.g.
+   * '#include cycle: a.spin2 -> b.spin2 (a.spin2:2) -> a.spin2 (b.spin2:2)'.
+   *
+   * Runs from the document the cycle returns to, down the nesting, to the file named
+   * on the closing line. Each file is named as its #include line writes it, followed
+   * by that line as 'includer:line'; the top file has no such line and is named by
+   * its file name.
+   *
+   * @param cycleStart index in includeChain of the document the cycle returns to
+   * @param asWritten the file named on the closing #include line, as written there
+   * @param lineIndex 0-based index of the closing #include line in this document
+   */
+  private includeCycleMessage(cycleStart: number, asWritten: string, lineIndex: number): string {
+    const describe = (name: string, includedAt: string | undefined): string => (includedAt !== undefined ? `${name} (${includedAt})` : name);
+    const thisFrame: IncludeFrame = this.includeChain[this.includeChain.length - 1];
+    const names: string[] = this.includeChain.slice(cycleStart).map((frame) => describe(frame.asWritten, frame.includedAt));
+    names.push(describe(asWritten, `${thisFrame.asWritten}:${lineIndex + 1}`));
+    return `#include cycle: ${names.join(' -> ')}`;
   }
 
   /**

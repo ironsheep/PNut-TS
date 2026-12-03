@@ -1,0 +1,5 @@
+'' gen_exc_inc_cycle_self: generated from scripts/fixtures/fixtures.json row "exc_inc_cycle_self"; edit the row, not this file. Covers: src/classes/spinDocument.ts preProcess #include (A6): a file that includes itself gives "#include cycle: ..." on its #include line, not a JavaScript stack overflow
+CON X = 1
+#include "gen_exc_inc_cycle_self"
+PUB main() : r
+  r := X

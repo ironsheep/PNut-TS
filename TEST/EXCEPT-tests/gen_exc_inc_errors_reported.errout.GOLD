@@ -1,0 +1,3 @@
+gen_exc_inc_errors_reported__e1.spin2:2:error:Expected a preprocessor symbol
+gen_exc_inc_errors_reported__e2.spin2:2:error:#pragma [BOGUS] UNSUPPORTED!
+gen_exc_inc_errors_reported.spin2:4:error:Must be preceeded by #IFDEF or #IFNDEF

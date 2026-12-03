@@ -69,6 +69,27 @@ export function fileSize(fileSpec: string) {
 }
 
 /**
+ * The identity of a source file: its absolute path with every symbolic link
+ * followed, where the file exists. Two specs that name the same file give the same
+ * string ('sub/../a.spin2', a link to it); two same-named files in different
+ * folders never do.
+ *
+ * Case is not folded ('realpathSync', not '.native'): 'Child.spin2' and
+ * 'child.spin2' stay two names, as they always have.
+ *
+ * @param {string} fileSpec a path to a file, relative to the working directory or absolute
+ * @return {string} the resolved path; the absolute path when the file cannot be resolved
+ */
+export function resolvedFileSpec(fileSpec: string): string {
+  const absoluteSpec: string = path.resolve(fileSpec);
+  try {
+    return fs.realpathSync(absoluteSpec);
+  } catch {
+    return absoluteSpec;
+  }
+}
+
+/**
  * locate named include .spin2 file which can be in current directory
  *  NOTE: searches include directory first then the current directory
  *

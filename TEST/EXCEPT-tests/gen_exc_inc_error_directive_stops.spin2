@@ -1,0 +1,4 @@
+'' gen_exc_inc_error_directive_stops: generated from scripts/fixtures/fixtures.json row "exc_inc_error_directive_stops"; edit the row, not this file. Covers: src/classes/spinDocument.ts preProcess #include (R5, D7): an #error inside an include stops the whole pass, printed once; the include's and the includer's later stray #endif are not reached
+#include "gen_exc_inc_error_directive_stops__stop"
+#endif
+PUB main()

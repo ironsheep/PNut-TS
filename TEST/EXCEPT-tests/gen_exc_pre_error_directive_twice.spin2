@@ -1,0 +1,6 @@
+'' gen_exc_pre_error_directive_twice: generated from scripts/fixtures/fixtures.json row "exc_pre_error_directive_twice"; edit the row, not this file. Covers: src/classes/spinDocument.ts preProcess #error (D7): of two #error directives only the first is reported; the pass stops there
+CON X = 1
+#error first
+CON Y = 2
+#error second
+PUB main()
