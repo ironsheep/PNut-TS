@@ -406,9 +406,11 @@ export class Compiler {
           // shared defSymbols so subsequent siblings see them. v1.54.6's
           // critical fix: without this, sibling preprocesses run against a
           // stale defSymbols (missing what skipped grandchildren would have
-          // pushed) and produce wrong binaries. defineSymbol is idempotent
-          // (verified §5.1 of Object-Cache-Correctness-Analysis.md), so
-          // duplicates and ordering don't matter.
+          // pushed) and produce wrong binaries. defSymbols entries are applied
+          // by defineSymbol without a line index, a path that is idempotent
+          // (unlike a source #define redefinition, which takes the new value
+          // and warns); so duplicates and ordering don't matter here (§5.1 of
+          // Object-Cache-Correctness-Analysis.md).
           for (const sym of cachedDebugInfo.subtreeExports) {
             this.context.preProcessorOptions.defSymbols.push(sym);
           }
