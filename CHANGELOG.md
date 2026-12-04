@@ -4,6 +4,146 @@ All notable changes to the "Pnut - A reimplementation in TypeScript" are documen
 
 Versions are numbered `Major.PNutVersion.Patch`: the middle number is the PNut language version a release tracks (1.55.x tracks PNut v55), and the last number is ours, reset to 0 when PNut advances. New features can arrive in a patch release.
 
+## v1.55.13 (2026-12-03)
+
+`#include` is textual with shared defines, `#define` values replace whole words in any case, source files are no longer overwritten by their own output, and the object cache detects include and `-U` changes.
+
+### Breaking Changes
+
+- **BREAKING**: `#define` names are matched in any letter case, as whole words only.
+  With `#define R 1`, a variable `r` becomes `1`; `#define ONE 5` no longer changes
+  `NONE_X`. Sources whose names differ from a define only by case are affected.
+- **BREAKING**: A define's name inside a string is replaced, as a whole word in any
+  case. With `#define ONE 5`, `"Press one key"` becomes `"Press 5 key"`; a bare
+  `#define FLAG` has value `1`, so `"flag"` becomes `"1"`; a quoted value keeps its
+  quote marks inside the string.
+- **BREAKING**: Redefining a symbol with a different value uses the new value from
+  that line on and warns `#define [X] redefined: [old] replaced by [new]`; it used to
+  keep the first value silently. `-D SYM` with a source `#define SYM 9` gives 9; it
+  failed with `Undefined symbol`.
+- **BREAKING**: `#include` is textual: a `#define` made inside an include is visible
+  after it, and the includer's defines are visible inside it. An include no longer
+  sees a `#pragma exportdef` issued earlier in its includer.
+- **BREAKING**: `-o` naming the source file stops with `Output file [x] would
+  overwrite the source` and exit 1, writing nothing. Such a build used to replace
+  its own source with the binary.
+- **BREAKING**: Upgrading discards any existing object cache; the first `--cache`
+  build afterwards recompiles every object.
+
+### New Features
+
+- **Source files with a UTF-8 byte-order mark, or a UTF-16 big-endian mark,** build.
+  PNut reads neither; `Porting.md` lists them.
+
+### Improvements
+
+- **`pnut-ts --help`** describes `-o` as an output filename, which is what it takes.
+
+### Fixes that change compiled output
+
+- **A source with an upper-case extension, such as `OK.SPIN2`,** was overwritten by
+  its own binary, and deleted if the build failed. Lower-case names were unaffected.
+- **`1 {{d}}+2+4`, a `{{doc}}` comment followed by code on one line,** dropped two
+  characters and evaluated to 5, not 7.
+- **A `{comment}` after the first column of a line** shifted the rest of the line one
+  column left, changing `debug()` expression text and moving code out of its block.
+- **A `#define` or other directive inside a `{` or `{{` comment opened after code or
+  indentation** was executed, defining symbols and choosing branches.
+- **A `DAT FILE` whose content begins `XY$$ZZY`** was left out of the image with no
+  error. Every other file was unaffected.
+- **A `DAT FILE` in a parent whose child object also has a `DAT FILE`** could embed
+  the child's data in place of its own. Parents without such a child were unaffected.
+- **A program with 97 or more `OBJ` entries** resolved `o096.K` to `o064.K`'s member,
+  calling the wrong object. Programs with 96 or fewer entries were unaffected.
+- **A `debug()` in an `#include`d file** stored the including file's text, so the P2
+  printed the wrong text.
+- **`--cache` after editing an `#include` file inside a cached child or grandchild**
+  reused the old binary. Builds without `--cache` were unaffected.
+- **A warm `--cache` build with `-U`** differed from an uncached build. Builds
+  without `-U` were unaffected.
+- **A `--cache` entry whose `.bin`, `.sym` or `.dbg` was swapped, edited, missing or
+  added** was served. It now stops with `Object cache: <file> sidecar does not match
+  its manifest` and exit 1.
+
+### Fixes to errors and warnings
+
+- **Two files with the same name in different folders, used through `#include` or
+  `OBJ`,** were taken as one file, failing with errors such as `No PUB method or DAT
+  block found`.
+- **A file that includes itself, directly or through others,** crashed with a stack
+  overflow. It now reports `#include cycle:` naming each file and line.
+- **A compile error on a line of an `#include`d file** was reported against the
+  including file. It now names the included file and its own line number.
+- **Errors in an `#include`d file and in the file including it** were not all
+  reported in one run; they are now. `#error` still stops the whole pass at once.
+- **An error found while reading a child or grandchild object's source** named the
+  file read before it. It now names that object.
+- **An `#include` of a missing file inside an inactive `#ifdef` branch** failed with
+  a not-found error. It now builds, and the file is not read.
+- **A stray NUL byte in an 8-bit source** was reported at line 1, after the file was
+  misread as UTF-16. It now reports `File contains NUL bytes at line N`, at its own
+  line.
+- **A source that cannot be read** was treated as empty, giving `No PUB method or DAT
+  block found`. It now reports the read error.
+- **A second `#else`, or `#elseifdef` or `#elseifndef` after `#else`,** was accepted.
+  It now reports `Expected #ENDIF`, as PNut does.
+- **`%0101[4]` and `%%0123[2]` repeat counts** were refused; they now compile.
+- **A literal too long for 32 bits** printed a JavaScript BigInt message. It now
+  reports `Constant exceeds 32 bits`.
+- **A source ending in a `...` line with no final newline** hung the compiler.
+- **A bare `}` or an unclosed `{` in `debug()` backtick text** built. Each now
+  reports PNut's error, `"}" must be preceeded by "{" to form a comment` or
+  `Expected "}"`.
+- **`BYTE` or `WORD` data in `DAT` holding a float** compiled as `00`. It now reports
+  `Floating-point not allowed in integer expression`, as PNut does; `LONG` is
+  unaffected.
+- **`-o ok.spin2` with no source file** compiled the `-o` name as the source. It now
+  reports the missing filename.
+- **`-l` on a source inside a folder named like `x.spin2dir`** failed with a Node
+  `ENOENT` error.
+- **`--cache-dir` naming a directory that cannot be created, cleared or written**
+  crashed with a stack trace, or hung under `/proc`. It reports `Unable to create
+  cache directory [path]: ENOENT` (or clear, or write) and exits 1.
+- **A child object with a high `ORGH`** made its parent's `VAR` declaration fail. The
+  limit is now the object size, as in PNut.
+- **A 1025th `OBJ` instance** compiled. It now reports `Limit of 1024 OBJ
+  instances exceeded`, as PNut does.
+- **`x := #hubsym`, `#` before a hub `DAT` symbol,** compiled as 0. It now reports
+  `Expected a register symbol`, as PNut does.
+- **`OBJ` members of the 129th and later entries, and the 2049th and later
+  `STRUCT`,** could not be referenced. They now resolve.
+- **A member such as `o086.PIN`, whose name plus object number spells a built-in
+  symbol,** resolved to the member. It now reports `Expected an object constant,
+  structure, or method`, as PNut does.
+- **A `DAT STRUCT` symbol redeclared at the start of a line** was reported on a
+  different line from PNut's. It now reports PNut's line.
+- **`-m` with a PASM image over `$40000` and a cog label** aborted the compile. It
+  now builds, and a `.map` that cannot be written warns instead of failing.
+- **A `{Spin2_vNN}` older than a keyword requires** gave no version hint. The error now
+  names the version needed.
+- **`--cache` with a cached child that overflows the DEBUG table, `OBJ` data or
+  child-object headroom** named another file. It now names the same file and line as
+  an uncached build.
+
+### Fixes to reports and listings
+
+- **`.lst` for a tree with no shared objects** printed a `Redundant OBJ bytes removed`
+  line, and shared trees printed too large a count. Both now match PNut.
+- **`.lst` from a warm `--cache` build** omitted the bytes removed from cached
+  subtrees. Warm and cold listings now agree.
+- **`.lst` for a program with colliding `OBJ` member names** dropped member rows. Every
+  member is now listed.
+- **`.lst` for a `DAT STRUCT` symbol at the start of a line** ordered it differently
+  from PNut. It now follows PNut's order.
+- **`-m` for a hub `DAT STRUCT`** listed it as a PASM label. It now appears as DAT data.
+- **The `-i` NOTE for a repeated `#pragma exportdef`, and for `#ifdef` on an exported
+  symbol,** said the symbol came from `-D`. They now say it was exported.
+
+### Known Issues
+
+- **`-F` on a PASM-only program with a `DITTO 0` block** can write a `.flash` that
+  does not boot (wrong loader checksum). PNut writes the same bytes; kept for parity.
+
 ## v1.55.12 (2026-11-12)
 
 Large programs compile up to three times faster, with unchanged output.

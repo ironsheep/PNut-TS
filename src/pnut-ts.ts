@@ -30,7 +30,7 @@ export class PNutInTypeScript {
   private readonly program = new Command();
   //static isTesting: boolean = false;
   private options: OptionValues = this.program.opts();
-  private version: string = '1.55.12';
+  private version: string = '1.55.13';
   private argsArray: string[] = [];
   private context: Context;
   private spinDocument: SpinDocument | undefined = undefined;
@@ -228,7 +228,7 @@ export class PNutInTypeScript {
       .option('-m, --map', 'Generate memory map file (.map) from compilation')
       .option('-v, --verbose', 'Output verbose messages')
       .option('-a, --altbin', 'Use alternate .binary name vs. .bin')
-      .option('-o, --output <name>', 'Specify output file basename')
+      .option('-o, --output <name>', 'Specify output filename')
       .option('-i, --intermediate', 'Generate *__pre.spin2 after preprocessing')
       .option('-q, --quiet', 'Quiet mode (suppress banner and non-error text)')
       .option('-F, --flashfile', 'Generate FLASH image file (.flash) suitable for writing to flash chip')

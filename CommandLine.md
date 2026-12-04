@@ -36,7 +36,7 @@ Our new PNut-TS compiler will show you the following when you specify `-h` or `-
 ```text
 PNut-TS: Usage: pnut-ts [options] filename
 
-Propeller Spin2 compiler - v1.55.12
+Propeller Spin2 compiler - v1.55.13
 
 Options:
   -V, --version               Output the version number
@@ -45,7 +45,7 @@ Options:
   -m, --map                   Generate memory map file (.map) from compilation
   -v, --verbose               Output verbose messages
   -a, --altbin                Use alternate .binary name vs. .bin
-  -o, --output <name>         Specify output file basename
+  -o, --output <name>         Specify output filename
   -i, --intermediate          Generate *__pre.spin2 after preprocessing
   -q, --quiet                 Quiet mode (suppress banner and non-error text)
   -F, --flashfile             Generate FLASH image file (.flash) suitable for
@@ -80,7 +80,7 @@ A normal compile (not `--help`) starts by printing a sign-on banner, unless `-q`
 
 ```text
 pnut-ts: * Propeller Spin2/PASM2 Compiler 'pnut_ts' (c) 2024-2026 Iron Sheep Productions, LLC., Parallax Inc.
-pnut-ts: * Version 1.55.12, {buildDateHere}
+pnut-ts: * Version 1.55.13, {buildDateHere}
 ```
 
 `{buildDateHere}` is a placeholder substituted with the real build date only when a release is packaged; a plain `npm run build` leaves it literal, as shown here.
