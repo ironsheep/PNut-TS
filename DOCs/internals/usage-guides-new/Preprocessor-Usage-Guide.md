@@ -17,9 +17,9 @@ On this Page:
 
 - [Overview](#overview) - what the preprocessor does and where the reference lives
 - [Basic Usage](#basic-usage) - symbols, conditionals, else and elseifdef
-- [How Substitution Behaves](#how-substitution-behaves) - what a `#define` value replaces, and what it leaves alone
-- [Redefining a Symbol](#redefining-a-symbol) - warnings, built-ins, and `-D` meeting a source `#define`
-- [Including Files](#including-files) - textual includes, shared defines, inactive includes, cycles
+- [How Substitution Behaves](#how-substitution-behaves) - substitution in use, with the rules in Preprocessor.md
+- [Redefining a Symbol](#redefining-a-symbol) - a `-D` symbol meeting a source `#define`
+- [Including Files](#including-files) - a worked include, shared defines, an optional include
 - [Patterns](#patterns) - debug builds, board selection, feature flags, shared configuration
 - [Anti-Patterns](#anti-patterns) - things that fail, or build, in ways that surprise
 - [Looking at the Result](#looking-at-the-result) - the `-i` dump
@@ -77,7 +77,7 @@ PUB main()
 #endif
 ```
 
-The value of a `#define` is the rest of the line, with the spacing inside it kept. A trailing `'` or `{` comment is not part of it:
+The value of a `#define` is the rest of the line, and a trailing `'` or `{` comment is not part of it:
 
 ```spin2
 #define GREETING hello there world
@@ -90,7 +90,7 @@ PUB main()
   waitms(TIMEOUT_MS)
 ```
 
-A function-like define such as `#define SQ(x) ((x)*(x))` stops the build with `Expected end of line`, because it could never expand.
+The value rules, and the error a function-like define gets, are under [\#define](../../../Preprocessor.md#define-symbol-value) in Preprocessor.md.
 
 ### Conditional Compilation
 
@@ -175,103 +175,25 @@ PUB main()
 
 ## How Substitution Behaves
 
-Every symbol that has a value is replaced by that value wherever its name appears as a whole word, in any case, inside strings as well as in code. A bare `#define FLAG` has the value `1`. The rule is the same for every define. With these lines in the source:
+A symbol that has a value is replaced by that value wherever its name appears as a whole word, and that includes the inside of a string. The rule, the table of what is and is not replaced, and the two surprises (a bare define's value `1`, and a quoted value) are in [How Substitution Works](../../../Preprocessor.md#how-substitution-works). Here is what it looks like in use:
 
 ```spin2
-#define ONE 5
-#define FLAG
-#define MAXV 9
-#define BEEF 1
-
-CON
-  NONE_X = 2
-  HexVal = $BEEF
-  Total = ONE + NONE_X
+#define BAUD_RATE 115200
 
 DAT
-  msg1  byte  "Press one key", 0
-  msg2  byte  "flag is FLAG", 0
-  msg3  byte  "NONE and ONEX and xONE", 0
-
-PUB main() | idx
-  repeat idx from 0 to MAXV
-    case idx
-      0..MAXV: waitms(ONE)
-```
-
-the compiler sees this:
-
-| You wrote | The compiler reads | Why |
-|-----------|--------------------|-----|
-| `"Press one key"` | `"Press 5 key"` | a whole word in any case is replaced, in a string too |
-| `"flag is FLAG"` | `"1 is 1"` | a bare `#define FLAG` has the value `1` |
-| `"NONE and ONEX and xONE"` | unchanged | `ONE` is only part of a longer name each time |
-| `Total = ONE + NONE_X` | `Total = 5 + NONE_X` | `NONE_X` keeps its `ONE` |
-| `HexVal = $BEEF` | unchanged | a number is read whole, so `$BEEF` is not the name `BEEF` |
-| `0..MAXV` | `0..9` | a name right after `..` is replaced |
-| `ONE` in a `'` or `{ }` comment | unchanged | comments are left as written |
-
-A name right after a single `.` is not replaced. That keeps `object.NAME` pointing at the object's own member, even when you have defined the same name. Here the child **limits.spin2** has its own constant `ONE`:
-
-**limits.spin2**
-```spin2
-CON
-  ONE = 1
-
-PUB placeholder()
-  waitms(1)
-```
-
-**top.spin2**
-```spin2
-#define ONE 5
-
-OBJ
-  limits : "limits"
+  banner  byte  "serial speed: BAUD_RATE", 0   ' the bytes are: serial speed: 115200
 
 PUB main()
-  waitms(ONE + limits.ONE)        ' reads as: waitms(5 + limits.ONE), so 5 + 1
+  waitms(BAUD_RATE / 1000)
 ```
 
-A `#define` in one file does not carry into the objects named in its `OBJ` block, which is why `limits.spin2` still sees its own `ONE`. `-D` symbols and `#pragma exportdef` do reach them, as presence only: see [Preprocessor.md](../../../Preprocessor.md).
-
-Substituting inside strings is what makes `"__VERSION__"` useful, and it is also the way to surprise yourself. Two things to watch:
-
-- **A defined word in a message changes the message.** After a bare `#define READY`, the string `"System ready"` reads `"System 1"`. Give defines distinctive upper-case names such as `FEATURE_READY`, and keep ordinary words out of the define list.
-- **A quoted value breaks a string it lands in.** After `#define MSG "hi"` the line `byte "say MSG", 0` becomes `byte "say "hi"", 0`, which stops with `Empty string (m021)`. Write the value without quotes, or use the define outside a string.
-
-A `DEBUG` backtick line is substituted as code, so a name inside its single-quoted text is replaced too. With `#define ONE 5`, the line ``debug(`bitmap a title 'one key' size 8 8)`` reads `title '5 key'`.
+Because strings are substituted too, give your defines distinctive upper-case names such as `FEATURE_READY`, and keep ordinary words out of the define list.
 
 ## Redefining a Symbol
 
-When a second `#define` names a symbol that already exists, the new value wins, as it does in C's preprocessor:
+When a second `#define` names a symbol that already exists, the new value wins from that line on, with a warning when the value differs and no warning when it is the same. A built-in is never redefined. The rules and the exact warnings are in [Redefining a Symbol](../../../Preprocessor.md#redefining-a-symbol). Define each symbol in one place, so there is nothing to redefine.
 
-- A different value replaces the old one from that line on, and a warning says so.
-- The same value is silent.
-- A built-in symbol (the `__*__` set) is never redefined: the build continues with the built-in and a warning.
-
-```spin2
-#define LEVEL 1
-#define LEVEL 1                    ' same value: silent
-#define __P2__ 5                   ' built-in: warning, built-in kept
-
-CON
-  First = LEVEL                    ' 1
-#define LEVEL 2                    ' different value: warning, 2 from here on
-  Second = LEVEL                   ' 2
-
-PUB main()
-  waitms(First + Second)
-```
-
-```text
-r.spin2:3:warning:#define [__P2__] redefines a built-in symbol; built-in kept
-r.spin2:7:warning:#define [LEVEL] redefined: [1] replaced by [2]
-```
-
-Warnings do not stop the build, and the output files are written.
-
-A `-D SYM` on the command line gives `SYM` no value, so a `#define SYM 9` in the source supplies one, without a warning. The source value applies:
+The case that comes up most is a `-D SYM` on the command line, which gives `SYM` no value. A `#define SYM 9` in the source then supplies one:
 
 ```spin2
 #define SYM 9
@@ -290,7 +212,7 @@ pnut-ts -D SYM source.spin2
 
 ## Including Files
 
-`#include "name"` replaces the line with the text of the file, as if you had typed it there. Leave the `.spin2` off the name or write it, and only `.spin2` files can be included. The search order and the `-I` option are in [Preprocessor.md](../../../Preprocessor.md).
+`#include "name"` replaces the line with the text of the file, as if you had typed it there. The search order, the `-I` option and the include rules (shared defines, an inactive include, cycles, how files are told apart) are in [Including Files](../../../Preprocessor.md#including-files).
 
 **main.spin2**
 ```spin2
@@ -310,7 +232,7 @@ A name can carry a subfolder, as in `#include "inc/utility_methods"`.
 
 ### Defines Flow Both Ways
 
-An included file shares the symbol table of the file that includes it. A `#define` in the include is visible after it in the includer, and an `#undef` in the include reaches back across the boundary:
+An included file shares its includer's defines, so a `#define` in the include is visible after it, and an `#undef` in the include reaches back across the boundary:
 
 **main.spin2**
 ```spin2
@@ -335,11 +257,7 @@ PUB main()
 #undef TOPDEF
 ```
 
-Only the symbols are shared. The `#ifdef` nesting is per file, so a conditional opened in an include must close in it.
-
-### An Inactive Include is Not Read
-
-An `#include` inside a branch that is not taken is not read at all. The file does not have to exist:
+Optional pieces go behind a symbol, and an `#include` in a branch that is not taken is not read at all, so the file does not have to exist:
 
 ```spin2
 #ifdef HAVE_EXTRAS
@@ -349,30 +267,6 @@ An `#include` inside a branch that is not taken is not read at all. The file doe
 PUB main()
   waitms(1)
 ```
-
-The same line in an active branch stops with `File [extras.spin2] not found in #include (m630)`.
-
-### Cycles
-
-A file that includes itself, directly or through others, is an error that names the whole chain. Each file is shown as you wrote it in its `#include` line, followed by that line's file and line number. With **a.spin2** holding `#include "b"` on line 1 and **b.spin2** holding `#include "a"` on line 1:
-
-```text
-b.spin2:1:error:#include cycle: a.spin2 -> b.spin2 (a.spin2:1) -> a.spin2 (b.spin2:1)
-```
-
-### Files are Told Apart by Path
-
-The compiler tells two included files apart by their full path, not their name. A **same.spin2** in a subfolder and another in the current folder are two files, so both can be included:
-
-```spin2
-#include "sub/same"
-#include "same"
-
-PUB main()
-  waitms(1)
-```
-
-The same path included twice is two copies of the text, and the second copy repeats every method. A cycle through same-named files in different folders is reported with the paths you wrote, for example `#include cycle: sub/same.spin2 (top.spin2:1) -> ../same.spin2 (sub/same.spin2:1) -> sub/same.spin2 (../same.spin2:1)`.
 
 For a file you may include from several places, add an include guard (see [Anti-Patterns](#anti-patterns)).
 

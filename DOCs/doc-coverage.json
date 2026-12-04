@@ -117,9 +117,11 @@
     "README.md": {
       "class": "shipped",
       "covers": [
-        "cli"
+        "cli",
+        "object-cache",
+        "packaging"
       ],
-      "verified": "1.55.12"
+      "verified": "1.55.13"
     },
     "CHANGELOG.md": {
       "class": "shipped",
@@ -130,9 +132,10 @@
     "CommandLine.md": {
       "class": "shipped",
       "covers": [
-        "cli"
+        "cli",
+        "object-cache"
       ],
-      "verified": "1.55.12",
+      "verified": "1.55.13",
       "note": "Help transcript is pasted from the shipping build \u2014 regenerate, do not hand-edit"
     },
     "Preprocessor.md": {
@@ -141,14 +144,17 @@
         "preprocessor",
         "diagnostics"
       ],
-      "verified": "1.55.11"
+      "verified": "1.55.13"
     },
     "Porting.md": {
       "class": "shipped",
       "covers": [
-        "diagnostics"
+        "diagnostics",
+        "preprocessor",
+        "cli",
+        "compiler-core"
       ],
-      "verified": "1.55.11"
+      "verified": "1.55.13"
     },
     "BUILD-RUN.md": {
       "class": "process",

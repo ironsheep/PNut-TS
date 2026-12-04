@@ -278,7 +278,7 @@ An underflow is not an error: `1.0e-30 *. 1.0e-30` compiles to 0.0.
 - **Precision:** about 7 significant decimal digits
 - **Smallest step near 1.0:** about 1.2e-7 (`2^-23`)
 
-The compiler turns a literal into a float within one step of it, and values closer together than that step can become the same float. These pairs came out with identical bits:
+The compiler turns a literal into a float within one step of it, and values closer together than that step can become the same float. PNut v55 produces the same bits as PNut-TS for the literals shown here, so what follows holds for both compilers. These pairs came out with identical bits:
 
 ```spin2
 CON
@@ -295,7 +295,21 @@ CON
   big_inc = 1.0e7 +. 0.001
 ```
 
-`value1` and `value2` both compile to `$3F800000`, and `big` and `big_inc` both compile to `$4B189680`. `large1` compiles to `$4B800000`. `large2` sits exactly halfway between that and the next float, and the compiler stores it as `$4B800001` (16,777,218.0), so 16,777,217 is still not represented. Do not rely on which way a literal that close to a halfway point is rounded. The values `1.0000001` and `1.0000002` are one and two steps above 1.0 (`$3F800001` and `$3F800002`), so they stay different.
+`value1` and `value2` both compile to `$3F800000`, and `big` and `big_inc` both compile to `$4B189680`. `large1` compiles to `$4B800000`. `large2` sits exactly halfway between that and the next float, and the compiler stores it as `$4B800001` (16,777,218.0), so 16,777,217 is still not represented. The values `1.0000001` and `1.0000002` are one and two steps above 1.0 (`$3F800001` and `$3F800002`), so they stay different.
+
+The conversion is not round-to-nearest. A decimal float literal can come out one step (1 ulp) above or below the nearest single. `1.00000005` is just below the halfway point between 1.0 and the next float, and it still compiles to `$3F800001`, one step above 1.0 where round-to-nearest gives `$3F800000`. Some values come out one step low: `3.14159` is `$40490FCF`, where the nearest single is `$40490FD0`.
+
+The same value written two ways can also differ, because a trailing zero counts as a digit:
+
+| Literal | Bits | Note |
+|---------|------|------|
+| `2.9` | `$4039999A` | the nearest single |
+| `2.90` | `$40399999` | the same value, one step lower |
+| `0.001` | `$3A83126F` | the nearest single |
+| `0.0010` | `$3A83126E` | the same value, one step lower |
+| `1.0e-3` | `$3A83126E` | the same value again |
+
+A test such as `x ==. 2.9` can then be false for an `x` that was written as `2.90` somewhere else. Where the exact bits matter, write the long in hex, for example `$4039999A`, and the literal's spelling stops mattering.
 
 ## Patterns
 

@@ -343,6 +343,19 @@ PUB main() | ax, rpm, addr
 
 4. **Expecting two statements with different variables to share a record.** `debug("x=", UDEC(x))` and `debug("x=", UDEC(y))` are different records. Deduplication needs the whole record to match.
 
+5. **Leaving a brace unpaired in backtick text.** The text of a ``debug(`...)`` statement reads `{ ... }` as a comment, the same as PNut does, and an apostrophe ends that reading for the rest of the line. A `{ ... }` closed on the same line builds, and its bytes stay in the string. An unclosed `{` stops with `Expected "}"`, reported at the **end of the file**, far from the line that caused it. A `}` alone stops with `"}" must be preceeded by "{" to form a comment`, and so does the `}` of a `{` that was closed only on a later line. Pair your braces on the line. A brace after an apostrophe in the text is not read as a comment, so it needs no partner.
+
+   ```spin2
+   PUB main() | x
+     ' builds: {c} stays in the string
+     debug(`a {c} d)
+     ' stops: Expected "}" at the end of the file
+     debug(`a {open d)
+     ' stops: "}" must be preceeded by "{" to form a comment
+     debug(`a } d)
+     x := 1
+   ```
+
 ## How to Contribute
 
 This is a project supporting our P2 Development Community. Please feel free to contribute to this project. You can contribute in the following ways:

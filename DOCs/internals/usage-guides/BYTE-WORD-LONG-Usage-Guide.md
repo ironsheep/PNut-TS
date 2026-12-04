@@ -258,6 +258,22 @@ DAT
 PUB main()
 ```
 
+### Floats in DAT data
+
+A `LONG` value can be a float, so `LONG 1.5` stores the bits of 1.5. `BYTE` and `WORD` values are integer-only. A float there stops the compile with `Floating-point not allowed in integer expression`, as it does in PNut. `TRUNC()` and `ROUND()` give integers, so they work in a `BYTE` or `WORD` list.
+
+A size written in front of one value overrides the line's size for that value, and the value is read by the rules of the override. A `LONG` override on a `BYTE` or `WORD` line takes a float and stores four bytes, and a `BYTE` or `WORD` override on a `LONG` line does not:
+
+```spin2
+DAT
+  ok1   BYTE    TRUNC(1.5), ROUND(2.5), 3   ' integers: fine
+  ok2   BYTE    1, LONG 2.0, 3              ' the float is stored as four bytes between the two bytes
+  bad1  BYTE    2.0                         ' stops: Floating-point not allowed in integer expression
+  bad2  LONG    BYTE 2.0                    ' stops with the same error
+
+PUB main()
+```
+
 ### BYTEFIT and WORDFIT
 
 `BYTEFIT` and `WORDFIT` make the compiler check each value instead of cutting it to the low bits. `BYTEFIT` accepts -$80 to $FF and stops with `BYTEFIT values must range from -$80 to $FF`. `WORDFIT` accepts -$8000 to $FFFF and stops with `WORDFIT values must range from -$8000 to $FFFF` (`enterData()`).
