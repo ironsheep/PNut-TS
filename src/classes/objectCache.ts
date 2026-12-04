@@ -753,10 +753,9 @@ export class ObjectCache {
   }
 
   /**
-   * Is this entry still valid — does every file it was built from still hold
-   * the bytes it held at store time?
+   * Does every recorded file still hold the bytes it held at store time?
    *
-   * THIS IS THE FIX for transitive staleness. A child's cache key covers only
+   * This is what closes transitive staleness. A child's cache key covers only
    * its own source; the bytes of its OBJ descendants are embedded in its
    * binary but appear nowhere in the key. On a hit the whole subtree is
    * skipped, so those descendants are never visited and never get a chance to
@@ -764,20 +763,11 @@ export class ObjectCache {
    * that gap: a parent's manifest spans its entire subtree, so validating here
    * covers every descendant without walking them.
    *
-   * Returns false — treat as a miss and compile — when the sidecar is absent
-   * (an entry from before manifests, or a partial write), when a recorded file
-   * is gone, or when any hash differs. Every one of those is a case where we
+   * Returns false — treat as a miss and compile — when a recorded file is gone
+   * or when any hash differs. Each is a case where we
    * cannot prove the entry is still right, and an unprovable entry is not one
    * to serve.
    */
-  isEntryValid(key: string): boolean {
-    if (!this.enabled) return false;
-    const manifest = this.getManifest(key);
-    if (manifest === undefined) return false;
-    return this.manifestIsCurrent(manifest);
-  }
-
-  /** Does every recorded file still hold the bytes it held at store time? */
   private manifestIsCurrent(manifest: ManifestEntry[]): boolean {
     for (const entry of manifest) {
       let bytes: Buffer;

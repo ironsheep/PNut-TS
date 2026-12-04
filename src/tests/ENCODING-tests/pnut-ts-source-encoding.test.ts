@@ -107,6 +107,13 @@ describe('a NUL no byte-order mark explains is reported at its own line', () => 
     expect(got.stderr).toContain('t.spin2:2:error:File contains NUL bytes at line 2');
   });
 
+  test('a NUL at an even byte offset rules out UTF-16LE and is reported at its line', () => {
+    // the NUL is byte 12: even, where ASCII-in-UTF-16LE never has one
+    const got = build('nul_even', Buffer.from('PUB main()\n\n\x00\n  repeat\n', 'latin1'));
+    expect(got.status).not.toBe(0);
+    expect(got.stderr).toContain('t.spin2:3:error:File contains NUL bytes at line 3');
+  });
+
   test('a source that cannot be read is a fatal error at line 1, not an empty file', () => {
     const dir = path.join(scratch, 'unreadable');
     fs.mkdirSync(path.join(dir, 't.spin2'), { recursive: true });

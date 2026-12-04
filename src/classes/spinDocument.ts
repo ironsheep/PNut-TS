@@ -632,10 +632,6 @@ export class SpinDocument {
     return this.preprocessedLines.length;
   }
 
-  get lastLineNumber(): number {
-    return this.preprocessedLines[this.preprocessedLines.length - 1].sourceLineNumber;
-  }
-
   get allPreprocessedLines(): TextLine[] {
     // return entire content of file
     return this.preprocessedLines;
