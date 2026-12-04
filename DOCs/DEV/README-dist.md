@@ -56,9 +56,9 @@ The `pnut_ts/` folder (on macOS, the folder inside the DMG) holds the compiler a
 | **Preprocessor.md** | the preprocessor reference |
 | **Porting.md** | the porting guide |
 | **AUTHORS**, **copyright** | credits and the copyright notice |
-| **LICENSE.txt** | the MIT license text, copied from the repository's **LICENSE** file |
+| **LICENSE** | the MIT license text |
 
-The workflow stops the release if **README.md**, **CHANGELOG.md**, **AUTHORS**, **CommandLine.md**, **Preprocessor.md**, **Porting.md** or **copyright** is missing from the repository. A missing license file only prints a warning.
+The workflow stops the release if **README.md**, **CHANGELOG.md**, **AUTHORS**, **CommandLine.md**, **Preprocessor.md**, **Porting.md**, **copyright** or **LICENSE** is missing from the repository.
 
 **NOTE:** *The macOS archives are signed and notarized only when the repository's signing certificate is configured for the release run. Without it the DMGs still build, but unsigned and unnotarized.*
 

@@ -62,9 +62,9 @@ The workflow runs with read-only repository permissions. Only the `release` job 
 1. Builds all six standalone executables in one step: `npx @yao-pkg/pkg . --out-path pkgs`.
 1. **Prepare package contents**: for each of the six platforms, creates `packages/pnut-ts-<platform>-<packed-version>/pnut_ts/`, copies in the pkg-built binary (as `pnut-ts`, plus the `pnut_ts` compatibility alias), and copies these documents from the repo root:
 
-   `README.md` · `CHANGELOG.md` · `AUTHORS` · `CommandLine.md` · `Preprocessor.md` · `Porting.md` · `copyright` · `LICENSE.txt` (or `LICENSE`)
+   `README.md` · `CHANGELOG.md` · `AUTHORS` · `CommandLine.md` · `Preprocessor.md` · `Porting.md` · `copyright` · `LICENSE`
 
-   **The step fails the job if any of the first seven is missing** (explicit `[ ! -f "${doc}" ]` check per file). The license file falls back from `LICENSE.txt` to `LICENSE` and only warns if neither exists. Either way it lands in the package as `LICENSE.txt`.
+   **The step fails the job if any of them is missing** (explicit `[ ! -f "${doc}" ]` check per file). Each is copied under its own name, so `LICENSE` and `copyright` ship with no extension, matching the links in the shipped documents.
 1. Zips the four Windows/Linux folders directly and uploads them as the `packages-zip` artifact. The two macOS folders are uploaded as separate artifacts (`macos-x64-pkg`, `macos-arm64-pkg`) for the next job, along with **package.json** itself (`version-info` artifact).
 
 ### Job 2: `macos-sign` (`macos-latest`, needs `build`)

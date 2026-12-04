@@ -111,15 +111,13 @@ jobs:
             # This list is the authority for what ships in a release — see
             # PACKAGING.md. A missing file is a hard failure: a release must
             # not publish without its docs.
-            for doc in README.md CHANGELOG.md AUTHORS CommandLine.md Preprocessor.md Porting.md copyright; do
+            for doc in README.md CHANGELOG.md AUTHORS CommandLine.md Preprocessor.md Porting.md copyright LICENSE; do
               if [ ! -f "${doc}" ]; then
                 echo "ERROR: required package document '${doc}' not found" >&2
                 exit 1
               fi
               cp "${doc}" "packages/pnut-ts-${platform}-${PACKED_VERSION}/pnut_ts/"
             done
-
-            cp LICENSE.txt "packages/pnut-ts-${platform}-${PACKED_VERSION}/pnut_ts/" 2>/dev/null || cp LICENSE "packages/pnut-ts-${platform}-${PACKED_VERSION}/pnut_ts/LICENSE.txt" 2>/dev/null || echo "No LICENSE file found"
 
             # Copy binary with correct name and create compatibility alias
             # Note: pkg produces files named "p2-pnut-ts-*" based on package.json name

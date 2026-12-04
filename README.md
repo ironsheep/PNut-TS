@@ -67,7 +67,7 @@ Install .zip files available for each release:
 
 **NOTE:** *where {MMmmpp} is the packed release version. (E.g., 014303 means v1.43.3, 015107 means v1.51.7)*
 
-The `pnut_ts/` folder (on macOS, the folder inside the DMG) holds the compiler and this documentation: **README.md**, **CHANGELOG.md**, **CommandLine.md**, **Preprocessor.md**, **Porting.md**, **AUTHORS**, **copyright** and **LICENSE.txt**.
+The `pnut_ts/` folder (on macOS, the folder inside the DMG) holds the compiler and this documentation: **README.md**, **CHANGELOG.md**, **CommandLine.md**, **Preprocessor.md**, **Porting.md**, **AUTHORS**, **copyright** and **LICENSE**.
 
 Installation is pretty easy for PNut-TS. Here are the general steps: (*more specific instructions links are below.*)
 
