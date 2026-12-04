@@ -11,7 +11,7 @@ A joint project between Chip Gracey and Stephen M Moraco.
 
 On this page you'll learn what a cached child object's compiled bytes depend on, which of those inputs the cache accounts for, which it validates beside the key, and what is still open. The mechanism itself (key, entry layout, hit path) is described in [Object Cache Theory of Operations](../internals/Object-Cache-Theory-of-Operations.md); this page does not repeat it. It is the audit we should have done before v1.53.3 shipped, and we amend it with every cache sprint.
 
-Last updated: 2026-12-03, against `CACHE_FORMAT_VERSION` 11 (1.55.13 development; `package.json` still reads 1.55.12). Every row below was re-read against `src/classes/objectCache.ts` and `src/classes/compiler.ts` for that update.
+Last updated: 2026-12-03, against `CACHE_FORMAT_VERSION` 11 (release 1.55.13). Every row below was re-read against `src/classes/objectCache.ts` and `src/classes/compiler.ts` for that update.
 
 **NOTE:** *This page describes how the cache behaves today and is amended by every cache sprint, so it is a governed document rather than a record of what we once believed. Where an earlier draft was wrong, the correction stays in the text, because the shape of the mistake is part of the analysis.*
 
