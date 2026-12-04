@@ -467,9 +467,35 @@ export class ObjectCache {
     }
   }
 
+  /**
+   * Create the cache directory and any missing parents, one level at a time.
+   *
+   * Not `mkdirSync(dir, { recursive: true })`: under a filesystem such as
+   * /proc, where mkdir fails with ENOENT on a parent that exists, Node's
+   * recursive mkdir retries forever and the compile hangs. Creating each
+   * missing level ourselves turns that into the ordinary create error.
+   */
   private makeCacheDir(): void {
+    const missing: string[] = [];
+    let dir = this.cacheDir;
+    while (!fs.existsSync(dir)) {
+      missing.unshift(dir);
+      const parent = path.dirname(dir);
+      if (parent === dir) {
+        break;
+      }
+      dir = parent;
+    }
     try {
-      fs.mkdirSync(this.cacheDir, { recursive: true });
+      for (const level of missing) {
+        try {
+          fs.mkdirSync(level);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+            throw error;
+          }
+        }
+      }
     } catch (error) {
       throw new CacheDirectoryError('create', this.cacheDir, error);
     }

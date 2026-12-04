@@ -403,5 +403,31 @@ describe('PNut_ts command-line options and environment', () => {
         fs.chmodSync(cacheDir, 0o755);
       }
     });
+
+    test('--cache-dir under /proc fails at once instead of hanging', () => {
+      if (!fs.existsSync('/proc/self')) {
+        console.warn('SKIPPED: no /proc filesystem on this platform.');
+        return;
+      }
+      fs.writeFileSync(path.join(workDir, 'ok.spin2'), MINIMAL_SOURCE);
+      const cacheDir: string = '/proc/pnut-ts-no-such-dir/cache';
+      // Node's recursive mkdir loops forever on this path; the timeout turns a regression into a failure.
+      const result = spawnSync(process.execPath, [toolPath, '-C', '--cache-dir', cacheDir, 'ok.spin2'], {
+        cwd: workDir,
+        encoding: 'utf8',
+        timeout: 20000
+      });
+      expect(result.signal).toBeNull();
+      expect(result.status).toBe(1);
+      expect(`${result.stdout}${result.stderr}`).toContain(`Unable to create cache directory [${cacheDir}]: ENOENT`);
+    });
+
+    test('--cache-dir with several missing parent directories creates them all', () => {
+      fs.writeFileSync(path.join(workDir, 'ok.spin2'), MINIMAL_SOURCE);
+      const cacheDir: string = path.join(workDir, 'one', 'two', 'cache');
+      const result = runCompiler(['-C', '--cache-dir', cacheDir, 'ok.spin2']);
+      expect(result.status).toBe(0);
+      expect(fs.statSync(cacheDir).isDirectory()).toBe(true);
+    });
   });
 });
